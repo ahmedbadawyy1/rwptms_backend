@@ -1,0 +1,141 @@
+# How to run RWPTMS (all services)
+
+From the **rwptms** folder (same level as `docker-compose.yml` and `package.json`).
+
+## 1. Database and infrastructure
+
+**Option A — Use Docker (recommended, no manual DB setup):**
+
+- You do **not** create databases or tables yourself. Start Postgres (and other services) with Docker; the app creates tables automatically (TypeORM `synchronize` in dev).
+
+```bash
+docker compose up -d postgres-auth postgres-users nats redis
+```
+
+- This starts Postgres on **port 5433** (DB `rwptms_auth`) and **5434** (DB `rwptms_users`) with user `rwptms` / password `rwptms_secret` (see `.env`). Tables are created when auth-svc and user-svc start.
+
+**Option B — Use your own Postgres (e.g. pgAdmin, user postgres / password 123456789):**
+
+- Create **one database per service** (e.g. `rwptms_auth`, `rwptms_users`). Do **not** put all tables in one database named `rwptms` — auth-svc expects `rwptms_auth`, user-svc expects `rwptms_users`.
+- In `.env` set (default port is 5432):
+
+```env
+AUTH_DB_URL=postgresql://postgres:123456789@localhost:5432/rwptms_auth
+USERS_DB_URL=postgresql://postgres:123456789@localhost:5432/rwptms_users
+```
+
+- Leave the databases **empty**; TypeORM will create the tables when you start auth-svc and user-svc.
+
+Optional: start all infra (all Postgres DBs, NATS, Redis, MinIO, MailHog):
+
+```bash
+docker compose up -d
+```
+
+## 2. Install dependencies and build shared (first time only)
+
+From **rwptms**:
+
+```bash
+npm install
+npm run build
+```
+
+This builds the shared library and the default app so `@rwptms/shared` resolves at runtime. (Optional: use pnpm — `npm install -g pnpm` then `pnpm install`.)
+
+## 3. Start the app (3 terminals)
+
+Open 3 terminal tabs/windows, all from the **rwptms** folder.
+
+**Terminal 1 — Gateway (port 3000):**
+```bash
+npm run start:dev
+```
+
+**Terminal 2 — Auth service (port 3001):**
+```bash
+npx nest start auth-svc --watch
+```
+
+**Terminal 3 — User service (port 3002):**
+```bash
+npx nest start user-svc --watch
+```
+
+When all three show “listening” / “Nest application successfully started”, the API is ready at **http://localhost:3000**.
+
+**If Register/Login returns "Empty response" or "no subscribers":** start **auth-svc** (Terminal 2) and try again.
+
+**Activate account:** New registrations are created with status `active` and can log in immediately. If you have an existing user that was created as `invited` and cannot log in, set them to active in the auth DB, e.g. in `rwptms_auth`: `UPDATE auth_users SET status = 'active' WHERE email = 'your@email.com';`
+
+**If you see "EADDRINUSE: address already in use :::3000":** another process (often a previous gateway) is using port 3000. Stop it or kill it (e.g. `lsof -i :3000` then `kill <PID>`), or close the other terminal that’s running the gateway.
+
+**Always run all commands from the rwptms folder** (where `package.json` and `docker-compose.yml` are). auth-svc and user-svc need this so `@rwptms/shared` resolves correctly.
+
+## 4. Optional — more services
+
+If you need other microservices (projects, tasks, time, etc.), run each in its own terminal from **rwptms**:
+
+```bash
+npx nest start project-svc --watch
+npx nest start task-svc --watch
+npx nest start time-svc --watch
+# etc.
+```
+
+## 5. Open the database and see data
+
+Make sure Postgres is running (`docker compose up -d postgres-auth postgres-users`). Then use any of these:
+
+**pgAdmin (or other GUI)**
+
+1. Add a new server:
+   - **Host:** `localhost`
+   - **Port:** `5433` for auth DB, or `5434` for users DB (each container has its own port)
+   - **Username:** `rwptms`
+   - **Password:** `rwptms_secret`
+2. Connect and open the database:
+   - On port **5433** → database **`rwptms_auth`** (tables: `auth_users`, `refresh_tokens`, `mfa_secrets`, etc.)
+   - On port **5434** → database **`rwptms_users`** (tables: `organizations`, `users`, `teams`, etc.)
+3. To see both in pgAdmin, add **two** servers (same user/password, one with port 5433, one with port 5434), or one server on 5433 and one on 5434.
+
+**Command line (psql via Docker)**
+
+From the **rwptms** folder:
+
+```bash
+# Auth DB (users, tokens, MFA)
+docker compose exec postgres-auth psql -U rwptms -d rwptms_auth -c "SELECT id, email, status FROM auth_users;"
+
+# Users DB (organizations, profiles, teams)
+docker compose exec postgres-users psql -U rwptms -d rwptms_users -c "SELECT id, name, slug FROM organizations; SELECT id, email, first_name, last_name FROM users;"
+```
+
+To open an interactive psql session:
+
+```bash
+docker compose exec postgres-auth psql -U rwptms -d rwptms_auth
+```
+
+Then run SQL (e.g. `\dt` to list tables, `SELECT * FROM auth_users;`).
+
+**Connection summary (Docker)**
+
+| Database      | Host     | Port | User   | Password      | Database name   |
+|---------------|----------|------|--------|---------------|------------------|
+| Auth          | localhost| 5433 | rwptms | rwptms_secret | rwptms_auth     |
+| Users         | localhost| 5434 | rwptms | rwptms_secret | rwptms_users    |
+
+## 6. Stop infrastructure
+
+```bash
+docker compose down
+```
+
+---
+
+**Quick copy-paste (one per terminal, using npm):**
+
+- `npm run start:dev`
+- `npx nest start auth-svc --watch`
+- `npx nest start user-svc --watch`

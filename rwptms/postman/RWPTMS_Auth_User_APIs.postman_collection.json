@@ -1,0 +1,525 @@
+{
+  "info": {
+    "name": "RWPTMS — Auth & User APIs",
+    "description": "Auth-svc and User-svc API tests. Base URL: http://localhost:3000. Run Login or Register first to get access_token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" },
+    { "key": "mfa_token", "value": "" },
+    { "key": "userId", "value": "" },
+    { "key": "teamId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "auth": { "type": "noauth" },
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orgName\": \"Acme Corp\",\n  \"email\": \"admin@example.com\",\n  \"password\": \"SecurePass123!\",\n  \"firstName\": \"Jane\",\n  \"lastName\": \"Admin\",\n  \"timezone\": \"America/New_York\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/register",
+            "description": "Register new org + admin user. Returns user + tokens if implemented."
+          }
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.access_token) {",
+                  "  pm.collectionVariables.set('access_token', body.data.access_token);",
+                  "}",
+                  "if (body.data && body.data.refresh_token) {",
+                  "  pm.collectionVariables.set('refresh_token', body.data.refresh_token);",
+                  "}",
+                  "if (body.data && body.data.status === 'mfa_required' && body.data.mfa_token) {",
+                  "  pm.collectionVariables.set('mfa_token', body.data.mfa_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"SecurePass123!\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Login. Saves access_token and refresh_token to collection variables."
+          }
+        },
+        {
+          "name": "Refresh",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.access_token) {",
+                  "  pm.collectionVariables.set('access_token', body.data.access_token);",
+                  "}",
+                  "if (body.data && body.data.refresh_token) {",
+                  "  pm.collectionVariables.set('refresh_token', body.data.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/refresh",
+            "description": "Rotate tokens using refresh_token."
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/auth/logout",
+            "description": "Revoke current refresh token and blacklist access token JTI. Requires Bearer token. Sends {{access_token}}."
+          }
+        },
+        {
+          "name": "Logout All",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/auth/logout-all",
+            "description": "Revoke all refresh tokens and blacklist all JTIs for the user. Requires Bearer token."
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/forgot-password",
+            "description": "Request password reset email. Throttled."
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"<reset-token-from-email>\",\n  \"password\": \"NewSecurePass123!\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/reset-password",
+            "description": "Complete password reset with token from email."
+          }
+        },
+        {
+          "name": "MFA Setup",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/auth/mfa/setup",
+            "description": "Generate MFA secret, otpauthUri, QR code, backup codes. Requires Bearer. Run after Login."
+          }
+        },
+        {
+          "name": "MFA Verify",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"123456\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/mfa/verify",
+            "description": "Verify TOTP code (from app or email OTP) and enable MFA. Requires Bearer."
+          }
+        },
+        {
+          "name": "MFA Disable",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/auth/mfa/disable",
+            "description": "Disable MFA for the user. Requires Bearer."
+          }
+        },
+        {
+          "name": "MFA Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mfa_token\": \"{{mfa_token}}\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/mfa/send-otp",
+            "description": "Send a 6-digit OTP to the user's email. Use after Login when you get mfa_required. Then use the code in MFA Challenge."
+          }
+        },
+        {
+          "name": "MFA Challenge",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.access_token) {",
+                  "  pm.collectionVariables.set('access_token', body.data.access_token);",
+                  "}",
+                  "if (body.data && body.data.refresh_token) {",
+                  "  pm.collectionVariables.set('refresh_token', body.data.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mfa_token\": \"{{mfa_token}}\",\n  \"code\": \"123456\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/mfa/challenge",
+            "description": "After login returns mfa_required: send mfa_token + 6-digit code (from authenticator app or from email after MFA Send OTP) to get access_token and refresh_token."
+          }
+        },
+        {
+          "name": "Invite Accept",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"<invitation-token>\",\n  \"password\": \"SecurePass123!\",\n  \"firstName\": \"John\",\n  \"lastName\": \"Doe\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/invite/accept",
+            "description": "Accept invitation and set password + name."
+          }
+        }
+      ]
+    },
+    {
+      "name": "User — Me & Org",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Get Me",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.id) {",
+                  "  pm.collectionVariables.set('userId', body.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/auth/me",
+            "description": "Current user profile. Requires Bearer. Saves userId to collection."
+          }
+        },
+        {
+          "name": "Update Me",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Jane\",\n  \"lastName\": \"Admin\",\n  \"timezone\": \"America/New_York\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/me",
+            "description": "Update current user profile."
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"SecurePass123!\",\n  \"newPassword\": \"NewSecurePass456!\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/change-password",
+            "description": "Change password (proxied to auth-svc)."
+          }
+        },
+        {
+          "name": "Get Org",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/organizations/me",
+            "description": "Current organization. Requires Bearer."
+          }
+        },
+        {
+          "name": "Update Org",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Inc\",\n  \"timezone\": \"UTC\",\n  \"workStartTime\": \"09:00\",\n  \"workEndTime\": \"17:00\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/organizations/me",
+            "description": "Update organization. ORG_ADMIN only."
+          }
+        },
+        {
+          "name": "Get Org Stats",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/organizations/me/stats",
+            "description": "Organization stats. ORG_ADMIN or MANAGER."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "List Users",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/v1/users?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "search", "value": "", "disabled": true },
+                { "key": "role", "value": "", "disabled": true },
+                { "key": "status", "value": "", "disabled": true }
+              ]
+            },
+            "description": "Paginated users in org. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Invite User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"member@example.com\",\n  \"role\": \"member\",\n  \"firstName\": \"Bob\",\n  \"lastName\": \"Member\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/users/invite",
+            "description": "Invite user. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Invite Bulk",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invites\": [\n    { \"email\": \"u1@example.com\", \"role\": \"member\", \"firstName\": \"User\", \"lastName\": \"One\" },\n    { \"email\": \"u2@example.com\", \"role\": \"member\" }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/v1/users/invite-bulk",
+            "description": "Bulk invite. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Get User",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/users/{{userId}}",
+            "description": "Get user by id. Set userId in collection vars or path. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Update User",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Updated\",\n  \"lastName\": \"Name\",\n  \"role\": \"manager\",\n  \"timezone\": \"Europe/London\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/users/{{userId}}",
+            "description": "Update user. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Deactivate User",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/users/{{userId}}/deactivate",
+            "description": "Set user status to inactive and revoke tokens. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Get Activity Summary",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/{{userId}}/activity-summary",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users", "{{userId}}", "activity-summary"],
+              "query": [
+                { "key": "startDate", "value": "", "disabled": true },
+                { "key": "endDate", "value": "", "disabled": true }
+              ]
+            },
+            "description": "7/30 day activity (calls agent-svc). ORG_ADMIN or MANAGER."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Teams",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "List Teams",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/v1/teams?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "teams"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            },
+            "description": "Paginated teams in org."
+          }
+        },
+        {
+          "name": "Create Team",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.id) {",
+                  "  pm.collectionVariables.set('teamId', body.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Engineering\",\n  \"description\": \"Dev team\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/teams",
+            "description": "Create team. ORG_ADMIN or MANAGER. Saves teamId to collection."
+          }
+        },
+        {
+          "name": "Update Team",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Engineering Team\",\n  \"description\": \"Updated description\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/teams/{{teamId}}",
+            "description": "Update team. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Add Team Member",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"role\": \"member\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/teams/{{teamId}}/members",
+            "description": "Add user to team. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Remove Team Member",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/v1/teams/{{teamId}}/members/{{userId}}",
+            "description": "Remove user from team. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
+          "name": "Delete Team",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/v1/teams/{{teamId}}",
+            "description": "Delete team (unassigns all members first). ORG_ADMIN or MANAGER."
+          }
+        }
+      ]
+    }
+  ]
+}

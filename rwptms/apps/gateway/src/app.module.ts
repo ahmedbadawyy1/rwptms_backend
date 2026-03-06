@@ -1,0 +1,43 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { PassportModule } from '@nestjs/passport';
+import { JwtModule } from '@nestjs/jwt';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { CacheModule } from '@nestjs/cache-manager';
+import { GatewayModule } from './gateway.module';
+import { GlobalExceptionFilter } from '@rwptms/shared';
+import { RequestIdInterceptor, TimeoutInterceptor, AuditInterceptor } from '@rwptms/shared';
+import { JwtStrategy } from './auth/jwt.strategy';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    CacheModule.register({ isGlobal: true }),
+    ThrottlerModule.forRoot([
+      { name: 'global', ttl: 900 * 1000, limit: 100 },
+    ]),
+    PassportModule.register({ defaultStrategy: 'jwt' }),
+    JwtModule.registerAsync({
+      useFactory: (config: ConfigService) => {
+        const publicKey = config.get<string>('JWT_PUBLIC_KEY');
+        return {
+          publicKey,
+          signOptions: { algorithm: 'RS256' as const },
+          verifyOptions: { algorithms: ['RS256'] },
+        };
+      },
+      inject: [ConfigService],
+    }),
+    GatewayModule,
+  ],
+  providers: [
+    JwtStrategy,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+    { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: TimeoutInterceptor },
+  ],
+})
+export class AppModule {}

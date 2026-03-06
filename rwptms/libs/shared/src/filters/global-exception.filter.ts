@@ -1,0 +1,73 @@
+import {
+  ExceptionFilter,
+  Catch,
+  ArgumentsHost,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
+import { Response } from 'express';
+import { HTTP_STATUS_MAP } from '../constants/error-codes.constants';
+
+@Catch()
+export class GlobalExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(GlobalExceptionFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<{ headers?: { 'x-request-id'?: string } }>();
+    const requestId =
+      (request?.headers && request.headers['x-request-id']) ?? undefined;
+
+    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let code = 'INTERNAL_ERROR';
+    let message = 'An unexpected error occurred';
+    let details: Record<string, unknown> | undefined;
+
+    if (exception instanceof RpcException) {
+      const err = exception.getError();
+      const body = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : { message: String(err) };
+      code = (body.code as string) ?? 'INTERNAL_ERROR';
+      message = (body.message as string) ?? message;
+      details = body.details as Record<string, unknown> | undefined;
+      status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+    } else if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      const res = exception.getResponse();
+      if (typeof res === 'object' && res !== null) {
+        const o = res as Record<string, unknown>;
+        message = (o.message as string) ?? exception.message;
+        code = status === HttpStatus.BAD_REQUEST ? 'VALIDATION_ERROR' : 'HTTP_ERROR';
+        details = o.message && Array.isArray(o.message) ? { errors: o.message } : undefined;
+      } else {
+        message = exception.message;
+      }
+    } else if (exception instanceof Error) {
+      message = exception.message;
+      // RPC errors from microservices often arrive as Error with nested payload (response or error property)
+      const errObj = exception as Error & { response?: unknown; error?: unknown };
+      const payload = errObj.response ?? errObj.error;
+      const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
+      if (body && typeof body.code === 'string' && typeof body.message === 'string') {
+        code = body.code;
+        message = body.message;
+        details = body.details as Record<string, unknown> | undefined;
+        status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      } else {
+        this.logger.error(`INTERNAL_ERROR: ${exception.message}`, exception.stack);
+      }
+    }
+
+    response.status(status).json({
+      success: false,
+      error: {
+        code,
+        message,
+        ...(details && { details }),
+        ...(requestId && { requestId }),
+      },
+    });
+  }
+}

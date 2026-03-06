@@ -1,0 +1,15 @@
+import { NestFactory } from '@nestjs/core';
+import { Transport } from '@nestjs/microservices';
+import { TimeSvcModule } from './time-svc.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createMicroservice(TimeSvcModule, {
+    transport: Transport.NATS,
+    options: {
+      servers: [process.env.NATS_URL ?? 'nats://localhost:4222'],
+      name: 'time-svc',
+    },
+  });
+  await app.listen();
+}
+bootstrap();

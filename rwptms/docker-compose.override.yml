@@ -1,0 +1,33 @@
+# Dev overrides: load .env and optional hot-reload mounts.
+# This file is automatically merged with docker-compose.yml when you run `docker compose up`.
+
+services:
+  postgres-auth:
+    env_file: .env
+
+  postgres-users:
+    env_file: .env
+
+  postgres-projects:
+    env_file: .env
+
+  postgres-tasks:
+    env_file: .env
+
+  postgres-time:
+    env_file: .env
+
+  postgres-agent:
+    env_file: .env
+
+  postgres-screenshots:
+    env_file: .env
+
+  postgres-reports:
+    env_file: .env
+
+  postgres-notif:
+    env_file: .env
+
+  postgres-admin:
+    env_file: .env

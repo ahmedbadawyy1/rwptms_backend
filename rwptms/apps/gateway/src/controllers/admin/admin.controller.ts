@@ -1,0 +1,172 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { firstValueFrom } from 'rxjs';
+import { ClientProxy } from '@nestjs/microservices';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { UserRole } from '@rwptms/shared';
+import type { IAuthUser } from '@rwptms/shared';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { wrapResponse } from '../../common/helpers/response.helper';
+import { UpdatePolicyDto } from './dto';
+
+@ApiTags('admin')
+@Controller({ path: 'admin', version: '1' })
+@UseGuards(JwtAuthGuard)
+export class AdminController {
+  constructor(
+    @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
+  ) {}
+
+  private reqId(req: { requestId?: string }) {
+    return req?.requestId;
+  }
+
+  @Get('policy')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get org policy' })
+  @ApiResponse({ status: 200, description: 'Policy' })
+  async getPolicy(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.GET_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('policy')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update org policy' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updatePolicy(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: UpdatePolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.UPDATE_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('policy/acknowledgements')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List policy acknowledgements' })
+  @ApiResponse({ status: 200, description: 'Paginated list' })
+  async listPolicyAcknowledgements(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: { page?: number; limit?: number },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_POLICY_ACKNOWLEDGEMENTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('audit-logs')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List audit logs' })
+  @ApiResponse({ status: 200, description: 'Paginated audit logs' })
+  async listAuditLogs(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: { page?: number; limit?: number; startDate?: string; endDate?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_AUDIT_LOGS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('audit-logs/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get audit log' })
+  @ApiResponse({ status: 200, description: 'Audit log entry' })
+  async getAuditLog(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.GET_AUDIT_LOG, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('agents')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List agent installations' })
+  @ApiResponse({ status: 200, description: 'Agent list' })
+  async listAgentInstallations(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_AGENT_INSTALLATIONS, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('agents/:id/deregister')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Deregister agent' })
+  @ApiResponse({ status: 200, description: 'Deregistered' })
+  async deregisterAgent(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.DEREGISTER_AGENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+}

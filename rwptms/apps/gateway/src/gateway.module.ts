@@ -1,0 +1,35 @@
+import { Module } from '@nestjs/common';
+import { GatewayController } from './gateway.controller';
+import { GatewayService } from './gateway.service';
+import { NatsClientsModule } from './nats-clients.module';
+import { AuthController } from './controllers/auth/auth.controller';
+import { UserController } from './controllers/user/user.controller';
+import { ProjectController } from './controllers/project/project.controller';
+import { TaskController } from './controllers/task/task.controller';
+import { TimeController } from './controllers/time/time.controller';
+import { AgentController } from './controllers/agent/agent.controller';
+import { ScreenshotController } from './controllers/screenshot/screenshot.controller';
+import { ReportController } from './controllers/report/report.controller';
+import { NotificationController } from './controllers/notification/notification.controller';
+import { AdminController } from './controllers/admin/admin.controller';
+import { SuperAdminController } from './controllers/admin/super-admin.controller';
+
+@Module({
+  imports: [NatsClientsModule],
+  controllers: [
+    GatewayController,
+    AuthController,
+    UserController,
+    ProjectController,
+    TaskController,
+    TimeController,
+    AgentController,
+    ScreenshotController,
+    ReportController,
+    NotificationController,
+    AdminController,
+    SuperAdminController,
+  ],
+  providers: [GatewayService],
+})
+export class GatewayModule {}

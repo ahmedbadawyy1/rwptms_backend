@@ -1,0 +1,394 @@
+import { Controller, Inject } from '@nestjs/common';
+import { MessagePattern, EventPattern, Payload, RpcException } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
+import { ClientProxy } from '@nestjs/microservices';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from './entities/user.entity';
+import { Organization } from './entities/organization.entity';
+import { UserService } from './services/user.service';
+import { TeamService } from './services/team.service';
+import { UserStatus, UserRole } from '@rwptms/shared';
+import { v4 as uuidv4 } from 'uuid';
+
+function slugFromName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+@Controller()
+export class UserSvcController {
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(Organization)
+    private readonly orgRepo: Repository<Organization>,
+    private readonly userService: UserService,
+    private readonly teamService: TeamService,
+    @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
+    @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
+    @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+  ) {}
+
+  @MessagePattern(NATS_PATTERNS.USER.CREATE_ORG_AND_USER)
+  async createOrgAndUser(
+    @Payload()
+    payload: {
+      orgName: string;
+      userId: string;
+      email: string;
+      firstName?: string;
+      lastName?: string;
+      timezone?: string;
+    },
+  ) {
+    const baseSlug = slugFromName(payload.orgName) || 'org';
+    let slug = baseSlug;
+    let n = 0;
+    while (await this.orgRepo.findOne({ where: { slug } })) {
+      slug = `${baseSlug}-${++n}`;
+    }
+    const org = await this.orgRepo.save(
+      this.orgRepo.create({
+        name: payload.orgName.trim(),
+        slug,
+        timezone: payload.timezone ?? 'UTC',
+      }),
+    );
+    const user = await this.userRepo.save(
+      this.userRepo.create({
+        id: payload.userId,
+        organizationId: org.id,
+        email: payload.email.toLowerCase(),
+        firstName: (payload.firstName ?? '').trim(),
+        lastName: (payload.lastName ?? '').trim(),
+        role: UserRole.ORG_ADMIN,
+        status: UserStatus.ACTIVE,
+        timezone: payload.timezone ?? 'UTC',
+      }),
+    );
+    return { orgId: org.id, user, organization: org };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER)
+  async getOrgIdForUser(@Payload() payload: { userId: string }) {
+    const user = await this.userRepo.findOne({
+      where: { id: payload.userId },
+      select: ['organizationId'],
+    });
+    return { orgId: user?.organizationId ?? null };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ME)
+  async getMe(@Payload() payload: { userId: string; orgId: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const user = await this.userRepo.findOne({
+      where: { id: payload.userId, organizationId: payload.orgId },
+    });
+    if (!user) throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
+    const org = await this.orgRepo.findOne({ where: { id: payload.orgId } });
+    return { user, organization: org };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_ME)
+  async updateMe(
+    @Payload() payload: { userId: string; orgId: string } & Record<string, unknown>,
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const { userId, orgId, ...dto } = payload;
+    const user = await this.userService.getUser(userId, orgId);
+    const allowed = ['firstName', 'lastName', 'avatarUrl', 'department', 'jobTitle', 'phone', 'timezone'];
+    const update: Record<string, unknown> = {};
+    for (const k of allowed) {
+      if ((dto as Record<string, unknown>)[k] !== undefined) update[k] = (dto as Record<string, unknown>)[k];
+    }
+    return this.userService.updateUser(userId, update as never, orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.CHANGE_PASSWORD)
+  async changePassword(
+    @Payload() payload: { userId: string; orgId: string; currentPassword?: string; newPassword?: string },
+  ) {
+    const result = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.CHANGE_PASSWORD, payload),
+    );
+    return result;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ORG)
+  async getOrg(@Payload() payload: { userId: string; orgId: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const org = await this.orgRepo.findOne({ where: { id: payload.orgId } });
+    if (!org) throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    return org;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_ORG)
+  async updateOrg(
+    @Payload() payload: { userId: string; orgId: string } & Record<string, unknown>,
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const { userId, orgId, ...dto } = payload;
+    const org = await this.orgRepo.findOne({ where: { id: orgId } });
+    if (!org) throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    const allowed = ['name', 'logoUrl', 'timezone', 'workStartTime', 'workEndTime', 'workDays'] as const;
+    for (const k of allowed) {
+      const v = (dto as Record<string, unknown>)[k];
+      if (v !== undefined) {
+        Object.assign(org, { [k]: v });
+      }
+    }
+    return this.orgRepo.save(org);
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ORG_STATS)
+  async getOrgStats(@Payload() payload: { userId: string; orgId: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const [userCount, teamCount] = await Promise.all([
+      this.userRepo.count({ where: { organizationId: payload.orgId } }),
+      this.teamService.listTeams(payload.orgId, { page: 1, limit: 1 }).then((r) => r.meta.total),
+    ]);
+    return { userCount, teamCount };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_USERS)
+  async listUsers(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number;
+      limit?: number;
+      search?: string;
+      role?: string;
+      status?: string;
+      teamId?: string;
+    },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.userService.listUsers(
+      payload.orgId,
+      {
+        search: payload.search,
+        role: payload.role as never,
+        status: payload.status as never,
+        teamId: payload.teamId,
+      },
+      { page: payload.page, limit: payload.limit },
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.INVITE_USER)
+  async inviteUser(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      email: string;
+      role: string;
+      firstName?: string;
+      lastName?: string;
+    },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const existing = await this.userRepo.findOne({
+      where: { email: payload.email.toLowerCase(), organizationId: payload.orgId },
+    });
+    if (existing) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Email already in organization' });
+    }
+    const { token } = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.INVITE_CREATE, {
+        orgId: payload.orgId,
+        email: payload.email.toLowerCase(),
+        role: payload.role,
+      }),
+    );
+    const user = await this.userRepo.save(
+      this.userRepo.create({
+        id: uuidv4(),
+        organizationId: payload.orgId,
+        email: payload.email.toLowerCase(),
+        firstName: payload.firstName ?? '',
+        lastName: payload.lastName ?? '',
+        role: payload.role as never,
+        status: UserStatus.INVITED,
+      }),
+    );
+    this.eventClient.emit('user.invited', {
+      userId: user.id,
+      email: user.email,
+      orgId: payload.orgId,
+      invitationToken: token,
+      role: user.role,
+    });
+    return { user, invitationToken: token };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.INVITE_BULK)
+  async inviteBulk(
+    @Payload()
+    payload: { userId: string; orgId: string; invites: Array<{ email: string; role: string; firstName?: string; lastName?: string }> },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const results: Array<{ email: string; user?: User; error?: string }> = [];
+    for (const inv of payload.invites) {
+      try {
+        const { user } = await this.inviteUser({
+          ...payload,
+          email: inv.email,
+          role: inv.role,
+          firstName: inv.firstName,
+          lastName: inv.lastName,
+        });
+        results.push({ email: inv.email, user });
+      } catch (e) {
+        results.push({
+          email: inv.email,
+          error: e instanceof Error ? e.message : 'Unknown error',
+        });
+      }
+    }
+    return { results };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_USER)
+  async getUser(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.userService.getUser(payload.id, payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_USER)
+  async updateUser(
+    @Payload()
+    payload: { userId: string; orgId: string; id: string } & Record<string, unknown>,
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const { userId, orgId, id, ...dto } = payload;
+    const user = await this.userService.getUser(id, orgId);
+    const oldRole = user.role;
+    const updated = await this.userService.updateUser(id, dto as never, orgId);
+    if (dto.role !== undefined && dto.role !== oldRole) {
+      this.eventClient.emit('user.role_changed', {
+        userId: id,
+        orgId,
+        oldRole,
+        newRole: dto.role,
+      });
+    }
+    return updated;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.DEACTIVATE_USER)
+  async deactivateUser(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const user = await this.userService.deactivateUser(payload.id, payload.orgId);
+    await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.REVOKE_USER, { userId: payload.id }),
+    );
+    this.eventClient.emit('user.deactivated', { userId: payload.id, orgId: payload.orgId });
+    return user;
+  }
+
+  @EventPattern('user.deactivated')
+  async onUserDeactivated(@Payload() payload: { userId: string; orgId?: string }) {
+    await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.REVOKE_USER, { userId: payload.userId }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ACTIVITY_SUMMARY)
+  async getActivitySummary(
+    @Payload()
+    payload: { userId: string; orgId: string; id: string; startDate?: string; endDate?: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    await this.userService.getUser(payload.id, payload.orgId);
+    try {
+      const result = await firstValueFrom(
+        this.agentClient.send(NATS_PATTERNS.AGENT.GET_ACTIVITY_SUMMARY, {
+          userId: payload.id,
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+        }),
+      );
+      return result;
+    } catch {
+      return { summary: [], totalMinutes: 0 };
+    }
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_TEAMS)
+  async listTeams(
+    @Payload() payload: { userId: string; orgId: string; page?: number; limit?: number },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.teamService.listTeams(payload.orgId, {
+      page: payload.page,
+      limit: payload.limit,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.CREATE_TEAM)
+  async createTeam(
+    @Payload()
+    payload: { userId: string; orgId: string; name: string; description?: string; managerId?: string; color?: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.teamService.createTeam(payload.orgId, {
+      name: payload.name,
+      description: payload.description,
+      managerId: payload.managerId,
+      color: payload.color,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_TEAM)
+  async updateTeam(
+    @Payload()
+    payload: { userId: string; orgId: string; id: string } & Record<string, unknown>,
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const { id, orgId, ...dto } = payload;
+    return this.teamService.updateTeam(id, orgId, dto as never);
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.DELETE_TEAM)
+  async deleteTeam(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    await this.teamService.deleteTeam(payload.id, payload.orgId);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.ADD_TEAM_MEMBER)
+  async addTeamMember(
+    @Payload()
+    payload: { userId: string; orgId: string; teamId: string; memberUserId: string; role?: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const member = await this.teamService.addMember(
+      payload.teamId,
+      payload.memberUserId,
+      payload.orgId,
+    );
+    this.eventClient.emit('team.member_added', {
+      teamId: payload.teamId,
+      userId: payload.memberUserId,
+      orgId: payload.orgId,
+    });
+    return member;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.REMOVE_TEAM_MEMBER)
+  async removeTeamMember(
+    @Payload() payload: { userId: string; orgId: string; teamId: string; memberUserId: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    await this.teamService.removeMember(payload.teamId, payload.memberUserId, payload.orgId);
+    return { success: true };
+  }
+}

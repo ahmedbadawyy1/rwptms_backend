@@ -1,0 +1,186 @@
+services:
+  postgres-auth:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_auth
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-users:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_users
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5434:5432'
+    volumes:
+      - postgres_users_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-projects:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_projects
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5435:5432'
+    volumes:
+      - postgres_projects_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-tasks:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_tasks
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5436:5432'
+    volumes:
+      - postgres_tasks_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-time:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_time
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5437:5432'
+    volumes:
+      - postgres_time_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-agent:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_agent
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5438:5432'
+    volumes:
+      - postgres_agent_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-screenshots:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_screenshots
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5439:5432'
+    volumes:
+      - postgres_screenshots_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-reports:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_reports
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5440:5432'
+    volumes:
+      - postgres_reports_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-notif:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_notif
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5441:5432'
+    volumes:
+      - postgres_notif_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-admin:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_admin
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5442:5432'
+    volumes:
+      - postgres_admin_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  nats:
+    image: nats:2.10-alpine
+    ports:
+      - '4222:4222'
+      - '8222:8222'
+    command: -js --http_port 8222
+    networks:
+      - rwptms_network
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    networks:
+      - rwptms_network
+
+  minio:
+    image: minio/minio:latest
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    environment:
+      MINIO_ROOT_USER: rwptms
+      MINIO_ROOT_PASSWORD: rwptms_secret
+    command: server /data --console-address ':9001'
+    volumes:
+      - minio_data:/data
+    networks:
+      - rwptms_network
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    ports:
+      - '1025:1025'
+      - '8025:8025'
+    networks:
+      - rwptms_network
+
+networks:
+  rwptms_network:
+    name: rwptms_network
+
+volumes:
+  postgres_auth_data:
+  postgres_users_data:
+  postgres_projects_data:
+  postgres_tasks_data:
+  postgres_time_data:
+  postgres_agent_data:
+  postgres_screenshots_data:
+  postgres_reports_data:
+  postgres_notif_data:
+  postgres_admin_data:
+  minio_data:

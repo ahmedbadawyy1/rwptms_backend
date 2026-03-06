@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@rwptms/shared": ["dist/libs/shared/src"],
+      "@rwptms/shared/*": ["dist/libs/shared/src/*"]
+    }
+  }
+}
