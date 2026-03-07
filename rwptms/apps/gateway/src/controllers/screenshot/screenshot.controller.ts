@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -21,6 +22,7 @@ import { CurrentUser } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ScreenshotUploadService } from './screenshot-upload.service';
 
 @ApiTags('screenshots')
 @Controller({ path: 'screenshots', version: '1' })
@@ -28,6 +30,7 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 export class ScreenshotController {
   constructor(
     @Inject('SCREENSHOT_SERVICE') private readonly screenshotClient: ClientProxy,
+    private readonly uploadService: ScreenshotUploadService,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -44,6 +47,7 @@ export class ScreenshotController {
         screenshot: { type: 'string', format: 'binary' },
         capturedAt: { type: 'string', format: 'date-time' },
         windowTitle: { type: 'string' },
+        checksum: { type: 'string' },
       },
     },
   })
@@ -52,18 +56,17 @@ export class ScreenshotController {
   async upload(
     @CurrentUser() user: IAuthUser,
     @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string },
-    @Body() body: { capturedAt?: string; windowTitle?: string },
+    @Body() body: { capturedAt?: string; windowTitle?: string; checksum?: string },
     @Req() req: { requestId?: string },
   ) {
-    const data = await firstValueFrom(
-      this.screenshotClient.send(NATS_PATTERNS.SCREENSHOT.UPLOAD, {
-        userId: user.userId,
-        orgId: user.orgId,
-        file: file ? { buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype } : undefined,
-        capturedAt: body?.capturedAt,
-        windowTitle: body?.windowTitle,
-      }),
-    );
+    if (!file?.buffer) {
+      throw new BadRequestException({ code: 'MISSING_FILE', message: 'No file uploaded' });
+    }
+    const data = await this.uploadService.upload(file.buffer, user.userId, user.orgId, {
+      capturedAt: body?.capturedAt,
+      windowTitle: body?.windowTitle,
+      checksum: body?.checksum,
+    });
     return wrapResponse(data, undefined, this.reqId(req));
   }
 

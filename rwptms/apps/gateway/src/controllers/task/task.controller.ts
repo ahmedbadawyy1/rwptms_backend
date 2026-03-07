@@ -24,9 +24,10 @@ import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
-import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'fs';
+import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { TaskAttachmentStorageService } from './task-attachment-storage.service';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import type { IPaginationMeta } from '@rwptms/shared';
 import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
@@ -49,6 +50,7 @@ export class TaskController {
   constructor(
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     private readonly config: ConfigService,
+    private readonly attachmentStorage: TaskAttachmentStorageService,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -322,14 +324,15 @@ export class TaskController {
     if (!file?.buffer) {
       throw new BadRequestException('File is required. Use multipart/form-data with key "file".');
     }
-    const uploadDir = this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
-    const taskDir = join(uploadDir, 'task-attachments', id);
-    mkdirSync(taskDir, { recursive: true });
     const safeName = (file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
     const filename = `${uuidv4()}-${safeName}`;
-    const relativePath = join('task-attachments', id, filename);
-    const absolutePath = join(uploadDir, relativePath);
-    writeFileSync(absolutePath, file.buffer);
+    const storagePath = `uploads/task-attachments/${id}/${filename}`;
+
+    await this.attachmentStorage.upload(
+      file.buffer,
+      storagePath,
+      file.mimetype ?? undefined,
+    );
 
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.UPLOAD_ATTACHMENT, {
@@ -339,7 +342,7 @@ export class TaskController {
         fileName: file.originalname || 'file',
         fileSize: file.size,
         fileType: file.mimetype ?? null,
-        storagePath: relativePath,
+        storagePath,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -363,15 +366,26 @@ export class TaskController {
         attachId,
       }),
     ) as { id: string; fileName: string; storagePath: string };
+    const raw = String(attachment.fileName ?? 'download').trim();
+    const safeAscii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/^\.+/, '') || 'download';
+    res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"`);
+
+    if (TaskAttachmentStorageService.isMinioPath(attachment.storagePath)) {
+      const stream = await this.attachmentStorage.getStream(attachment.storagePath);
+      if (!stream) {
+        res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found in storage' } });
+        return;
+      }
+      stream.pipe(res);
+      return;
+    }
+
     const uploadDir = this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
     const absolutePath = join(uploadDir, attachment.storagePath);
     if (!existsSync(absolutePath)) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found on server' } });
       return;
     }
-    const raw = String(attachment.fileName ?? 'download').trim();
-    const safeAscii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/^\.+/, '') || 'download';
-    res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"`);
     createReadStream(absolutePath).pipe(res);
   }
 
@@ -384,6 +398,17 @@ export class TaskController {
     @Param('attachId') attachId: string,
     @Req() req: { requestId?: string },
   ) {
+    const attachment = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_ATTACHMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        taskId: id,
+        attachId,
+      }),
+    ) as { id: string; storagePath: string } | null;
+    if (attachment?.storagePath && TaskAttachmentStorageService.isMinioPath(attachment.storagePath)) {
+      await this.attachmentStorage.delete(attachment.storagePath);
+    }
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.DELETE_ATTACHMENT, {
         userId: user.userId,

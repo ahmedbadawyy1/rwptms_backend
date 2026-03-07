@@ -114,6 +114,7 @@ export const NATS_PATTERNS = {
   },
   SCREENSHOT: {
     UPLOAD: 'screenshot.upload',
+    UPLOAD_METADATA: 'screenshot.upload_metadata',
     GET: 'screenshot.get',
     LIST: 'screenshot.list',
     THUMBNAIL: 'screenshot.thumbnail',

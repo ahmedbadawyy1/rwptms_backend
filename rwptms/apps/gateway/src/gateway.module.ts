@@ -11,6 +11,8 @@ import { AgentController } from './controllers/agent/agent.controller';
 import { ActivityController } from './controllers/activity/activity.controller';
 import { AppClassificationsController } from './controllers/app-classifications/app-classifications.controller';
 import { ScreenshotController } from './controllers/screenshot/screenshot.controller';
+import { ScreenshotUploadService } from './controllers/screenshot/screenshot-upload.service';
+import { TaskAttachmentStorageService } from './controllers/task/task-attachment-storage.service';
 import { ReportController } from './controllers/report/report.controller';
 import { NotificationController } from './controllers/notification/notification.controller';
 import { AdminController } from './controllers/admin/admin.controller';
@@ -34,6 +36,6 @@ import { SuperAdminController } from './controllers/admin/super-admin.controller
     AdminController,
     SuperAdminController,
   ],
-  providers: [GatewayService],
+  providers: [GatewayService, ScreenshotUploadService, TaskAttachmentStorageService],
 })
 export class GatewayModule {}

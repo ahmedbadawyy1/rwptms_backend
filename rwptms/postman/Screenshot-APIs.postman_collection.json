@@ -1,0 +1,219 @@
+{
+  "info": {
+    "name": "RWPTMS - Screenshot APIs",
+    "description": "Screenshot upload, list, get, thumbnail, and delete APIs. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first. Upload requires active work session (check in via Time APIs). Multipart form-data for upload.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "screenshotId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken saved to collection variables."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Screenshots",
+      "item": [
+        {
+          "name": "Upload screenshot",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "screenshot", "type": "file", "src": "", "description": "PNG or JPEG file" },
+                { "key": "capturedAt", "value": "{{$isoTimestamp}}", "type": "text", "description": "ISO timestamp (optional)" },
+                { "key": "windowTitle", "value": "My app window", "type": "text", "description": "Window title (optional)" }
+              ]
+            },
+            "url": "{{baseUrl}}/v1/screenshots/upload",
+            "description": "POST /v1/screenshots/upload — Upload screenshot. Requires active work session (check in first via Time APIs). Multipart: screenshot (file, PNG/JPEG), capturedAt (optional ISO), windowTitle (optional)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('screenshotId', json.data.id);",
+                  "  console.log('screenshotId saved:', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "List screenshots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/screenshots?page=1&limit=20&userId=&startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "screenshots"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "userId", "value": "", "description": "Filter by user (optional)" },
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD (optional)" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD (optional)" }
+              ]
+            },
+            "description": "GET /v1/screenshots — Paginated list. Returns metadata only (no signed URLs)."
+          }
+        },
+        {
+          "name": "Get screenshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/screenshots/{{screenshotId}}",
+            "description": "GET /v1/screenshots/:id — Metadata + signed URL for download. Owner or manager only."
+          }
+        },
+        {
+          "name": "Get thumbnail URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/screenshots/{{screenshotId}}/thumbnail",
+            "description": "GET /v1/screenshots/:id/thumbnail — Returns signed URL for 320x180 thumbnail. Owner or manager only."
+          }
+        },
+        {
+          "name": "Delete screenshot",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/screenshots/{{screenshotId}}",
+            "description": "DELETE /v1/screenshots/:id — Delete screenshot from S3 and mark as deleted. Owner only."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Flow",
+      "item": [
+        {
+          "name": "1 - Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get accessToken."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Check in (Time)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/time/checkin",
+            "description": "Start work session (required before upload)."
+          }
+        },
+        {
+          "name": "3 - Upload screenshot",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "screenshot", "type": "file", "src": "" },
+                { "key": "capturedAt", "value": "{{$isoTimestamp}}", "type": "text" }
+              ]
+            },
+            "url": "{{baseUrl}}/v1/screenshots/upload",
+            "description": "Select a PNG or JPEG file in the form-data before sending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('screenshotId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Get screenshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/screenshots/{{screenshotId}}"
+          }
+        }
+      ]
+    }
+  ]
+}
