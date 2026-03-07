@@ -1,0 +1,342 @@
+{
+  "info": {
+    "name": "RWPTMS - Time APIs (Work Sessions & Task Timers)",
+    "description": "Time/work session and task timer APIs. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first; then Check in → optional Break start/end → Start task timer (set taskId) → Stop timer → Check out. Validate session anytime.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "taskId", "value": "" },
+    { "key": "workSessionId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken is saved to collection variables."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Time",
+      "item": [
+        {
+          "name": "Check in",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/v1/time/checkin",
+            "description": "POST /v1/time/checkin — Start work session for today. One session per user per day. Returns work session (save id as workSessionId for Correct session / Get timeline)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('workSessionId', json.data.id);",
+                  "  console.log('workSessionId saved:', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check out",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/v1/time/checkout",
+            "description": "POST /v1/time/checkout — End today's work session. Computes totalSecs, productivity (calls agent-svc for activeSecs/idleSecs), closes any open task timers, emits employee.checked_out."
+          }
+        },
+        {
+          "name": "Start break",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"breakType\": \"short_break\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/time/break/start",
+            "description": "POST /v1/time/break/start — Start a break (work session must be active). breakType: short_break | lunch_break | other."
+          }
+        },
+        {
+          "name": "End break",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/v1/time/break/end",
+            "description": "POST /v1/time/break/end — End the current open break and set session back to active."
+          }
+        },
+        {
+          "name": "Start task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"{{taskId}}\",\n  \"notes\": \"Implementing login screen and auth flow\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/time/task-timer/start",
+            "description": "POST /v1/time/task-timer/start — Start timer for a task. Requires active work session. taskId required; notes optional (saved on the task session). If another task timer is active, it is paused first."
+          }
+        },
+        {
+          "name": "Pause task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/v1/time/task-timer/pause",
+            "description": "POST /v1/time/task-timer/pause — Pause the current active task timer for the user."
+          }
+        },
+        {
+          "name": "Resume task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/v1/time/task-timer/resume",
+            "description": "POST /v1/time/task-timer/resume — Resume the current paused task timer."
+          }
+        },
+        {
+          "name": "Stop task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notes\": \"Completed API integration and tests\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/time/task-timer/stop",
+            "description": "POST /v1/time/task-timer/stop — Stop the current active or paused task timer and compute total duration. Optional body: taskId (if multiple timers), notes (saved on the session when stopping)."
+          }
+        },
+        {
+          "name": "Validate session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/time/session/validate",
+            "description": "GET /v1/time/session/validate — Returns { active, sessionId, userId, orgId } for current user's today session."
+          }
+        },
+        {
+          "name": "Correct session (manager)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkedInAt\": \"2025-03-07T09:00:00.000Z\",\n  \"checkedOutAt\": \"2025-03-07T17:30:00.000Z\",\n  \"reason\": \"Manager correction: times were recorded incorrectly by system.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/time/session/correct?sessionId={{workSessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "time", "session", "correct"],
+              "query": [
+                { "key": "sessionId", "value": "{{workSessionId}}", "description": "Work session UUID (from Check in response)" }
+              ]
+            },
+            "description": "POST /v1/time/session/correct?sessionId= — Manager only. Override checkedInAt/checkedOutAt (ISO strings), reason required (min 10 chars). Recomputes totalSecs and productivityPct."
+          }
+        },
+        {
+          "name": "Get timeline",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/time/timeline?startDate=&endDate=&workSessionId={{workSessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "time", "timeline"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "Optional date filter" },
+                { "key": "endDate", "value": "", "description": "Optional date filter" },
+                { "key": "workSessionId", "value": "{{workSessionId}}", "description": "Work session UUID for timeline of that day" }
+              ]
+            },
+            "description": "GET /v1/time/timeline — Work session + breaks + task sessions in chronological order. Gateway may pass startDate/endDate or workSessionId; use workSessionId when available."
+          }
+        },
+        {
+          "name": "Get sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/time/sessions?startDate=&endDate=&userId=&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "time", "sessions"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date (YYYY-MM-DD)" },
+                { "key": "endDate", "value": "", "description": "To date (YYYY-MM-DD)" },
+                { "key": "userId", "value": "", "description": "Filter by user (if permitted)" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            },
+            "description": "GET /v1/time/sessions — Paginated work sessions. Query: startDate, endDate, userId, page, limit."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Flow",
+      "item": [
+        {
+          "name": "1 - Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Run first to set accessToken."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Check in",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/time/checkin"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('workSessionId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Validate session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/time/session/validate",
+            "description": "Verify session is active."
+          }
+        },
+        {
+          "name": "4 - Start task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"{{taskId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/time/task-timer/start",
+            "description": "Set taskId variable (e.g. from Task APIs Create task) before running."
+          }
+        },
+        {
+          "name": "5 - Stop task timer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/time/task-timer/stop"
+          }
+        },
+        {
+          "name": "6 - Check out",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/time/checkout"
+          }
+        }
+      ]
+    }
+  ]
+}
