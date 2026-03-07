@@ -1,10 +1,123 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
+import { ClientProxyFactory, Transport } from '@nestjs/microservices';
+import Redis from 'ioredis';
+import {
+  ProductivityReport,
+  AppUsageSummary,
+  KpiThreshold,
+  KpiAlert,
+  ReportExport,
+} from './entities';
 import { ReportSvcController } from './report-svc.controller';
 import { ReportSvcService } from './report-svc.service';
+import { ReportGeneratorService } from './services/report-generator.service';
+import { KpiEvaluatorService } from './services/kpi-evaluator.service';
+import { ReportExportProcessor } from './services/report-export.processor';
+import { ReportSvcCron } from './report-svc.cron';
 
 @Module({
-  imports: [],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
+    TypeOrmModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: (config: ConfigService) => ({
+        type: 'postgres',
+        url:
+          config.get<string>('REPORTS_DB_URL') ??
+          'postgresql://rwptms:rwptms_secret@localhost:5440/rwptms_reports',
+        entities: [
+          ProductivityReport,
+          AppUsageSummary,
+          KpiThreshold,
+          KpiAlert,
+          ReportExport,
+        ],
+        autoLoadEntities: true,
+        synchronize: process.env.NODE_ENV !== 'production',
+      }),
+      inject: [ConfigService],
+    }),
+    TypeOrmModule.forFeature([
+      ProductivityReport,
+      AppUsageSummary,
+      KpiThreshold,
+      KpiAlert,
+      ReportExport,
+    ]),
+  ],
   controllers: [ReportSvcController],
-  providers: [ReportSvcService],
+  providers: [
+    ReportSvcService,
+    ReportGeneratorService,
+    KpiEvaluatorService,
+    ReportExportProcessor,
+    ReportSvcCron,
+    {
+      provide: 'REDIS',
+      useFactory: (config: ConfigService) => {
+        const url = config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+        return new Redis(url);
+      },
+      inject: [ConfigService],
+    },
+    {
+      provide: 'TIME_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'AGENT_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'TASK_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'USER_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'EVENT_CLIENT',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'ADMIN_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+        }),
+      inject: [ConfigService],
+    },
+  ],
 })
 export class ReportSvcModule {}

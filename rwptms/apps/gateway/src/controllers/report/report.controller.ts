@@ -116,6 +116,94 @@ export class ReportController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('productivity/org')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get org productivity report (alias)' })
+  @ApiResponse({ status: 200, description: 'Org report' })
+  async getProductivityOrg(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_ORG_REPORT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('apps/:userId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'App usage breakdown for one user' })
+  @ApiResponse({ status: 200, description: 'App usage breakdown' })
+  async getAppUsageBreakdown(
+    @CurrentUser() user: IAuthUser,
+    @Param('userId') targetUserId: string,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_APP_USAGE_BREAKDOWN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId,
+        startDate: query.startDate,
+        endDate: query.endDate,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('timeline/:userId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Full-day activity timeline for user' })
+  @ApiResponse({ status: 200, description: 'Activity timeline by hour' })
+  async getActivityTimeline(
+    @CurrentUser() user: IAuthUser,
+    @Param('userId') targetUserId: string,
+    @Query() query: { date?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_ACTIVITY_TIMELINE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId,
+        date: query.date,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('comparison')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Compare multiple employees' })
+  @ApiResponse({ status: 200, description: 'Side-by-side comparison' })
+  async getComparison(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto & { userIds?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const userIds = query.userIds ? query.userIds.split(',').map((id) => id.trim()).filter(Boolean) : [];
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_COMPARISON, {
+        userId: user.userId,
+        orgId: user.orgId,
+        userIds,
+        startDate: query.startDate,
+        endDate: query.endDate,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('manager-dashboard')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)

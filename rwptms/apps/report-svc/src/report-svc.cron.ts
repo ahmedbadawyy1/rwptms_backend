@@ -1,0 +1,144 @@
+import { Injectable, Inject } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, LessThan } from 'typeorm';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom, timeout, catchError, of } from 'rxjs';
+import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { ConfigService } from '@nestjs/config';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { ReportExport } from './entities';
+import { ReportGeneratorService } from './services/report-generator.service';
+import { KpiEvaluatorService } from './services/kpi-evaluator.service';
+
+@Injectable()
+export class ReportSvcCron {
+  private readonly s3: S3Client | null = null;
+  private readonly bucket: string;
+
+  constructor(
+    @InjectRepository(ReportExport) private readonly exportRepo: Repository<ReportExport>,
+    private readonly reportGenerator: ReportGeneratorService,
+    private readonly kpiEvaluator: KpiEvaluatorService,
+    private readonly config: ConfigService,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
+    @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
+    @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+  ) {
+    const endpoint = this.config.get<string>('MINIO_ENDPOINT');
+    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
+    const region = this.config.get<string>('AWS_REGION') ?? 'us-east-1';
+    const accessKey = this.config.get<string>('MINIO_ACCESS_KEY') ?? '';
+    const secretKey = this.config.get<string>('MINIO_SECRET_KEY') ?? '';
+    this.bucket = this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
+    if (endpoint && accessKey && secretKey) {
+      this.s3 = new S3Client({
+        region,
+        endpoint: `http://${endpoint}:${port}`,
+        forcePathStyle: true,
+        credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
+      });
+    }
+  }
+
+  /** Generate daily reports for all users (spec 9.2). Run at 23:50 daily. */
+  @Cron('50 23 * * *')
+  async generateAllDailyReports() {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const dateStr = yesterday.toISOString().slice(0, 10);
+    let orgs: { id: string }[] = [];
+    try {
+      const res = await firstValueFrom(
+        this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_ORGS, {}).pipe(
+          timeout(8000),
+          catchError(() => of({ data: [] })),
+        ),
+      );
+      orgs = (res as { data?: { id: string }[] }).data ?? [];
+    } catch {
+      return;
+    }
+    for (const org of orgs) {
+      let users: { id: string }[] = [];
+      try {
+        const uRes = await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
+            userId: org.id,
+            orgId: org.id,
+            limit: 500,
+          }).pipe(timeout(5000), catchError(() => of({ data: [] }))),
+        );
+        users = (uRes as { data?: { id: string }[] }).data ?? [];
+      } catch {
+        continue;
+      }
+      for (const u of users) {
+        try {
+          const report = await this.reportGenerator.generateDailyReport(u.id, org.id, dateStr);
+          await this.kpiEvaluator.evaluateKpiThresholds(u.id, org.id, report);
+        } catch {
+          // skip failed user
+        }
+      }
+    }
+  }
+
+  /** Emit task.overdue for each overdue task. Run at 01:00 daily. */
+  @Cron('0 1 * * *')
+  async detectOverdueTasks() {
+    let orgs: { id: string }[] = [];
+    try {
+      const res = await firstValueFrom(
+        this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_ORGS, {}).pipe(
+          timeout(8000),
+          catchError(() => of({ data: [] })),
+        ),
+      );
+      orgs = (res as { data?: { id: string }[] }).data ?? [];
+    } catch {
+      return;
+    }
+    for (const org of orgs) {
+      let tasks: { taskId: string; userId: string | null }[] = [];
+      try {
+        tasks = await firstValueFrom(
+          this.taskClient.send(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS, { orgId: org.id }).pipe(
+            timeout(10000),
+            catchError(() => of([])),
+          ),
+        ) as { taskId: string; userId: string | null }[];
+      } catch {
+        continue;
+      }
+      for (const t of tasks) {
+        this.eventClient.emit('task.overdue', {
+          taskId: t.taskId,
+          userId: t.userId,
+          organizationId: org.id,
+        });
+      }
+    }
+  }
+
+  /** Delete expired export files from S3, set status to deleted. Run at 03:00 daily. */
+  @Cron('0 3 * * *')
+  async cleanupExpiredExports() {
+    const expired = await this.exportRepo.find({
+      where: { expiresAt: LessThan(new Date()), status: 'ready' as const },
+    });
+    for (const ex of expired) {
+      if (ex.filePath && this.s3) {
+        try {
+          await this.s3.send(
+            new DeleteObjectCommand({ Bucket: this.bucket, Key: ex.filePath }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+      await this.exportRepo.update(ex.id, { status: 'deleted' });
+    }
+  }
+}

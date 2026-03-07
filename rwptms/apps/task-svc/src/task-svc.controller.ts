@@ -3,6 +3,7 @@ import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import {
   Task,
@@ -569,5 +570,121 @@ export class TaskSvcController {
   async countByColumn(@Payload() payload: { columnId: string }) {
     const result = await this.taskRepo.count({ where: { columnId: payload.columnId } });
     return { count: result };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_STATS_FOR_USER)
+  async getStatsForUser(
+    @Payload()
+    payload: { userId: string; orgId: string; startDate?: string; endDate?: string },
+  ) {
+    const res = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        page: 1,
+        limit: 500,
+      }),
+    ).catch(() => ({ data: [] as { id: string }[] }));
+    const projectIds = Array.isArray((res as { data?: { id: string }[] }).data)
+      ? (res as { data: { id: string }[] }).data.map((p) => p.id)
+      : [];
+    if (projectIds.length === 0) {
+      return {
+        tasksStarted: 0,
+        tasksCompleted: 0,
+        tasksOverdue: 0,
+        estimatedHours: 0,
+        actualHours: 0,
+      };
+    }
+    const qb = this.taskRepo
+      .createQueryBuilder('t')
+      .where('t.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('t.is_archived = false');
+    const startDate = payload.startDate;
+    const endDate = payload.endDate;
+    const tasksStarted =
+      startDate && endDate
+        ? await qb
+            .clone()
+            .andWhere('t.created_at::date >= :start', { start: startDate })
+            .andWhere('t.created_at::date <= :end', { end: endDate })
+            .getCount()
+        : await qb.clone().getCount();
+    const tasksCompleted =
+      startDate && endDate
+        ? await this.taskRepo
+            .createQueryBuilder('t')
+            .where('t.assignee_id = :userId', { userId: payload.userId })
+            .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+            .andWhere('t.is_archived = false')
+            .andWhere('t.status = :done', { done: 'done' })
+            .andWhere('t.completed_at IS NOT NULL')
+            .andWhere('t.completed_at::date >= :start', { start: startDate })
+            .andWhere('t.completed_at::date <= :end', { end: endDate })
+            .getCount()
+        : await this.taskRepo
+            .createQueryBuilder('t')
+            .where('t.assignee_id = :userId', { userId: payload.userId })
+            .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+            .andWhere('t.is_archived = false')
+            .andWhere('t.status = :done', { done: 'done' })
+            .getCount();
+    const today = new Date().toISOString().slice(0, 10);
+    const tasksOverdue = await this.taskRepo
+      .createQueryBuilder('t')
+      .where('t.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('t.is_archived = false')
+      .andWhere('t.due_date < :today', { today })
+      .andWhere('t.status NOT IN (:...statuses)', { statuses: ['done', 'cancelled'] })
+      .getCount();
+    const sums = await this.taskRepo
+      .createQueryBuilder('t')
+      .select('COALESCE(SUM(CAST(t.estimated_hours AS DECIMAL)), 0)', 'est')
+      .addSelect('COALESCE(SUM(CAST(t.actual_hours AS DECIMAL)), 0)', 'act')
+      .where('t.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('t.is_archived = false');
+    if (startDate && endDate) {
+      sums.andWhere('t.created_at::date >= :start', { start: startDate }).andWhere('t.created_at::date <= :end', { end: endDate });
+    }
+    const row = await sums.getRawOne<{ est: string; act: string }>();
+    return {
+      tasksStarted,
+      tasksCompleted,
+      tasksOverdue,
+      estimatedHours: parseFloat(row?.est ?? '0') || 0,
+      actualHours: parseFloat(row?.act ?? '0') || 0,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS)
+  async getOverdueTasks(@Payload() payload: { orgId: string; userId?: string }) {
+    const res = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
+        userId: payload.userId ?? payload.orgId,
+        orgId: payload.orgId,
+        page: 1,
+        limit: 500,
+      }),
+    ).catch(() => ({ data: [] as { id: string }[] }));
+    const projectIds = Array.isArray((res as { data?: { id: string }[] }).data)
+      ? (res as { data: { id: string }[] }).data.map((p) => p.id)
+      : [];
+    if (projectIds.length === 0) return [];
+    const today = new Date().toISOString().slice(0, 10);
+    const tasks = await this.taskRepo
+      .createQueryBuilder('t')
+      .select('t.id', 'taskId')
+      .addSelect('t.assignee_id', 'userId')
+      .addSelect('t.project_id', 'projectId')
+      .where('t.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('t.is_archived = false')
+      .andWhere('t.due_date < :today', { today })
+      .andWhere('t.status NOT IN (:...statuses)', { statuses: ['done', 'cancelled'] })
+      .getRawMany<{ taskId: string; userId: string | null; projectId: string }>();
+    return tasks.map((t) => ({ taskId: t.taskId, userId: t.userId, projectId: t.projectId }));
   }
 }

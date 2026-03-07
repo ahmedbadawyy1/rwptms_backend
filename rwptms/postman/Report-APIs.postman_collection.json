@@ -1,0 +1,347 @@
+{
+  "info": {
+    "name": "RWPTMS - Report APIs",
+    "description": "Productivity reports, app usage, timeline, comparison, manager dashboard, export, and KPI alerts/thresholds. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first. Some endpoints require manager or org_admin role.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "userId", "value": "", "description": "Target user ID for employee reports" },
+    { "key": "teamId", "value": "", "description": "Team ID for team report" },
+    { "key": "exportId", "value": "" },
+    { "key": "thresholdId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken saved to collection variables."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Productivity Reports",
+      "item": [
+        {
+          "name": "Get my report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/me?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "me"],
+              "query": [
+                { "key": "startDate", "value": "2026-03-01", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "2026-03-08", "description": "To date YYYY-MM-DD" }
+              ]
+            },
+            "description": "GET /v1/reports/me — Own productivity report + app usage summaries for date range."
+          }
+        },
+        {
+          "name": "Get employee report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/user/{{userId}}?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "user", "{{userId}}"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD" }
+              ]
+            },
+            "description": "GET /v1/reports/user/:userId — Employee report (manager/org_admin only). Set userId variable."
+          }
+        },
+        {
+          "name": "Get team report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/team/{{teamId}}?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "team", "{{teamId}}"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD" }
+              ]
+            },
+            "description": "GET /v1/reports/team/:teamId — Team aggregate report (manager/org_admin). Set teamId variable."
+          }
+        },
+        {
+          "name": "Get org report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/org?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "org"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD" }
+              ]
+            },
+            "description": "GET /v1/reports/org — Org-wide dashboard (org_admin only)."
+          }
+        },
+        {
+          "name": "Get org productivity report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/productivity/org?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "productivity", "org"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD" }
+              ]
+            },
+            "description": "GET /v1/reports/productivity/org — Same as org report (org_admin only)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "App Usage & Timeline",
+      "item": [
+        {
+          "name": "App usage breakdown",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/apps/{{userId}}?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "apps", "{{userId}}"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD (optional)" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD (optional)" }
+              ]
+            },
+            "description": "GET /v1/reports/apps/:userId — App usage breakdown for one user (manager/org_admin)."
+          }
+        },
+        {
+          "name": "Activity timeline",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/timeline/{{userId}}?date=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "timeline", "{{userId}}"],
+              "query": [
+                { "key": "date", "value": "", "description": "Date YYYY-MM-DD (optional, default today)" }
+              ]
+            },
+            "description": "GET /v1/reports/timeline/:userId — Full-day activity timeline by hour (manager/org_admin)."
+          }
+        },
+        {
+          "name": "Compare employees",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/comparison?userIds=&startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "comparison"],
+              "query": [
+                { "key": "userIds", "value": "", "description": "Comma-separated user IDs (e.g. uuid1,uuid2,uuid3)" },
+                { "key": "startDate", "value": "", "description": "From date YYYY-MM-DD (optional)" },
+                { "key": "endDate", "value": "", "description": "To date YYYY-MM-DD (optional)" }
+              ]
+            },
+            "description": "GET /v1/reports/comparison — Compare multiple employees side-by-side (manager/org_admin)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Manager Dashboard",
+      "item": [
+        {
+          "name": "Manager dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/manager-dashboard?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "manager-dashboard"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "Optional" },
+                { "key": "endDate", "value": "", "description": "Optional" }
+              ]
+            },
+            "description": "GET /v1/reports/manager-dashboard — Real-time team status: heartbeat, currentApp, productivityPctToday, tasksCompletedToday, checkinTime (manager/org_admin)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Export",
+      "item": [
+        {
+          "name": "Queue export",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"format\": \"pdf\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/export?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "export"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "Optional" },
+                { "key": "endDate", "value": "", "description": "Optional" }
+              ]
+            },
+            "description": "POST /v1/reports/export — Queue async PDF/CSV export. Body: { format: 'pdf' | 'csv' }. Returns exportId."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.exportId) {",
+                  "  pm.collectionVariables.set('exportId', json.data.exportId);",
+                  "  console.log('exportId saved:', json.data.exportId);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get export status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/reports/export/{{exportId}}",
+            "description": "GET /v1/reports/export/:exportId — Poll export job status. When ready, returns downloadUrl."
+          }
+        }
+      ]
+    },
+    {
+      "name": "KPI Alerts & Thresholds",
+      "item": [
+        {
+          "name": "List KPI alerts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/alerts?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "alerts"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            },
+            "description": "GET /v1/reports/alerts — List triggered KPI alerts (manager/org_admin)."
+          }
+        },
+        {
+          "name": "Create KPI threshold",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"metricName\": \"productivity_pct\",\n  \"warningThreshold\": 50,\n  \"criticalThreshold\": 30,\n  \"alertManager\": true,\n  \"alertEmployee\": false\n}"
+            },
+            "url": "{{baseUrl}}/v1/reports/thresholds",
+            "description": "POST /v1/reports/thresholds — Create KPI alert rule (org_admin). Metrics: productivity_pct, idle_pct, task_overdue_count, distracting_app_pct."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('thresholdId', json.data.id);",
+                  "  console.log('thresholdId saved:', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update KPI threshold",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"warningThreshold\": 55,\n  \"criticalThreshold\": 35,\n  \"isActive\": true\n}"
+            },
+            "url": "{{baseUrl}}/v1/reports/thresholds/{{thresholdId}}",
+            "description": "PATCH /v1/reports/thresholds/:id — Update KPI rule (org_admin)."
+          }
+        },
+        {
+          "name": "Delete KPI threshold",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/reports/thresholds/{{thresholdId}}",
+            "description": "DELETE /v1/reports/thresholds/:id — Delete KPI rule (org_admin)."
+          }
+        }
+      ]
+    }
+  ]
+}

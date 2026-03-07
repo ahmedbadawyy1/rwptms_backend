@@ -1,12 +1,426 @@
-import { Controller, Get } from '@nestjs/common';
-import { ReportSvcService } from './report-svc.service';
+import { Controller, Inject } from '@nestjs/common';
+import { MessagePattern, Payload, RpcException, EventPattern } from '@nestjs/microservices';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, Between, In } from 'typeorm';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom, timeout, catchError, of } from 'rxjs';
+import type Redis from 'ioredis';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import {
+  ProductivityReport,
+  AppUsageSummary,
+  KpiThreshold,
+  KpiAlert,
+  ReportExport,
+} from './entities';
+import { ReportGeneratorService } from './services/report-generator.service';
+import { KpiEvaluatorService } from './services/kpi-evaluator.service';
+import { ReportExportProcessor } from './services/report-export.processor';
+type ReportQuery = {
+  userId: string;
+  orgId: string;
+  startDate?: string;
+  endDate?: string;
+  targetUserId?: string;
+  teamId?: string;
+  period?: string;
+  page?: number;
+  limit?: number;
+};
 
 @Controller()
 export class ReportSvcController {
-  constructor(private readonly reportSvcService: ReportSvcService) {}
+  constructor(
+    @InjectRepository(ProductivityReport) private readonly reportRepo: Repository<ProductivityReport>,
+    @InjectRepository(AppUsageSummary) private readonly usageRepo: Repository<AppUsageSummary>,
+    @InjectRepository(KpiThreshold) private readonly thresholdRepo: Repository<KpiThreshold>,
+    @InjectRepository(KpiAlert) private readonly alertRepo: Repository<KpiAlert>,
+    @InjectRepository(ReportExport) private readonly exportRepo: Repository<ReportExport>,
+    private readonly reportGenerator: ReportGeneratorService,
+    private readonly kpiEvaluator: KpiEvaluatorService,
+    @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
+    @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
+    @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    @Inject('REDIS') private readonly redis: Redis,
+    private readonly exportProcessor: ReportExportProcessor,
+  ) {}
 
-  @Get()
-  getHello(): string {
-    return this.reportSvcService.getHello();
+  @EventPattern('report-export.job')
+  async onReportExportJob(payload: {
+    exportId: string;
+    userId: string;
+    orgId: string;
+    format: string;
+    parameters?: Record<string, unknown>;
+  }) {
+    await this.exportProcessor.handleExportJob(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_MY_REPORT)
+  async getMyReport(@Payload() payload: ReportQuery) {
+    const userId = payload.userId;
+    const orgId = payload.orgId;
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    const reports = await this.reportRepo.find({
+      where: { userId, organizationId: orgId, reportDate: Between(start, end) },
+      order: { reportDate: 'DESC' },
+    });
+    const summaries = await this.usageRepo.find({
+      where: { userId, reportDate: Between(start, end) },
+      order: { reportDate: 'DESC', totalSecs: 'DESC' },
+    });
+    return { productivityReports: reports, appUsageSummaries: summaries };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_USER_REPORT)
+  async getUserReport(@Payload() payload: ReportQuery) {
+    const targetUserId = payload.targetUserId ?? payload.userId;
+    const orgId = payload.orgId;
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    const reports = await this.reportRepo.find({
+      where: { userId: targetUserId, organizationId: orgId, reportDate: Between(start, end) },
+      order: { reportDate: 'DESC' },
+    });
+    const summaries = await this.usageRepo.find({
+      where: { userId: targetUserId, reportDate: Between(start, end) },
+      order: { reportDate: 'DESC', totalSecs: 'DESC' },
+    });
+    return { productivityReports: reports, appUsageSummaries: summaries };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_TEAM_REPORT)
+  async getTeamReport(@Payload() payload: ReportQuery) {
+    const orgId = payload.orgId;
+    const teamId = payload.teamId;
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    const usersRes = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
+        userId: payload.userId,
+        orgId,
+        teamId,
+        limit: 500,
+      }).pipe(timeout(10000), catchError(() => of({ data: [] as { id: string }[] }))),
+    );
+    const users = (usersRes as { data?: { id: string }[] }).data ?? [];
+    const userIds = users.map((u) => u.id);
+    if (userIds.length === 0) {
+      return { productivityReports: [], appUsageSummaries: [], breakdown: [] };
+    }
+    const reports = await this.reportRepo
+      .createQueryBuilder('r')
+      .where('r.organization_id = :orgId', { orgId })
+      .andWhere('r.report_date BETWEEN :start AND :end', { start, end })
+      .andWhere('r.user_id IN (:...userIds)', { userIds })
+      .orderBy('r.report_date', 'DESC')
+      .addOrderBy('r.user_id')
+      .getMany();
+    const summaries = await this.usageRepo
+      .createQueryBuilder('u')
+      .where('u.report_date BETWEEN :start AND :end', { start, end })
+      .andWhere('u.user_id IN (:...userIds)', { userIds })
+      .orderBy('u.total_secs', 'DESC')
+      .getMany();
+    const breakdown = userIds.map((uid) => ({
+      userId: uid,
+      reports: reports.filter((r) => r.userId === uid),
+      summaries: summaries.filter((s) => s.userId === uid),
+    }));
+    return { productivityReports: reports, appUsageSummaries: summaries, breakdown };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_ORG_REPORT)
+  async getOrgReport(@Payload() payload: ReportQuery) {
+    const orgId = payload.orgId;
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    const reports = await this.reportRepo.find({
+      where: { organizationId: orgId, reportDate: Between(start, end) },
+      order: { reportDate: 'DESC', userId: 'ASC' },
+    });
+    const userIds = [...new Set(reports.map((r) => r.userId))];
+    const summaries =
+      userIds.length === 0
+        ? []
+        : await this.usageRepo
+            .createQueryBuilder('u')
+            .where('u.report_date BETWEEN :start AND :end', { start, end })
+            .andWhere('u.user_id IN (:...userIds)', { userIds })
+            .getMany();
+    const byDate = new Map<string, { totalWorkSecs: number; totalActive: number; tasksCompleted: number }>();
+    for (const r of reports) {
+      const cur = byDate.get(r.reportDate) ?? { totalWorkSecs: 0, totalActive: 0, tasksCompleted: 0 };
+      cur.totalWorkSecs += r.totalWorkSecs;
+      cur.totalActive += r.activeSecs;
+      cur.tasksCompleted += r.tasksCompleted;
+      byDate.set(r.reportDate, cur);
+    }
+    return {
+      productivityReports: reports,
+      appUsageSummaries: summaries,
+      aggregates: Object.fromEntries(byDate),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_APP_USAGE_BREAKDOWN)
+  async getAppUsageBreakdown(
+    @Payload() payload: { userId: string; orgId: string; targetUserId: string; startDate?: string; endDate?: string },
+  ) {
+    const targetUserId = payload.targetUserId;
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    const appUsage = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        targetUserId,
+        startDate: `${start}T00:00:00.000Z`,
+        endDate: `${end}T23:59:59.999Z`,
+      }).pipe(timeout(10000), catchError(() => of([]))),
+    ) as { appName: string; totalSecs: number }[];
+    const summaries = await this.usageRepo.find({
+      where: { userId: targetUserId, reportDate: Between(start, end) },
+      order: { totalSecs: 'DESC' },
+    });
+    const totalSecs = appUsage.reduce((s, u) => s + u.totalSecs, 0) || 1;
+    const breakdown = appUsage.map((u) => ({
+      appName: u.appName,
+      totalSecs: u.totalSecs,
+      pctOfDay: totalSecs > 0 ? (u.totalSecs / totalSecs) * 100 : 0,
+      category: summaries.find((s) => s.appName === u.appName)?.appCategory ?? null,
+    }));
+    return { userId: targetUserId, startDate: start, endDate: end, breakdown };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_ACTIVITY_TIMELINE)
+  async getActivityTimeline(
+    @Payload() payload: { userId: string; orgId: string; targetUserId: string; date?: string },
+  ) {
+    const targetUserId = payload.targetUserId;
+    const date = payload.date ?? new Date().toISOString().slice(0, 10);
+    const start = `${date}T00:00:00.000Z`;
+    const end = `${date}T23:59:59.999Z`;
+    const listRes = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_ACTIVITY, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        targetUserId,
+        startDate: start,
+        endDate: end,
+        limit: 500,
+      }).pipe(timeout(10000), catchError(() => of({ data: [] }))),
+    ) as { data: Array<{ startedAt?: string; appName?: string; durationSecs?: number; appCategory?: string }> };
+    const activities = listRes.data ?? [];
+    const byHour: Record<string, typeof activities> = {};
+    for (const a of activities) {
+      if (!a.startedAt) continue;
+      const d = new Date(a.startedAt);
+      const hour = d.getUTCHours().toString().padStart(2, '0');
+      const key = `${date}T${hour}:00:00.000Z`;
+      if (!byHour[key]) byHour[key] = [];
+      byHour[key].push(a);
+    }
+    return {
+      userId: targetUserId,
+      date,
+      byHour,
+      activities,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_COMPARISON)
+  async getComparison(
+    @Payload() payload: { userId: string; orgId: string; userIds: string[]; startDate?: string; endDate?: string },
+  ) {
+    const userIds = Array.isArray(payload.userIds) ? payload.userIds : [];
+    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
+    const end = payload.endDate ?? start;
+    if (userIds.length === 0) {
+      return { comparison: [] };
+    }
+    const reports = await this.reportRepo.find({
+      where: { organizationId: payload.orgId, reportDate: Between(start, end), userId: In(userIds) },
+      order: { userId: 'ASC', reportDate: 'DESC' },
+    });
+    const summaries = await this.usageRepo.find({
+      where: { reportDate: Between(start, end), userId: In(userIds) },
+      order: { userId: 'ASC', totalSecs: 'DESC' },
+    });
+    const comparison = userIds.map((uid) => ({
+      userId: uid,
+      productivityReports: reports.filter((r) => r.userId === uid),
+      appUsageSummaries: summaries.filter((s) => s.userId === uid),
+    }));
+    return { startDate: start, endDate: end, comparison };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.MANAGER_DASHBOARD)
+  async managerDashboard(@Payload() payload: ReportQuery) {
+    const orgId = payload.orgId;
+    const usersRes = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
+        userId: payload.userId,
+        orgId,
+        page: 1,
+        limit: 200,
+      }).pipe(timeout(10000), catchError(() => of({ data: [] }))),
+    );
+    const users = (usersRes as { data?: Array<{ id: string; firstName?: string; lastName?: string; avatar?: string }> }).data ?? [];
+    const today = new Date().toISOString().slice(0, 10);
+    const result = await Promise.all(
+      users.map(async (u) => {
+        const heartbeatRaw = await this.redis.get(`heartbeat:${u.id}`);
+        let status = 'offline';
+        let currentApp: string | null = null;
+        if (heartbeatRaw) {
+          try {
+            const h = JSON.parse(heartbeatRaw) as { status?: string; app?: string };
+            status = h.status ?? 'active';
+            currentApp = h.app ?? null;
+          } catch {
+            status = 'active';
+          }
+        }
+        const report = await this.reportRepo.findOne({
+          where: { userId: u.id, organizationId: orgId, reportDate: today },
+        });
+        return {
+          userId: u.id,
+          name: [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Unknown',
+          avatar: u.avatar ?? null,
+          status,
+          currentApp,
+          productivityPctToday: report?.productivityPct ?? null,
+          tasksCompletedToday: report?.tasksCompleted ?? 0,
+          checkinTime: report ? report.generatedAt : null,
+        };
+      }),
+    );
+    return { employees: result };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.QUEUE_EXPORT)
+  async queueExport(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      reportType?: string;
+      format?: string;
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    const format = (payload.format === 'pdf' || payload.format === 'csv' ? payload.format : 'pdf') as 'pdf' | 'csv';
+    const rec = await this.exportRepo.save(
+      this.exportRepo.create({
+        requestedBy: payload.userId,
+        reportType: payload.reportType ?? 'productivity',
+        format,
+        parameters: {
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+          orgId: payload.orgId,
+        },
+        status: 'pending',
+      }),
+    );
+    await this.eventClient.emit('report-export.job', {
+      exportId: rec.id,
+      userId: payload.userId,
+      orgId: payload.orgId,
+      format,
+      parameters: rec.parameters,
+    });
+    return { exportId: rec.id };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_EXPORT_STATUS)
+  async getExportStatus(
+    @Payload() payload: { userId: string; orgId: string; exportId: string },
+  ) {
+    const rec = await this.exportRepo.findOne({
+      where: { id: payload.exportId, requestedBy: payload.userId },
+    });
+    if (!rec) throw new RpcException({ code: 'NOT_FOUND', message: 'Export not found' });
+    const out: Record<string, unknown> = { ...rec };
+    if (rec.status === 'ready' && rec.filePath) {
+      (out as Record<string, unknown>).downloadUrl = `/v1/reports/export/${rec.id}/download`;
+    }
+    return out;
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.LIST_ALERTS)
+  async listAlerts(
+    @Payload() payload: { userId: string; orgId: string; page?: number; limit?: number },
+  ) {
+    const page = Math.max(1, payload.page ?? 1);
+    const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
+    const [data, total] = await this.alertRepo.findAndCount({
+      where: { organizationId: payload.orgId },
+      order: { triggeredAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.CREATE_THRESHOLD)
+  async createThreshold(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      metricName: string;
+      warningThreshold?: number;
+      criticalThreshold?: number;
+      alertManager?: boolean;
+      alertEmployee?: boolean;
+    },
+  ) {
+    const rec = await this.thresholdRepo.save(
+      this.thresholdRepo.create({
+        organizationId: payload.orgId,
+        metricName: payload.metricName,
+        warningThreshold: payload.warningThreshold != null ? String(payload.warningThreshold) : null,
+        criticalThreshold: payload.criticalThreshold != null ? String(payload.criticalThreshold) : null,
+        alertManager: payload.alertManager ?? true,
+        alertEmployee: payload.alertEmployee ?? false,
+        isActive: true,
+      }),
+    );
+    return rec;
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.UPDATE_THRESHOLD)
+  async updateThreshold(
+    @Payload() payload: { userId: string; orgId: string; id: string } & Record<string, unknown>,
+  ) {
+    const existing = await this.thresholdRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!existing) throw new RpcException({ code: 'NOT_FOUND', message: 'Threshold not found' });
+    if (payload.metricName != null) existing.metricName = String(payload.metricName);
+    if (payload.warningThreshold !== undefined) existing.warningThreshold = payload.warningThreshold != null ? String(payload.warningThreshold) : null;
+    if (payload.criticalThreshold !== undefined) existing.criticalThreshold = payload.criticalThreshold != null ? String(payload.criticalThreshold) : null;
+    if (payload.alertManager !== undefined) existing.alertManager = Boolean(payload.alertManager);
+    if (payload.alertEmployee !== undefined) existing.alertEmployee = Boolean(payload.alertEmployee);
+    if (payload.isActive !== undefined) existing.isActive = Boolean(payload.isActive);
+    await this.thresholdRepo.save(existing);
+    return existing;
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.DELETE_THRESHOLD)
+  async deleteThreshold(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    const existing = await this.thresholdRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!existing) throw new RpcException({ code: 'NOT_FOUND', message: 'Threshold not found' });
+    await this.thresholdRepo.remove(existing);
+    return { success: true };
   }
 }
