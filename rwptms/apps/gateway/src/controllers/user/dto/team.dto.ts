@@ -7,6 +7,14 @@ export class CreateTeamDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsUUID()
+  managerId?: string;
+
+  @IsOptional()
+  @IsString()
+  color?: string;
 }
 
 export class UpdateTeamDto {
@@ -17,6 +25,14 @@ export class UpdateTeamDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsUUID()
+  managerId?: string;
+
+  @IsOptional()
+  @IsString()
+  color?: string;
 }
 
 export class AddTeamMemberDto {

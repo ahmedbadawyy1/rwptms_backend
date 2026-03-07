@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Patch,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -17,7 +18,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
@@ -26,6 +27,7 @@ import {
   CreateProjectDto,
   UpdateProjectDto,
   CreateColumnDto,
+  UpdateColumnDto,
   ReorderColumnsDto,
   AddMemberDto,
 } from './dto';
@@ -44,6 +46,8 @@ export class ProjectController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create project' })
   @ApiResponse({ status: 201, description: 'Created' })
   @ApiResponse({ status: 400, description: 'Validation error' })
@@ -104,7 +108,27 @@ export class ProjectController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get(':id/members')
+  @ApiOperation({ summary: 'List project members' })
+  @ApiResponse({ status: 200, description: 'Members list' })
+  async listMembers(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_MEMBERS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Update project' })
   @ApiResponse({ status: 200, description: 'Updated' })
   async update(
@@ -117,6 +141,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         id,
         ...dto,
       }),
@@ -125,6 +150,8 @@ export class ProjectController {
   }
 
   @Post(':id/archive')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Archive project' })
   @ApiResponse({ status: 200, description: 'Archived' })
   async archive(
@@ -136,6 +163,28 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.ARCHIVE, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Archive project (alias)' })
+  @ApiResponse({ status: 200, description: 'Archived' })
+  async archiveAlias(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.ARCHIVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        role: user.role,
         id,
       }),
     );
@@ -154,13 +203,15 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.GET_KANBAN, {
         userId: user.userId,
         orgId: user.orgId,
-        id,
+        projectId: id,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Patch(':id/columns/reorder')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Reorder columns' })
   @ApiResponse({ status: 200, description: 'Reordered' })
   async reorderColumns(
@@ -182,6 +233,8 @@ export class ProjectController {
 
   @Post(':id/columns')
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Add column' })
   @ApiResponse({ status: 201, description: 'Created' })
   async addColumn(
@@ -202,6 +255,8 @@ export class ProjectController {
   }
 
   @Delete(':id/columns/:columnId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Delete column' })
   @ApiResponse({ status: 200, description: 'Deleted' })
   async deleteColumn(
@@ -221,8 +276,34 @@ export class ProjectController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch(':id/columns/:columnId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Update column' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updateColumn(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('columnId') columnId: string,
+    @Body() dto: UpdateColumnDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_COLUMN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        columnId,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post(':id/members')
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Add project member' })
   @ApiResponse({ status: 201, description: 'Added' })
   async addMember(
@@ -244,6 +325,8 @@ export class ProjectController {
   }
 
   @Delete(':id/members/:memberUserId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Remove project member' })
   @ApiResponse({ status: 200, description: 'Removed' })
   async removeMember(

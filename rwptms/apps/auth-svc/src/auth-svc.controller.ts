@@ -27,6 +27,12 @@ const LOCK_DURATION_MS = 30 * 60 * 1000;
 const PROGRESSIVE_DELAY_BASE_MS = 200;
 const PROGRESSIVE_DELAY_AFTER_ATTEMPTS = 3;
 
+function defaultOrgNameFromEmail(email: string): string {
+  const local = email.split('@')[0]?.trim();
+  if (!local) return 'My Workspace';
+  return `${local}'s Workspace`;
+}
+
 export interface RegisterPayload {
   email: string;
   password: string;
@@ -83,6 +89,9 @@ export interface ResetPasswordPayload {
 
 export interface InviteAcceptPayload {
   token: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
 }
 
 @Controller()
@@ -220,6 +229,18 @@ export class AuthSvcController {
         if (res?.orgId) {
           orgId = res.orgId;
           role = 'org_admin' as UserRole;
+        } else {
+          const created = await firstValueFrom(
+            this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
+              orgName: defaultOrgNameFromEmail(user.email),
+              userId: user.id,
+              email: user.email,
+            }),
+          ).catch(() => null);
+          if (created?.orgId) {
+            orgId = created.orgId;
+            role = 'org_admin' as UserRole;
+          }
         }
       }
       const pair = await this.tokenService.generateTokenPair(user.id, orgId, role, ipAddress, userAgent);
@@ -497,6 +518,61 @@ export class AuthSvcController {
     if (!inv || inv.expiresAt < new Date()) {
       return { valid: false };
     }
+    const invitedLookup = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_INVITED_USER_FOR_ACCEPT, {
+        orgId: inv.orgId,
+        email: inv.email,
+      }),
+    ).catch(() => ({ user: null }));
+    const invitedUser = (invitedLookup as { user?: { id: string } | null }).user;
+    if (!invitedUser) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Invited user not found' });
+    }
+
+    const passwordHash = await this.passwordService.hashPassword(payload.password);
+    const existingAuthUser = await this.authUserRepo.findOne({
+      where: { email: inv.email.toLowerCase() },
+    });
+
+    if (existingAuthUser && existingAuthUser.id !== invitedUser.id) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Email already belongs to another account',
+      });
+    }
+
+    if (existingAuthUser) {
+      await this.authUserRepo.update(
+        { id: existingAuthUser.id },
+        {
+          passwordHash,
+          status: AuthUserStatus.ACTIVE,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
+      );
+    } else {
+      await this.authUserRepo.save({
+        id: invitedUser.id,
+        email: inv.email.toLowerCase(),
+        passwordHash,
+        status: AuthUserStatus.ACTIVE,
+      });
+    }
+
+    await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.ACTIVATE_INVITED_USER, {
+        userId: invitedUser.id,
+        orgId: inv.orgId,
+        email: inv.email,
+        role: inv.role,
+        firstName: payload.firstName,
+        lastName: payload.lastName,
+      }),
+    );
+
+    await this.invitationRepo.delete({ id: inv.id });
+
     return {
       valid: true,
       orgId: inv.orgId,

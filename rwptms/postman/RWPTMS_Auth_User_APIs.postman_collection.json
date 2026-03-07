@@ -410,6 +410,14 @@
           }
         },
         {
+          "name": "Activate User",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/users/{{userId}}/activate",
+            "description": "Set user status back to active. ORG_ADMIN or MANAGER."
+          }
+        },
+        {
           "name": "Get Activity Summary",
           "request": {
             "method": "GET",
@@ -471,7 +479,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Engineering\",\n  \"description\": \"Dev team\"\n}"
+              "raw": "{\n  \"name\": \"Engineering\",\n  \"description\": \"Dev team\",\n  \"managerId\": \"{{userId}}\",\n  \"color\": \"#3B82F6\"\n}"
             },
             "url": "{{baseUrl}}/v1/teams",
             "description": "Create team. ORG_ADMIN or MANAGER. Saves teamId to collection."
@@ -484,7 +492,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Engineering Team\",\n  \"description\": \"Updated description\"\n}"
+              "raw": "{\n  \"name\": \"Engineering Team\",\n  \"description\": \"Updated description\",\n  \"managerId\": \"{{userId}}\",\n  \"color\": \"#EF4444\"\n}"
             },
             "url": "{{baseUrl}}/v1/teams/{{teamId}}",
             "description": "Update team. ORG_ADMIN or MANAGER."

@@ -46,14 +46,32 @@ export class UserController {
   @Get('auth/me')
   async getMe(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
     try {
+      let orgId = user.orgId;
+      if (!orgId) {
+        const orgResult = await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+            userId: user.userId,
+          }),
+        );
+        orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+        if (!orgId) {
+          throw new RpcException({
+            code: 'NOT_FOUND',
+            message: 'User profile is not initialized. Please register again to create organization profile.',
+          });
+        }
+      }
       const data = await firstValueFrom(
         this.userClient.send(NATS_PATTERNS.USER.GET_ME, {
           userId: user.userId,
-          orgId: user.orgId,
+          orgId,
         }),
       );
       return wrapResponse(data, undefined, this.reqId(req));
     } catch (err) {
+      if (err instanceof RpcException) {
+        throw err;
+      }
       const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
       const code = (payload.code as string) ?? (payload.response as Record<string, unknown>)?.code ?? 'INTERNAL_ERROR';
       const message = (payload.message as string) ?? (payload.response as Record<string, unknown>)?.message ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
@@ -245,6 +263,24 @@ export class UserController {
   ) {
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.DEACTIVATE_USER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('users/:id/activate')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  async activateUser(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.ACTIVATE_USER, {
         userId: user.userId,
         orgId: user.orgId,
         id,

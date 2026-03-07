@@ -113,4 +113,11 @@ export class UserService {
     await this.userRepo.save(user);
     return user;
   }
+
+  async activateUser(id: string, orgId: string): Promise<User> {
+    const user = await this.getUser(id, orgId);
+    user.status = 'active' as UserStatus;
+    await this.userRepo.save(user);
+    return user;
+  }
 }

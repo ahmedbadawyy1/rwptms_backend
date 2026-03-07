@@ -1,0 +1,165 @@
+{
+  "info": {
+    "name": "RWPTMS - Project APIs",
+    "description": "Project/Kanban endpoints via gateway. Requires a valid JWT in access_token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "access_token", "value": "" },
+    { "key": "projectId", "value": "" },
+    { "key": "columnId", "value": "" },
+    { "key": "memberUserId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Projects",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          { "key": "token", "value": "{{access_token}}", "type": "string" }
+        ]
+      },
+      "item": [
+        {
+          "name": "Create Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const projectId = body?.data?.id || body?.data?.project?.id;",
+                  "if (projectId) pm.collectionVariables.set('projectId', projectId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Website Revamp\",\n  \"description\": \"Q2 redesign execution\",\n  \"startDate\": \"2026-03-10\",\n  \"targetDate\": \"2026-04-30\",\n  \"estimatedHours\": 120,\n  \"color\": \"#3B82F6\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/projects"
+          }
+        },
+        {
+          "name": "List Projects",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/projects?page=1&limit=20"
+          }
+        },
+        {
+          "name": "Get Project By ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "Update Project",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Website Revamp - Phase 2\",\n  \"description\": \"Updated scope\",\n  \"estimatedHours\": 150,\n  \"color\": \"#22C55E\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "Archive Project",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/archive"
+          }
+        },
+        {
+          "name": "Get Kanban Board",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/kanban"
+          }
+        },
+        {
+          "name": "Add Column",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const columnId = body?.data?.id;",
+                  "if (columnId) pm.collectionVariables.set('columnId', columnId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Blocked\",\n  \"color\": \"#EF4444\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/columns"
+          }
+        },
+        {
+          "name": "Reorder Columns",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"columnIds\": [\n    \"{{columnId}}\"\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/columns/reorder"
+          }
+        },
+        {
+          "name": "Delete Column",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/columns/{{columnId}}"
+          }
+        },
+        {
+          "name": "Add Project Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{memberUserId}}\",\n  \"role\": \"contributor\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "Remove Project Member",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/v1/projects/{{projectId}}/members/{{memberUserId}}"
+          }
+        }
+      ]
+    }
+  ]
+}

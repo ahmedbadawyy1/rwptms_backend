@@ -83,6 +83,56 @@ export class UserSvcController {
     return { orgId: user?.organizationId ?? null };
   }
 
+  @MessagePattern(NATS_PATTERNS.USER.GET_INVITED_USER_FOR_ACCEPT)
+  async getInvitedUserForAccept(@Payload() payload: { orgId: string; email: string }) {
+    const user = await this.userRepo.findOne({
+      where: {
+        organizationId: payload.orgId,
+        email: payload.email.toLowerCase(),
+      },
+    });
+    if (!user) return { user: null };
+    return {
+      user: {
+        id: user.id,
+        organizationId: user.organizationId,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.ACTIVATE_INVITED_USER)
+  async activateInvitedUser(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      email: string;
+      role: string;
+      firstName?: string;
+      lastName?: string;
+    },
+  ) {
+    const user = await this.userRepo.findOne({
+      where: {
+        id: payload.userId,
+        organizationId: payload.orgId,
+        email: payload.email.toLowerCase(),
+      },
+    });
+    if (!user) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Invited user not found' });
+    }
+    user.role = payload.role as never;
+    user.status = UserStatus.ACTIVE;
+    if (payload.firstName?.trim()) user.firstName = payload.firstName.trim();
+    if (payload.lastName?.trim()) user.lastName = payload.lastName.trim();
+    const updated = await this.userRepo.save(user);
+    return { user: updated };
+  }
+
   @MessagePattern(NATS_PATTERNS.USER.GET_ME)
   async getMe(@Payload() payload: { userId: string; orgId: string }) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
@@ -235,17 +285,17 @@ export class UserSvcController {
     payload: { userId: string; orgId: string; invites: Array<{ email: string; role: string; firstName?: string; lastName?: string }> },
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
-    const results: Array<{ email: string; user?: User; error?: string }> = [];
+    const results: Array<{ email: string; user?: User; invitationToken?: string; error?: string }> = [];
     for (const inv of payload.invites) {
       try {
-        const { user } = await this.inviteUser({
+        const { user, invitationToken } = await this.inviteUser({
           ...payload,
           email: inv.email,
           role: inv.role,
           firstName: inv.firstName,
           lastName: inv.lastName,
         });
-        results.push({ email: inv.email, user });
+        results.push({ email: inv.email, user, invitationToken });
       } catch (e) {
         results.push({
           email: inv.email,
@@ -294,6 +344,14 @@ export class UserSvcController {
     return user;
   }
 
+  @MessagePattern(NATS_PATTERNS.USER.ACTIVATE_USER)
+  async activateUser(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const user = await this.userService.activateUser(payload.id, payload.orgId);
+    this.eventClient.emit('user.activated', { userId: payload.id, orgId: payload.orgId });
+    return user;
+  }
+
   @EventPattern('user.deactivated')
   async onUserDeactivated(@Payload() payload: { userId: string; orgId?: string }) {
     await firstValueFrom(
@@ -339,10 +397,13 @@ export class UserSvcController {
     payload: { userId: string; orgId: string; name: string; description?: string; managerId?: string; color?: string },
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const managerId = payload.managerId ?? payload.userId;
+    await this.userService.assertSameOrg(managerId, payload.orgId);
     return this.teamService.createTeam(payload.orgId, {
       name: payload.name,
       description: payload.description,
-      managerId: payload.managerId,
+      managerId,
+      creatorUserId: payload.userId,
       color: payload.color,
     });
   }

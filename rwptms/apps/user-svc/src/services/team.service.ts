@@ -16,7 +16,7 @@ export class TeamService {
 
   async createTeam(
     orgId: string,
-    dto: { name: string; description?: string; managerId?: string; color?: string },
+    dto: { name: string; description?: string; managerId?: string; creatorUserId: string; color?: string },
   ): Promise<Team> {
     const team = this.teamRepo.create({
       organizationId: orgId,
@@ -25,7 +25,14 @@ export class TeamService {
       managerId: dto.managerId ?? null,
       color: dto.color ?? null,
     });
-    return this.teamRepo.save(team);
+    const saved = await this.teamRepo.save(team);
+    // Professional default: team creator is a member.
+    await this.addMember(saved.id, dto.creatorUserId, orgId);
+    // If manager is different from creator, also make manager a member.
+    if (dto.managerId && dto.managerId !== dto.creatorUserId) {
+      await this.addMember(saved.id, dto.managerId, orgId);
+    }
+    return saved;
   }
 
   async updateTeam(
