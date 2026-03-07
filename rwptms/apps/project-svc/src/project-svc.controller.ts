@@ -3,6 +3,7 @@ import { EventPattern, MessagePattern, Payload, ClientProxy, RpcException } from
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { NATS_PATTERNS } from '@rwptms/shared';
 import { ColumnService } from './services/column.service';
 import { ProjectService } from './services/project.service';
 import { KanbanColumn, Project, ProjectMember, ProjectTeam } from './entities';
@@ -345,7 +346,7 @@ export class ProjectSvcController {
     let taskCount = 0;
     try {
       const result = await firstValueFrom(
-        this.taskClient.send('task.count_by_column', { columnId: payload.columnId }),
+        this.taskClient.send(NATS_PATTERNS.TASK.COUNT_BY_COLUMN, { columnId: payload.columnId }),
       ) as { count?: number };
       taskCount = Number(result?.count ?? 0);
     } catch {

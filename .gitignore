@@ -27,5 +27,9 @@ npm-debug.log*
 coverage/
 .nyc_output/
 
+# Uploads (runtime)
+uploads/
+rwptms/uploads/
+
 # Misc
 *.docx

@@ -1,14 +1,16 @@
-import { Module } from '@nestjs/common';
+import { Module, Scope } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { CacheModule } from '@nestjs/cache-manager';
 import { GatewayModule } from './gateway.module';
 import { GlobalExceptionFilter } from '@rwptms/shared';
 import { RequestIdInterceptor, TimeoutInterceptor, AuditInterceptor } from '@rwptms/shared';
 import { JwtStrategy } from './auth/jwt.strategy';
+import { MultipartSkipValidationInterceptor } from './common/interceptors/multipart-skip-validation.interceptor';
+import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-validation.pipe';
 
 @Module({
   imports: [
@@ -35,6 +37,8 @@ import { JwtStrategy } from './auth/jwt.strategy';
     JwtStrategy,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+    { provide: APP_PIPE, useClass: MultipartAwareValidationPipe, scope: Scope.REQUEST },
+    { provide: APP_INTERCEPTOR, useClass: MultipartSkipValidationInterceptor },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TimeoutInterceptor },

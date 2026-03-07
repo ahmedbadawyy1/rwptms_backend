@@ -44,4 +44,9 @@ export class UpdateTaskDto {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  /** Set to a task UUID to make this task a subtask of that task; set to null to make it top-level. */
+  @IsOptional()
+  @IsUUID()
+  parentTaskId?: string | null;
 }

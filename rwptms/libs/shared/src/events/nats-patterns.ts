@@ -61,6 +61,7 @@ export const NATS_PATTERNS = {
     REMOVE_MEMBER: 'project.remove_member',
   },
   TASK: {
+    LIST: 'task.list',
     CREATE: 'task.create',
     GET_BY_ID: 'task.get_by_id',
     UPDATE: 'task.update',
@@ -71,10 +72,15 @@ export const NATS_PATTERNS = {
     UPDATE_COMMENT: 'task.update_comment',
     DELETE_COMMENT: 'task.delete_comment',
     UPLOAD_ATTACHMENT: 'task.upload_attachment',
+    GET_ATTACHMENT: 'task.get_attachment',
+    DELETE_ATTACHMENT: 'task.delete_attachment',
     GET_HISTORY: 'task.get_history',
     ADD_DEPENDENCY: 'task.add_dependency',
     DELETE_DEPENDENCY: 'task.delete_dependency',
     GET_STATS_FOR_USER: 'task.get_stats_for_user',
+    LIST_FOR_KANBAN: 'task.list_for_kanban',
+    PROJECT_STATUS_COUNTS: 'task.project_status_counts',
+    COUNT_BY_COLUMN: 'task.count_by_column',
   },
   TIME: {
     CHECKIN: 'time.checkin',

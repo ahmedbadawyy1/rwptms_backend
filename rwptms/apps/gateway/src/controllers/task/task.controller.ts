@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -9,15 +10,26 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
+  Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { UploadedFile } from '@nestjs/common';
+import { ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
+import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { v4 as uuidv4 } from 'uuid';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import type { IPaginationMeta } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
@@ -36,10 +48,47 @@ import {
 export class TaskController {
   constructor(
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
+    private readonly config: ConfigService,
   ) {}
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'List tasks (filter: project, assignee, status, priority)' })
+  @ApiResponse({ status: 200, description: 'Paginated task list' })
+  async list(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId') projectId: string,
+    @Query('assigneeId') assigneeId?: string,
+    @Query('status') status?: string,
+    @Query('priority') priority?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId,
+        assigneeId,
+        status,
+        priority,
+        page: page != null ? Number(page) : undefined,
+        limit: limit != null ? Number(limit) : undefined,
+      }),
+    );
+    const result = data as { data: unknown[]; meta: { total: number; page: number; limit: number; totalPages: number } };
+    const meta: IPaginationMeta | undefined = result.meta
+      ? {
+          ...result.meta,
+          hasNext: result.meta.page < result.meta.totalPages,
+          hasPrev: result.meta.page > 1,
+        }
+      : undefined;
+    return wrapResponse(result.data, meta, req ? this.reqId(req) : undefined);
   }
 
   @Post()
@@ -81,8 +130,9 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Put(':id')
   @Patch(':id')
-  @ApiOperation({ summary: 'Update task' })
+  @ApiOperation({ summary: 'Update task fields' })
   @ApiResponse({ status: 200, description: 'Updated' })
   async update(
     @CurrentUser() user: IAuthUser,
@@ -114,6 +164,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.CHANGE_STATUS, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         id,
         ...dto,
       }),
@@ -121,8 +172,9 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch(':id/position')
   @Patch(':id/reorder')
-  @ApiOperation({ summary: 'Reorder task' })
+  @ApiOperation({ summary: 'Reorder task within/between columns' })
   @ApiResponse({ status: 200, description: 'Reordered' })
   async reorder(
     @CurrentUser() user: IAuthUser,
@@ -141,8 +193,30 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Archive task (Manager)' })
+  @ApiResponse({ status: 200, description: 'Archived' })
+  async archiveDelete(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.ARCHIVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post(':id/archive')
-  @ApiOperation({ summary: 'Archive task' })
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Archive task (Manager) — alias POST' })
   @ApiResponse({ status: 200, description: 'Archived' })
   async archive(
     @CurrentUser() user: IAuthUser,
@@ -180,8 +254,9 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Put(':id/comments/:commentId')
   @Patch(':id/comments/:commentId')
-  @ApiOperation({ summary: 'Update comment' })
+  @ApiOperation({ summary: 'Edit own comment' })
   @ApiResponse({ status: 200, description: 'Updated' })
   async updateComment(
     @CurrentUser() user: IAuthUser,
@@ -215,6 +290,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.DELETE_COMMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         taskId: id,
         commentId,
       }),
@@ -224,20 +300,97 @@ export class TaskController {
 
   @Post(':id/attachments')
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Upload attachment' })
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary', description: 'File to upload' },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({ summary: 'Upload file attachment (multipart)' })
   @ApiResponse({ status: 201, description: 'Created' })
   async uploadAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { url?: string; filename?: string },
+    @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number },
     @Req() req: { requestId?: string },
   ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('File is required. Use multipart/form-data with key "file".');
+    }
+    const uploadDir = this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
+    const taskDir = join(uploadDir, 'task-attachments', id);
+    mkdirSync(taskDir, { recursive: true });
+    const safeName = (file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filename = `${uuidv4()}-${safeName}`;
+    const relativePath = join('task-attachments', id, filename);
+    const absolutePath = join(uploadDir, relativePath);
+    writeFileSync(absolutePath, file.buffer);
+
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.UPLOAD_ATTACHMENT, {
         userId: user.userId,
         orgId: user.orgId,
         taskId: id,
-        ...body,
+        fileName: file.originalname || 'file',
+        fileSize: file.size,
+        fileType: file.mimetype ?? null,
+        storagePath: relativePath,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/attachments/:attachId/download')
+  @ApiOperation({ summary: 'Download attachment file' })
+  @ApiResponse({ status: 200, description: 'File stream' })
+  @ApiResponse({ status: 404, description: 'Not found' })
+  async downloadAttachment(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('attachId') attachId: string,
+    @Res() res: Response,
+  ) {
+    const attachment = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_ATTACHMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        taskId: id,
+        attachId,
+      }),
+    ) as { id: string; fileName: string; storagePath: string };
+    const uploadDir = this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
+    const absolutePath = join(uploadDir, attachment.storagePath);
+    if (!existsSync(absolutePath)) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found on server' } });
+      return;
+    }
+    const raw = String(attachment.fileName ?? 'download').trim();
+    const safeAscii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/^\.+/, '') || 'download';
+    res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"`);
+    createReadStream(absolutePath).pipe(res);
+  }
+
+  @Delete(':id/attachments/:attachId')
+  @ApiOperation({ summary: 'Remove attachment' })
+  @ApiResponse({ status: 200, description: 'Removed' })
+  async deleteAttachment(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('attachId') attachId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.DELETE_ATTACHMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        taskId: id,
+        attachId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

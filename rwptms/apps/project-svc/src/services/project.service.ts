@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { Repository } from 'typeorm';
+import { NATS_PATTERNS } from '@rwptms/shared';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { Project } from '../entities/project.entity';
 import { ProjectMember } from '../entities/project-member.entity';
@@ -44,7 +45,7 @@ export class ProjectService {
   }> {
     try {
       const stats = await firstValueFrom(
-        taskClient.send('task.project_status_counts', { projectId }),
+        taskClient.send(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS, { projectId }),
       ) as {
         todoCount?: number;
         inProgressCount?: number;
@@ -87,7 +88,7 @@ export class ProjectService {
     let tasks: Array<Record<string, unknown>> = [];
     try {
       const result = await firstValueFrom(
-        taskClient.send('task.list_for_kanban', { projectId }),
+        taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, { projectId }),
       ) as Array<Record<string, unknown>>;
       tasks = Array.isArray(result) ? result : [];
     } catch {

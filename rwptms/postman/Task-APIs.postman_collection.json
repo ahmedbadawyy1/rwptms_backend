@@ -1,0 +1,455 @@
+{
+  "info": {
+    "name": "RWPTMS - Task APIs (Spec 6.1)",
+    "description": "Task APIs per spec 6.1. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first; set projectId & columnId; run Tasks in order for full flow.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "taskId", "value": "" },
+    { "key": "commentId", "value": "" },
+    { "key": "depId", "value": "" },
+    { "key": "attachId", "value": "" },
+    { "key": "projectId", "value": "" },
+    { "key": "columnId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken is saved to collection variables."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "List tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tasks?projectId={{projectId}}&status=&assigneeId=&priority=&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "tasks"],
+              "query": [
+                { "key": "projectId", "value": "{{projectId}}", "description": "Required" },
+                { "key": "status", "value": "", "description": "todo|in_progress|review|done|cancelled" },
+                { "key": "assigneeId", "value": "" },
+                { "key": "priority", "value": "", "description": "critical|high|medium|low" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            },
+            "description": "GET /v1/tasks — List tasks (filter: project, assignee, status, priority). projectId required."
+          }
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"columnId\": \"{{columnId}}\",\n  \"title\": \"Implement login screen\",\n  \"description\": \"Wire up auth and show user name\",\n  \"priority\": \"high\",\n  \"dueDate\": \"2025-04-15\",\n  \"estimatedHours\": 8,\n  \"tags\": [\"frontend\", \"auth\"]\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks",
+            "description": "POST /v1/tasks — Create task in a project column. Saves taskId."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('taskId', json.data.id);",
+                  "  console.log('taskId saved:', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get task by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}",
+            "description": "GET /v1/tasks/:id — Full task detail (comments, attachments, history)."
+          }
+        },
+        {
+          "name": "Update task (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Implement login screen (updated)\",\n  \"description\": \"Wire up auth, show user name and avatar\",\n  \"priority\": \"critical\",\n  \"dueDate\": \"2025-04-20\",\n  \"estimatedHours\": 10\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}",
+            "description": "PUT /v1/tasks/:id — Update task fields."
+          }
+        },
+        {
+          "name": "Change task status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"in_progress\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/status",
+            "description": "PATCH /v1/tasks/:id/status — Move task (state machine). Status: todo|in_progress|review|done|cancelled. Manager-only: →done, →cancelled, done→in_progress. in_progress→review: assignee only."
+          }
+        },
+        {
+          "name": "Reorder task (position)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"columnId\": \"{{columnId}}\",\n  \"position\": 0\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/position",
+            "description": "PATCH /v1/tasks/:id/position — Reorder within/between columns. (Also PATCH .../reorder)"
+          }
+        },
+        {
+          "name": "Archive task (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}",
+            "description": "DELETE /v1/tasks/:id — Archive task. Manager role required. (POST .../archive is alias.)"
+          }
+        },
+        {
+          "name": "Add comment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Let’s use the new design tokens for colors.\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/comments",
+            "description": "POST /v1/tasks/:id/comments — Add comment. Saves commentId."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('commentId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Edit comment (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Updated: use design tokens and ensure contrast.\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/comments/{{commentId}}",
+            "description": "PUT /v1/tasks/:id/comments/:commentId — Edit own comment."
+          }
+        },
+        {
+          "name": "Delete comment",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/comments/{{commentId}}",
+            "description": "DELETE /v1/tasks/:id/comments/:commentId — Delete (own or manager)."
+          }
+        },
+        {
+          "name": "Upload attachment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a file to upload"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/attachments",
+            "description": "POST /v1/tasks/:id/attachments — Upload file (multipart/form-data, key: file). File is stored in uploads/task-attachments/:taskId/. Saves attachId."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('attachId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download attachment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/attachments/{{attachId}}/download",
+            "description": "GET /v1/tasks/:id/attachments/:attachId/download — Download the file. In Postman use Send and Download to save to disk."
+          }
+        },
+        {
+          "name": "Remove attachment",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/attachments/{{attachId}}",
+            "description": "DELETE /v1/tasks/:id/attachments/:attachId — Remove attachment."
+          }
+        },
+        {
+          "name": "Get task history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/history",
+            "description": "GET /v1/tasks/:id/history — Full task change history."
+          }
+        },
+        {
+          "name": "Add dependency",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dependsOnId\": \"\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/dependencies",
+            "description": "POST /v1/tasks/:id/dependencies — Add dependency (blocks/blocked-by). Set dependsOnId to another task UUID in same project. Saves depId from response for Delete dependency."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('depId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Remove dependency",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/dependencies/{{depId}}",
+            "description": "DELETE /v1/tasks/:id/dependencies/:depId — Remove dependency."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Flow (run in order)",
+      "description": "1) Auth > Login. 2) Set projectId, columnId (from project/kanban). 3) List tasks (optional). 4) Create task → taskId saved. 5) Get task. 6) Update task. 7) Change status (e.g. in_progress). 8) Reorder (optional). 9) Add comment → commentId saved. 10) Edit comment. 11) Upload attachment → attachId saved. 12) Get history. 13) Add dependency (set dependsOnId to another task) → depId saved. 14) Remove dependency. 15) Remove attachment. 16) Delete comment. 17) Archive task (Manager only).",
+      "item": [
+        {
+          "name": "1 - Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}" },
+            "url": "{{baseUrl}}/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) pm.collectionVariables.set('accessToken', json.data.accessToken);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - List tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/tasks?projectId={{projectId}}&page=1&limit=20"
+          }
+        },
+        {
+          "name": "3 - Create task",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"columnId\": \"{{columnId}}\",\n  \"title\": \"Flow test task\",\n  \"priority\": \"medium\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/tasks"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) pm.collectionVariables.set('taskId', json.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Get task",
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/v1/tasks/{{taskId}}" }
+        },
+        {
+          "name": "5 - Update task",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Flow test task (updated)\",\n  \"priority\": \"high\"\n}" },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}"
+          }
+        },
+        {
+          "name": "6 - Change status to in_progress",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"in_progress\"\n}" },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/status"
+          }
+        },
+        {
+          "name": "7 - Add comment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"content\": \"Flow comment.\"\n}" },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/comments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) pm.collectionVariables.set('commentId', json.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "8 - Upload attachment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "file", "type": "file", "src": [] }]
+            },
+            "url": "{{baseUrl}}/v1/tasks/{{taskId}}/attachments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) pm.collectionVariables.set('attachId', json.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "9 - Get history",
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/v1/tasks/{{taskId}}/history" }
+        },
+        {
+          "name": "10 - Remove attachment",
+          "request": { "method": "DELETE", "header": [], "url": "{{baseUrl}}/v1/tasks/{{taskId}}/attachments/{{attachId}}" }
+        },
+        {
+          "name": "11 - Delete comment",
+          "request": { "method": "DELETE", "header": [], "url": "{{baseUrl}}/v1/tasks/{{taskId}}/comments/{{commentId}}" }
+        }
+      ]
+    }
+  ]
+}

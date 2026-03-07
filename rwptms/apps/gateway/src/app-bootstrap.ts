@@ -1,5 +1,4 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
 import { VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -15,13 +14,7 @@ async function bootstrap() {
 
   app.use(helmet());
   app.enableCors({ origin: corsOrigins, credentials: true });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
+  // Global validation pipe is registered in AppModule (MultipartAwareValidationPipe) so file uploads work
   app.enableVersioning({ type: VersioningType.URI });
 
   const swaggerConfig = new DocumentBuilder()
