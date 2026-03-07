@@ -8,6 +8,8 @@ import { ProjectController } from './controllers/project/project.controller';
 import { TaskController } from './controllers/task/task.controller';
 import { TimeController } from './controllers/time/time.controller';
 import { AgentController } from './controllers/agent/agent.controller';
+import { ActivityController } from './controllers/activity/activity.controller';
+import { AppClassificationsController } from './controllers/app-classifications/app-classifications.controller';
 import { ScreenshotController } from './controllers/screenshot/screenshot.controller';
 import { ReportController } from './controllers/report/report.controller';
 import { NotificationController } from './controllers/notification/notification.controller';
@@ -24,6 +26,8 @@ import { SuperAdminController } from './controllers/admin/super-admin.controller
     TaskController,
     TimeController,
     AgentController,
+    ActivityController,
+    AppClassificationsController,
     ScreenshotController,
     ReportController,
     NotificationController,

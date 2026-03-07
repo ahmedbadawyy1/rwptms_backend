@@ -46,7 +46,6 @@ type CorrectPayload = {
 
 type GetTimelinePayload = { userId: string; orgId: string; workSessionId: string };
 
-const AGENT_GET_SESSION_METRICS = 'agent.get_session_metrics';
 
 @Controller()
 export class TimeSvcController {
@@ -159,7 +158,7 @@ export class TimeSvcController {
       let idleSecs = 0;
       try {
         const metrics = await firstValueFrom(
-          this.agentClient.send(AGENT_GET_SESSION_METRICS, { workSessionId: session.id }).pipe(
+          this.agentClient.send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS, { workSessionId: session.id }).pipe(
             timeout(5000),
             catchError(() => of({ activeSecs: 0, idleSecs: 0 })),
           ),

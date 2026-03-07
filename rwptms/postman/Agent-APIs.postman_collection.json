@@ -1,0 +1,346 @@
+{
+  "info": {
+    "name": "RWPTMS - Agent APIs (Activity & Classifications)",
+    "description": "Agent/activity ingestion and app classification APIs. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first to get accessToken (same JWT as Time APIs). Then: Register agent → Get config → Session sync → Activity batch (requires active work session + workSessionId from Time checkin) → Heartbeat. Classifications and activity list/usage for reporting.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "workSessionId", "value": "" },
+    { "key": "classificationId", "value": "" },
+    { "key": "userId", "value": "", "description": "Target user UUID for activity/:userId/today and activity/:userId/apps" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken is saved to collection variables (used by all agent endpoints)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Agent",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hostname\": \"my-laptop\",\n  \"agentVersion\": \"1.0.0\",\n  \"platform\": \"macos\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/register",
+            "description": "POST /v1/agent/register — Register or update agent installation (userId/orgId from JWT). body: hostname?, agentVersion?, platform? (windows|macos|linux)."
+          }
+        },
+        {
+          "name": "Get config",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/agent/config",
+            "description": "GET /v1/agent/config — Get agent policy config for org (cached in Redis 5min)."
+          }
+        },
+        {
+          "name": "Session sync",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/agent/session/sync",
+            "description": "POST /v1/agent/session/sync — Reconcile agent state with server session; returns { active, sessionId, userId, orgId }."
+          }
+        },
+        {
+          "name": "Activity batch",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workSessionId\": \"{{workSessionId}}\",\n  \"records\": [\n    {\n      \"appName\": \"VS Code\",\n      \"windowTitle\": \"agent.controller.ts\",\n      \"activityType\": \"active\",\n      \"startedAt\": \"2025-03-07T10:00:00.000Z\",\n      \"endedAt\": \"2025-03-07T10:05:00.000Z\",\n      \"durationSecs\": 300\n    },\n    {\n      \"appName\": \"Chrome\",\n      \"windowTitle\": \"GitHub\",\n      \"activityType\": \"active\",\n      \"startedAt\": \"2025-03-07T10:05:00.000Z\"\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/activity/batch",
+            "description": "POST /v1/agent/activity/batch — Submit activity batch. Requires active work session (check in first via Time APIs). workSessionId from checkin response. records: appName, activityType (active|idle), startedAt (required); windowTitle?, endedAt?, durationSecs?."
+          }
+        },
+        {
+          "name": "Heartbeat",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentApp\": \"VS Code\",\n  \"activityType\": \"active\",\n  \"orgId\": \"\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/activity/heartbeat",
+            "description": "POST /v1/agent/heartbeat — Send heartbeat. currentApp, activityType (active|idle), orgId (optional; JWT has orgId). Stores in Redis 60s, emits employee.status."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Activity",
+      "item": [
+        {
+          "name": "List activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/activity?page=1&limit=20&userId=&startDate=&endDate=&appName=&category=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "activity"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "userId", "value": "", "description": "Filter by user (if permitted)" },
+                { "key": "startDate", "value": "", "description": "From date (YYYY-MM-DD)" },
+                { "key": "endDate", "value": "", "description": "To date (YYYY-MM-DD)" },
+                { "key": "appName", "value": "", "description": "Filter by app" },
+                { "key": "category", "value": "", "description": "Filter by category" }
+              ]
+            },
+            "description": "GET /v1/agent/activity — Paginated activity logs. Query: page, limit, userId?, startDate?, endDate?, appName?, category?."
+          }
+        },
+        {
+          "name": "Get today activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/activity/{{userId}}/today",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "activity", "{{userId}}", "today"]
+            },
+            "description": "GET /v1/activity/:userId/today — Live activity stream for employee today (Manager). Set userId variable."
+          }
+        },
+        {
+          "name": "Get app usage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/activity/{{userId}}/apps?startDate=&endDate=",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "activity", "{{userId}}", "apps"],
+              "query": [
+                { "key": "startDate", "value": "", "description": "From date (YYYY-MM-DD)" },
+                { "key": "endDate", "value": "", "description": "To date (YYYY-MM-DD)" }
+              ]
+            },
+            "description": "GET /v1/activity/:userId/apps — App usage breakdown for user in date range (Manager). Set userId variable."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Classifications",
+      "item": [
+        {
+          "name": "List classifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/app-classifications",
+            "description": "GET /v1/agent/classifications — List app classification rules (global + org; org overrides global)."
+          }
+        },
+        {
+          "name": "Create classification",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"appName\": \"VS Code\",\n  \"category\": \"productive\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/app-classifications",
+            "description": "POST /v1/agent/classifications — Create or upsert classification. appName required; category: uncategorized|productive|unproductive|neutral."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('classificationId', json.data.id);",
+                  "  console.log('classificationId saved:', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update classification",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"appName\": \"VS Code\",\n  \"category\": \"productive\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/app-classifications/{{classificationId}}",
+            "description": "PUT /v1/agent/classifications/:id — Update classification by id. body: appName?, category?."
+          }
+        },
+        {
+          "name": "Delete classification",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/app-classifications/{{classificationId}}",
+            "description": "DELETE /v1/agent/classifications/:id — Delete classification by id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Flow (Agent + Time)",
+      "item": [
+        {
+          "name": "1 - Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Run first to set accessToken."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Check in (Time)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/time/checkin",
+            "description": "Start work session; needed before activity batch."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('workSessionId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Register agent",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hostname\": \"my-laptop\",\n  \"agentVersion\": \"1.0.0\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/register",
+            "description": "Register agent installation."
+          }
+        },
+        {
+          "name": "4 - Session sync",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/agent/session/sync",
+            "description": "Verify session is active."
+          }
+        },
+        {
+          "name": "5 - Activity batch",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workSessionId\": \"{{workSessionId}}\",\n  \"records\": [\n    {\n      \"appName\": \"VS Code\",\n      \"activityType\": \"active\",\n      \"startedAt\": \"2025-03-07T10:00:00.000Z\",\n      \"durationSecs\": 120\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/activity/batch",
+            "description": "Submit activity (workSessionId from step 2)."
+          }
+        },
+        {
+          "name": "6 - Heartbeat",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentApp\": \"VS Code\",\n  \"activityType\": \"active\",\n  \"orgId\": \"\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/agent/activity/heartbeat",
+            "description": "Send heartbeat."
+          }
+        }
+      ]
+    }
+  ]
+}

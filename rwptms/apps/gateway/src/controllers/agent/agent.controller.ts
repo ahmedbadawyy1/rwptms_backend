@@ -1,16 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Inject,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Inject, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { firstValueFrom } from 'rxjs';
@@ -68,8 +56,8 @@ export class AgentController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Get('session/sync')
-  @ApiOperation({ summary: 'Sync session state' })
+  @Post('session/sync')
+  @ApiOperation({ summary: 'Reconcile agent state with server session' })
   @ApiResponse({ status: 200, description: 'Session state' })
   async sessionSync(
     @CurrentUser() user: IAuthUser,
@@ -103,8 +91,8 @@ export class AgentController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Post('heartbeat')
-  @ApiOperation({ summary: 'Send heartbeat' })
+  @Post('activity/heartbeat')
+  @ApiOperation({ summary: '30-second live status ping' })
   @ApiResponse({ status: 200, description: 'OK' })
   async heartbeat(
     @CurrentUser() user: IAuthUser,
@@ -120,129 +108,4 @@ export class AgentController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Get('activity')
-  @ApiOperation({ summary: 'List activity' })
-  @ApiResponse({ status: 200, description: 'Paginated activity' })
-  async listActivity(
-    @CurrentUser() user: IAuthUser,
-    @Query() query: { page?: number; limit?: number; userId?: string; startDate?: string; endDate?: string; appName?: string },
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_ACTIVITY, {
-        userId: user.userId,
-        orgId: user.orgId,
-        ...query,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Get('activity/today')
-  @ApiOperation({ summary: 'Get today activity' })
-  @ApiResponse({ status: 200, description: 'Today activity' })
-  async getTodayActivity(
-    @CurrentUser() user: IAuthUser,
-    @Query('userId') targetUserId: string,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.GET_TODAY_ACTIVITY, {
-        userId: user.userId,
-        orgId: user.orgId,
-        targetUserId: targetUserId || user.userId,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Get('activity/app-usage')
-  @ApiOperation({ summary: 'Get app usage' })
-  @ApiResponse({ status: 200, description: 'App usage summary' })
-  async getAppUsage(
-    @CurrentUser() user: IAuthUser,
-    @Query() query: { userId?: string; startDate?: string; endDate?: string },
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
-        userId: user.userId,
-        orgId: user.orgId,
-        ...query,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Get('classifications')
-  @ApiOperation({ summary: 'List classifications' })
-  @ApiResponse({ status: 200, description: 'Classification rules' })
-  async listClassifications(
-    @CurrentUser() user: IAuthUser,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS, {
-        userId: user.userId,
-        orgId: user.orgId,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Post('classifications')
-  @ApiOperation({ summary: 'Create classification' })
-  @ApiResponse({ status: 200, description: 'Created' })
-  async createClassification(
-    @CurrentUser() user: IAuthUser,
-    @Body() body: { appName?: string; pattern?: string; category?: string },
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.CREATE_CLASSIFICATION, {
-        userId: user.userId,
-        orgId: user.orgId,
-        ...body,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Put('classifications/:id')
-  @ApiOperation({ summary: 'Update classification' })
-  @ApiResponse({ status: 200, description: 'Updated' })
-  async updateClassification(
-    @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Body() body: { appName?: string; pattern?: string; category?: string },
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.UPDATE_CLASSIFICATION, {
-        userId: user.userId,
-        orgId: user.orgId,
-        id,
-        ...body,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Delete('classifications/:id')
-  @ApiOperation({ summary: 'Delete classification' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
-  async deleteClassification(
-    @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.DELETE_CLASSIFICATION, {
-        userId: user.userId,
-        orgId: user.orgId,
-        id,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
 }

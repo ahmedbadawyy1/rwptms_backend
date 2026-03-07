@@ -99,6 +99,7 @@ export const NATS_PATTERNS = {
   AGENT: {
     REGISTER: 'agent.register',
     GET_CONFIG: 'agent.get_config',
+    GET_SESSION_METRICS: 'agent.get_session_metrics',
     GET_ACTIVITY_SUMMARY: 'agent.get_activity_summary',
     SESSION_SYNC: 'agent.session_sync',
     ACTIVITY_BATCH: 'agent.activity_batch',
