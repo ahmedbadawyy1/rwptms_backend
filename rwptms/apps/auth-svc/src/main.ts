@@ -1,15 +1,5 @@
 /**
- * Entry point: register @rwptms/shared path resolution before loading the app.
- * Uses process.cwd() so it works from any dist folder structure when run from project root.
+ * Entry point. @rwptms/shared resolves via node_modules/@rwptms/shared symlink (see scripts/link-shared.js).
  */
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-require('tsconfig-paths').register({
-  baseUrl: process.cwd(),
-  paths: {
-    '@rwptms/shared': ['dist/libs/shared/src'],
-    '@rwptms/shared/*': ['dist/libs/shared/src/*'],
-  },
-});
-
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 require('./app-bootstrap');

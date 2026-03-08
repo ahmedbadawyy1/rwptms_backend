@@ -51,3 +51,28 @@ Import **Task-APIs.postman_collection.json** to test all task endpoints per spec
 - `baseUrl`, `accessToken`, `taskId`, `commentId`, `depId`, `attachId`, `projectId`, `columnId`.
 
 Run **Create task** then **Get task by ID** (and optionally Add comment, Upload attachment, Add dependency) so IDs are set for Update, Delete, Reorder, etc.
+
+---
+
+## Notification APIs (notif-svc)
+
+Import **Notification-APIs.postman_collection.json** to test notification and webhook endpoints.
+
+| Method | Path | Description | Auth |
+|--------|------|-------------|------|
+| GET | /v1/notifications/unread-count | Unread count | JWT |
+| GET | /v1/notifications | List notifications (page, limit, unreadOnly) | JWT |
+| PATCH | /v1/notifications/:id/read | Mark as read | JWT |
+| POST | /v1/notifications/mark-all-read | Mark all as read | JWT |
+| PATCH | /v1/notifications/:id/dismiss | Dismiss notification | JWT |
+| GET | /v1/notifications/preferences | Get preferences | JWT |
+| PATCH | /v1/notifications/preferences | Update preferences | JWT |
+| GET | /v1/notifications/webhooks | List webhooks | JWT |
+| POST | /v1/notifications/webhooks | Create webhook (name, url, secret, events) | JWT |
+| PATCH | /v1/notifications/webhooks/:id | Update webhook | JWT |
+| POST | /v1/notifications/webhooks/:id/test | Send test webhook | JWT |
+| DELETE | /v1/notifications/webhooks/:id | Delete webhook | JWT |
+| GET | /v1/notifications/webhooks/:id/deliveries | List deliveries (optional limit) | JWT |
+| POST | /v1/notifications/deliveries/:id/retry | Retry failed delivery | JWT |
+
+**Variables:** `baseUrl`, `accessToken`, `notificationId`, `webhookId`, `deliveryId`. Run **Auth → Login** first; List notifications / List webhooks / Create webhook save IDs for :id requests.

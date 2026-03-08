@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Param,
@@ -83,6 +84,24 @@ export class NotificationController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch(':id/dismiss')
+  @ApiOperation({ summary: 'Dismiss notification' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async dismiss(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.DISMISS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('preferences')
   @ApiOperation({ summary: 'Get notification preferences' })
   @ApiResponse({ status: 200, description: 'Preferences' })
@@ -139,5 +158,130 @@ export class NotificationController {
       (data as { meta?: IPaginationMeta }).meta,
       this.reqId(req),
     );
+  }
+
+  @Get('webhooks')
+  @ApiOperation({ summary: 'List webhooks' })
+  @ApiResponse({ status: 200, description: 'Webhooks' })
+  async listWebhooks(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.LIST_WEBHOOKS, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('webhooks')
+  @ApiOperation({ summary: 'Create webhook' })
+  @ApiResponse({ status: 201, description: 'Created' })
+  async createWebhook(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { name: string; url: string; secret: string; events: string[] },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.CREATE_WEBHOOK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('webhooks/:id')
+  @ApiOperation({ summary: 'Update webhook' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updateWebhook(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: Partial<{ name: string; url: string; secret: string; events: string[]; isActive: boolean }>,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.UPDATE_WEBHOOK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('webhooks/:id/test')
+  @ApiOperation({ summary: 'Send test webhook' })
+  @ApiResponse({ status: 200, description: 'Test sent' })
+  async testWebhook(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.TEST_WEBHOOK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('webhooks/:id')
+  @ApiOperation({ summary: 'Delete webhook' })
+  @ApiResponse({ status: 200, description: 'Deleted' })
+  async deleteWebhook(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.DELETE_WEBHOOK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('webhooks/:id/deliveries')
+  @ApiOperation({ summary: 'List webhook deliveries' })
+  @ApiResponse({ status: 200, description: 'Deliveries' })
+  async listDeliveries(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Query() query: { limit?: number },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.LIST_DELIVERIES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        webhookId: id,
+        limit: query.limit,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('deliveries/:id/retry')
+  @ApiOperation({ summary: 'Retry webhook delivery' })
+  @ApiResponse({ status: 200, description: 'Retry queued' })
+  async retryDelivery(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.notifClient.send(NATS_PATTERNS.NOTIF.RETRY_DELIVERY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        deliveryId: id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 }

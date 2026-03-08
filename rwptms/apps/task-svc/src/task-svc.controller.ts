@@ -152,7 +152,13 @@ export class TaskSvcController {
     );
 
     await this.taskService.recordHistory(task.id, payload.userId, 'status', null, status);
-    this.emit('task.created', { taskId: task.id, projectId: task.projectId, assigneeId: task.assigneeId, createdBy: payload.userId });
+    this.emit('task.created', {
+      taskId: task.id,
+      projectId: task.projectId,
+      assigneeId: task.assigneeId,
+      createdBy: payload.userId,
+      orgId: payload.orgId,
+    });
     return task;
   }
 
@@ -213,9 +219,15 @@ export class TaskSvcController {
     if (Object.keys(updates).length > 0) {
       await this.taskRepo.update(payload.id, updates);
       if (updates.assigneeId !== undefined) {
-        this.emit('task.assigned', { taskId: task.id, assigneeId: updates.assigneeId });
+        this.emit('task.assigned', {
+          taskId: task.id,
+          assigneeId: updates.assigneeId,
+          orgId: payload.orgId,
+          projectId: task.projectId,
+          assignedBy: payload.userId,
+        });
       }
-      this.emit('task.updated', { taskId: task.id });
+      this.emit('task.updated', { taskId: task.id, orgId: payload.orgId });
     }
 
     return this.taskService.findOneOrThrow(payload.id);
@@ -346,7 +358,12 @@ export class TaskSvcController {
     });
 
     if (eventToEmit) {
-      this.emit(eventToEmit, { taskId: payload.id, userId: payload.userId, projectId: task.projectId });
+      this.emit(eventToEmit, {
+        taskId: payload.id,
+        userId: payload.userId,
+        projectId: task.projectId,
+        orgId: payload.orgId,
+      });
     }
 
     return this.taskService.findOneOrThrow(payload.id);

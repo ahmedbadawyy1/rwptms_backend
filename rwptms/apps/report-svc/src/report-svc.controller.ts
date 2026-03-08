@@ -58,12 +58,18 @@ export class ReportSvcController {
     await this.exportProcessor.handleExportJob(payload);
   }
 
+  private parseDateRange(startDate?: string, endDate?: string): { start: string; end: string } {
+    const today = new Date().toISOString().slice(0, 10);
+    const start = (startDate && startDate.trim()) ? startDate.trim() : today;
+    const end = (endDate && endDate.trim()) ? endDate.trim() : start;
+    return { start, end };
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_MY_REPORT)
   async getMyReport(@Payload() payload: ReportQuery) {
     const userId = payload.userId;
     const orgId = payload.orgId;
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     const reports = await this.reportRepo.find({
       where: { userId, organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC' },
@@ -79,8 +85,7 @@ export class ReportSvcController {
   async getUserReport(@Payload() payload: ReportQuery) {
     const targetUserId = payload.targetUserId ?? payload.userId;
     const orgId = payload.orgId;
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     const reports = await this.reportRepo.find({
       where: { userId: targetUserId, organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC' },
@@ -96,8 +101,7 @@ export class ReportSvcController {
   async getTeamReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
     const teamId = payload.teamId;
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     const usersRes = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
         userId: payload.userId,
@@ -136,8 +140,7 @@ export class ReportSvcController {
   @MessagePattern(NATS_PATTERNS.REPORT.GET_ORG_REPORT)
   async getOrgReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     const reports = await this.reportRepo.find({
       where: { organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC', userId: 'ASC' },
@@ -171,8 +174,7 @@ export class ReportSvcController {
     @Payload() payload: { userId: string; orgId: string; targetUserId: string; startDate?: string; endDate?: string },
   ) {
     const targetUserId = payload.targetUserId;
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     const appUsage = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
         userId: payload.userId,
@@ -237,8 +239,7 @@ export class ReportSvcController {
     @Payload() payload: { userId: string; orgId: string; userIds: string[]; startDate?: string; endDate?: string },
   ) {
     const userIds = Array.isArray(payload.userIds) ? payload.userIds : [];
-    const start = payload.startDate ?? new Date().toISOString().slice(0, 10);
-    const end = payload.endDate ?? start;
+    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
     if (userIds.length === 0) {
       return { comparison: [] };
     }

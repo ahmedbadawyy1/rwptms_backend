@@ -1,3 +1,6 @@
+/**
+ * Entry point. @rwptms/shared resolves via node_modules/@rwptms/shared symlink (see scripts/link-shared.js).
+ */
 import { NestFactory } from '@nestjs/core';
 import { Transport } from '@nestjs/microservices';
 import { NotifSvcModule } from './notif-svc.module';

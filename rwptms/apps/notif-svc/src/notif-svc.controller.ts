@@ -1,12 +1,473 @@
-import { Controller, Get } from '@nestjs/common';
-import { NotifSvcService } from './notif-svc.service';
+import { Controller, Inject } from '@nestjs/common';
+import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom, of } from 'rxjs';
+import { catchError } from 'rxjs/operators';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { NotificationService } from './services/notification.service';
+import { EmailService } from './services/email.service';
+import { WebhookService } from './services/webhook.service';
 
 @Controller()
 export class NotifSvcController {
-  constructor(private readonly notifSvcService: NotifSvcService) {}
+  constructor(
+    private readonly notifService: NotificationService,
+    private readonly emailService: EmailService,
+    private readonly webhookService: WebhookService,
+    @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+  ) {}
 
-  @Get()
-  getHello(): string {
-    return this.notifSvcService.getHello();
+  // —— EventPattern: user.invited ——
+  @EventPattern('user.invited')
+  async onUserInvited(
+    @Payload()
+    payload: {
+      email: string;
+      orgId: string;
+      invitationToken?: string;
+      inviteUrl?: string;
+      orgName?: string;
+      expiryHours?: number;
+    },
+  ) {
+    const inviteUrl = payload.inviteUrl ?? `https://app.rwptms.local/invite?token=${payload.invitationToken ?? ''}`;
+    const orgName = payload.orgName ?? 'Your organization';
+    const expiryHours = payload.expiryHours ?? 48;
+    await this.emailService.sendInvitationEmail(payload.email, orgName, inviteUrl, expiryHours);
+  }
+
+  // —— EventPattern: user.deactivated ——
+  @EventPattern('user.deactivated')
+  async onUserDeactivated(@Payload() payload: { userId: string; orgId: string }) {
+    let email = '';
+    try {
+      const res = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: payload.userId, orgId: payload.orgId, id: payload.userId }).pipe(
+          catchError(() => of(null)),
+        ),
+      );
+      const u = res as { email?: string } | null;
+      if (u?.email) email = u.email;
+    } catch {
+      // ignore
+    }
+    if (email) {
+      const orgRes = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG, { userId: payload.userId, orgId: payload.orgId }).pipe(
+          catchError(() => of({ name: 'Organization' })),
+        ),
+      );
+      const orgName = (orgRes as { name?: string })?.name ?? 'Organization';
+      await this.emailService.sendDeactivationEmail(email, orgName);
+    }
+  }
+
+  // —— EventPattern: task.created ——
+  @EventPattern('task.created')
+  async onTaskCreated(
+    @Payload()
+    payload: {
+      taskId: string;
+      projectId: string;
+      assigneeId?: string | null;
+      createdBy: string;
+      orgId?: string;
+    },
+  ) {
+    if (payload.assigneeId && payload.orgId) {
+      const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+      if (pref.inAppEnabled && pref.taskAssigned) {
+        await this.notifService.create(
+          payload.assigneeId,
+          payload.orgId,
+          'task_assigned',
+          'New task assigned',
+          null,
+          'task',
+          payload.taskId,
+        );
+      }
+      if (pref.emailEnabled && pref.taskAssigned) {
+        const userRes = await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+            userId: payload.createdBy,
+            orgId: payload.orgId,
+            id: payload.assigneeId,
+          }).pipe(catchError(() => of(null))),
+        );
+        const u = userRes as { email?: string; firstName?: string; lastName?: string } | null;
+        if (u?.email) {
+          const creatorRes = await firstValueFrom(
+            this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+              userId: payload.createdBy,
+              orgId: payload.orgId,
+              id: payload.createdBy,
+            }).pipe(catchError(() => of(null))),
+          );
+          const creator = creatorRes as { firstName?: string; lastName?: string } | null;
+          const assignerName = creator ? [creator.firstName, creator.lastName].filter(Boolean).join(' ') || 'Someone' : 'Someone';
+          await this.emailService.sendTaskAssignedEmail(
+            u.email,
+            'New task',
+            'Project',
+            assignerName,
+            `https://app.rwptms.local/tasks/${payload.taskId}`,
+          );
+        }
+      }
+    }
+    if (payload.orgId) {
+      const webhooks = await this.webhookService.listByOrg(payload.orgId);
+      for (const w of webhooks) {
+        if (w.events?.includes('task_created')) {
+          await this.webhookService.deliverWebhook(w.id, 'task_created', payload);
+        }
+      }
+    }
+  }
+
+  // —— EventPattern: task.assigned (assignee set via update) ——
+  @EventPattern('task.assigned')
+  async onTaskAssigned(
+    @Payload()
+    payload: {
+      taskId: string;
+      assigneeId: string | null;
+      orgId?: string;
+      projectId?: string;
+      assignedBy?: string;
+    },
+  ) {
+    if (!payload.assigneeId || !payload.orgId) return;
+    const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+    if (pref.inAppEnabled && pref.taskAssigned) {
+      await this.notifService.create(
+        payload.assigneeId,
+        payload.orgId,
+        'task_assigned',
+        'Task assigned to you',
+        null,
+        'task',
+        payload.taskId,
+      );
+    }
+    if (pref.emailEnabled && pref.taskAssigned) {
+      const userRes = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId: payload.assignedBy,
+            orgId: payload.orgId,
+            id: payload.assigneeId,
+          })
+          .pipe(catchError(() => of(null))),
+      );
+      const u = userRes as { email?: string; firstName?: string; lastName?: string } | null;
+      if (u?.email && payload.assignedBy) {
+        const assignerRes = await firstValueFrom(
+          this.userClient
+            .send(NATS_PATTERNS.USER.GET_USER, {
+              userId: payload.assignedBy,
+              orgId: payload.orgId,
+              id: payload.assignedBy,
+            })
+            .pipe(catchError(() => of(null))),
+        );
+        const assigner = assignerRes as { firstName?: string; lastName?: string } | null;
+        const assignerName =
+          assigner ? [assigner.firstName, assigner.lastName].filter(Boolean).join(' ') || 'Someone' : 'Someone';
+        await this.emailService.sendTaskAssignedEmail(
+          u.email,
+          'Task assigned to you',
+          'Project',
+          assignerName,
+          `https://app.rwptms.local/tasks/${payload.taskId}`,
+        );
+      }
+    }
+    const webhooks = await this.webhookService.listByOrg(payload.orgId);
+    for (const w of webhooks) {
+      if (w.events?.includes('task_updated')) {
+        await this.webhookService.deliverWebhook(w.id, 'task_updated', {
+          ...payload,
+          event: 'task_assigned',
+        });
+      }
+    }
+  }
+
+  @EventPattern('task.completed')
+  async onTaskCompleted(@Payload() payload: { taskId: string; userId: string; projectId: string; orgId?: string }) {
+    if (payload.orgId) {
+      const webhooks = await this.webhookService.listByOrg(payload.orgId);
+      for (const w of webhooks) {
+        if (w.events?.includes('task_completed')) {
+          await this.webhookService.deliverWebhook(w.id, 'task_completed', payload);
+        }
+      }
+    }
+  }
+
+  @EventPattern('task.updated')
+  async onTaskUpdated(@Payload() payload: { taskId: string; orgId?: string; [k: string]: unknown }) {
+    if (payload.orgId) {
+      const webhooks = await this.webhookService.listByOrg(payload.orgId);
+      for (const w of webhooks) {
+        if (w.events?.includes('task_updated')) {
+          await this.webhookService.deliverWebhook(w.id, 'task_updated', payload);
+        }
+      }
+    }
+  }
+
+  @EventPattern('task.comment_added')
+  async onTaskCommentAdded(
+    @Payload() payload: { taskId: string; commentId: string; userId: string; assigneeId?: string; orgId?: string },
+  ) {
+    const targetIds = [payload.assigneeId, payload.userId].filter(Boolean) as string[];
+    const uniq = [...new Set(targetIds)].filter((id) => id !== payload.userId);
+    if (payload.orgId) {
+      for (const uid of uniq) {
+        await this.notifService.create(
+          uid,
+          payload.orgId,
+          'task_comment',
+          'New comment on task',
+          null,
+          'task',
+          payload.taskId,
+        );
+      }
+    }
+  }
+
+  @EventPattern('kpi.alert_triggered')
+  async onKpiAlert(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      metricName: string;
+      value: number | string;
+      threshold: number | string;
+      severity: string;
+      email?: string;
+    },
+  ) {
+    const pref = await this.notifService.getOrCreatePreferences(payload.userId);
+    if (pref.inAppEnabled && pref.kpiBreach) {
+      await this.notifService.create(
+        payload.userId,
+        payload.orgId,
+        'kpi_alert',
+        `KPI Alert: ${payload.metricName}`,
+        `Value: ${payload.value}, Threshold: ${payload.threshold}`,
+        'kpi',
+        null,
+      );
+    }
+    if (pref.emailEnabled && pref.kpiBreach && payload.email) {
+      await this.emailService.sendKpiAlertEmail(
+        payload.email,
+        payload.metricName,
+        String(payload.value),
+        String(payload.threshold),
+        payload.severity ?? 'warning',
+      );
+    }
+    const webhooks = await this.webhookService.listByOrg(payload.orgId);
+    for (const w of webhooks) {
+      if (w.events?.includes('kpi_breach')) {
+        await this.webhookService.deliverWebhook(w.id, 'kpi_breach', payload);
+      }
+    }
+  }
+
+  @EventPattern('report.export_ready')
+  async onReportExportReady(@Payload() payload: { userId: string; orgId?: string; exportId: string }) {
+    const orgId = payload.orgId ?? '';
+    const pref = await this.notifService.getOrCreatePreferences(payload.userId);
+    if (pref.inAppEnabled && pref.reportReady) {
+      await this.notifService.create(
+        payload.userId,
+        orgId,
+        'report_ready',
+        'Report export ready',
+        `Export ${payload.exportId} is ready to download.`,
+        'report_export',
+        payload.exportId,
+      );
+    }
+    if (orgId) {
+      const webhooks = await this.webhookService.listByOrg(orgId);
+      for (const w of webhooks) {
+        if (w.events?.includes('report_ready')) {
+          await this.webhookService.deliverWebhook(w.id, 'report_ready', payload);
+        }
+      }
+    }
+  }
+
+  @EventPattern('task.overdue')
+  async onTaskOverdue(
+    @Payload() payload: { taskId: string; assigneeId: string; managerId?: string; orgId: string },
+  ) {
+    const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+    if (pref.inAppEnabled && pref.taskOverdue) {
+      await this.notifService.create(
+        payload.assigneeId,
+        payload.orgId,
+        'task_overdue',
+        'Task overdue',
+        null,
+        'task',
+        payload.taskId,
+      );
+    }
+    if (payload.managerId) {
+      const managerPref = await this.notifService.getOrCreatePreferences(payload.managerId);
+      if (managerPref.inAppEnabled && managerPref.taskOverdue) {
+        await this.notifService.create(
+          payload.managerId,
+          payload.orgId,
+          'task_overdue',
+          'Task overdue (team)',
+          null,
+          'task',
+          payload.taskId,
+        );
+      }
+    }
+  }
+
+  // —— MessagePattern: notifications ——
+  @MessagePattern(NATS_PATTERNS.NOTIF.LIST)
+  async list(@Payload() payload: { userId: string; orgId: string; page?: number; limit?: number; unreadOnly?: boolean }) {
+    return this.notifService.list(
+      payload.userId,
+      payload.orgId,
+      payload.page ?? 1,
+      payload.limit ?? 20,
+      payload.unreadOnly ?? false,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.MARK_READ)
+  async markRead(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    return this.notifService.markRead(payload.id, payload.userId, payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.MARK_ALL_READ)
+  async markAllRead(@Payload() payload: { userId: string; orgId: string }) {
+    await this.notifService.markAllRead(payload.userId, payload.orgId);
+    return { ok: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.DISMISS)
+  async dismiss(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    return this.notifService.dismiss(payload.id, payload.userId, payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.GET_PREFERENCES)
+  async getPreferences(@Payload() payload: { userId: string; orgId: string }) {
+    return this.notifService.getOrCreatePreferences(payload.userId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.UPDATE_PREFERENCES)
+  async updatePreferences(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      emailEnabled?: boolean;
+      inAppEnabled?: boolean;
+      taskOverdue?: boolean;
+      taskAssigned?: boolean;
+      kpiBreach?: boolean;
+      reportReady?: boolean;
+      dailySummary?: boolean;
+    },
+  ) {
+    return this.notifService.updatePreferences(payload.userId, payload.orgId, payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.GET_UNREAD_COUNT)
+  async getUnreadCount(@Payload() payload: { userId: string; orgId: string }) {
+    return this.notifService.getUnreadCount(payload.userId, payload.orgId);
+  }
+
+  // —— MessagePattern: webhooks ——
+  @MessagePattern(NATS_PATTERNS.NOTIF.LIST_WEBHOOKS)
+  async listWebhooks(@Payload() payload: { userId: string; orgId: string }) {
+    return this.webhookService.listByOrg(payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.CREATE_WEBHOOK)
+  async createWebhook(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      name: string;
+      url: string;
+      secret: string;
+      events: string[];
+    },
+  ) {
+    return this.webhookService.create(payload.orgId, payload.userId, {
+      name: payload.name,
+      url: payload.url,
+      secret: payload.secret,
+      events: payload.events ?? [],
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.UPDATE_WEBHOOK)
+  async updateWebhook(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      name?: string;
+      url?: string;
+      secret?: string;
+      events?: string[];
+      isActive?: boolean;
+    },
+  ) {
+    return this.webhookService.update(payload.id, payload.orgId, {
+      name: payload.name,
+      url: payload.url,
+      secret: payload.secret,
+      events: payload.events,
+      isActive: payload.isActive,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.DELETE_WEBHOOK)
+  async deleteWebhook(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    await this.webhookService.delete(payload.id, payload.orgId);
+    return { ok: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.TEST_WEBHOOK)
+  async testWebhook(@Payload() payload: { userId: string; orgId: string; id: string }) {
+    const webhooks = await this.webhookService.listByOrg(payload.orgId);
+    const w = webhooks.find((x) => x.id === payload.id);
+    if (!w) return { ok: false, error: 'Webhook not found' };
+    const result = await this.webhookService.deliverWebhook(w.id, 'test', { message: 'Test delivery from RWPTMS', ts: new Date().toISOString() });
+    return { ok: result.success };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.LIST_DELIVERIES)
+  async listDeliveries(@Payload() payload: { userId: string; orgId: string; webhookId: string; limit?: number }) {
+    return this.webhookService.listDeliveries(payload.webhookId, payload.orgId, payload.limit ?? 50);
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.RETRY_DELIVERY)
+  async retryDelivery(@Payload() payload: { userId: string; orgId: string; deliveryId: string }) {
+    await this.webhookService.retryDelivery(payload.deliveryId, payload.orgId);
+    return { ok: true };
   }
 }

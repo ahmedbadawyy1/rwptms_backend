@@ -1,0 +1,60 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+
+export const NOTIFICATION_TYPES = [
+  'invitation',
+  'task_assigned',
+  'task_comment',
+  'task_overdue',
+  'kpi_alert',
+  'report_ready',
+  'daily_summary',
+  'system_alert',
+  'deactivation',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const NOTIFICATION_STATUSES = ['unread', 'read', 'dismissed'] as const;
+export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+
+@Entity('notifications')
+@Index(['userId', 'createdAt'])
+export class Notification {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'user_id', type: 'uuid' })
+  userId!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ type: 'varchar', length: 50 })
+  type!: NotificationType;
+
+  @Column({ type: 'varchar', length: 20, default: 'unread' })
+  status!: NotificationStatus;
+
+  @Column({ type: 'varchar', length: 255 })
+  title!: string;
+
+  @Column({ type: 'text', nullable: true })
+  body!: string | null;
+
+  @Column({ name: 'reference_type', type: 'varchar', length: 100, nullable: true })
+  referenceType!: string | null;
+
+  @Column({ name: 'reference_id', type: 'uuid', nullable: true })
+  referenceId!: string | null;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt!: Date;
+
+  @Column({ name: 'read_at', type: 'timestamptz', nullable: true })
+  readAt!: Date | null;
+}

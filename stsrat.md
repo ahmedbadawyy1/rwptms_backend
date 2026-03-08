@@ -43,6 +43,12 @@ npm run build
 
 This builds the shared library and the default app so `@rwptms/shared` resolves at runtime. (Optional: use pnpm — `npm install -g pnpm` then `pnpm install`.)
 
+**Single command to run gateway + all microservices (from rwptms, after `npm run build`):**
+```bash
+npm run start:all
+```
+This creates `node_modules/@rwptms/shared` → `dist/libs/shared/src` so every service can resolve `@rwptms/shared`. Run from the **rwptms** folder. You must run `npm run build` at least once before `start:all`.
+
 ## 3. Start the app (3 terminals)
 
 Open 3 terminal tabs/windows, all from the **rwptms** folder.
@@ -139,3 +145,22 @@ docker compose down
 - `npm run start:dev`
 - `npx nest start auth-svc --watch`
 - `npx nest start user-svc --watch`
+
+
+
+
+
+
+_________________________
+ – Gateway	npm run start:dev
+2 – Auth	npx nest start auth-svc --watch
+3 – User	npx nest start user-svc --watch
+4 – Project	npx nest start project-svc --watch
+5 – Task	npx nest start task-svc --watch
+6 – Time	npx nest start time-svc --watch
+7 – Admin	npx nest start admin-svc --watch
+8 – Agent	npx nest start agent-svc --watch
+9 – Notif	npx nest start notif-svc --watch
+10 – Report	npx nest start report-svc --watch
+11 – Screenshot	npx nest start screenshot-svc --watch
+12 – WS Gateway	npx nest start ws-gateway --watch

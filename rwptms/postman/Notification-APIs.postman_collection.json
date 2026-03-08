@@ -1,0 +1,287 @@
+{
+  "info": {
+    "name": "RWPTMS - Notification APIs (notif-svc)",
+    "description": "Notification and webhook APIs. Base URL: gateway (e.g. http://localhost:3000). Use Auth > Login first; then call notification or webhook endpoints. Variables: notificationId, webhookId, deliveryId for :id params.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "notificationId", "value": "" },
+    { "key": "webhookId", "value": "" },
+    { "key": "deliveryId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"your@email.com\",\n  \"password\": \"your-password\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login",
+            "description": "Get JWT. accessToken is saved to collection variables."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  console.log('accessToken saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "Get unread count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/notifications/unread-count",
+            "description": "GET /v1/notifications/unread-count — Returns unread notification count for current user."
+          }
+        },
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/notifications?page=1&limit=20&unreadOnly=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "notifications"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "unreadOnly", "value": "false", "description": "true to filter unread only" }
+              ]
+            },
+            "description": "GET /v1/notifications — Paginated list. Optional: page, limit, unreadOnly (true/false)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const items = (json && json.data && json.data.data) ? json.data.data : (json && json.data) ? json.data : [];",
+                  "if (Array.isArray(items) && items.length > 0 && items[0].id) {",
+                  "  pm.collectionVariables.set('notificationId', items[0].id);",
+                  "  console.log('notificationId saved:', items[0].id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark as read",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/notifications/{{notificationId}}/read",
+            "description": "PATCH /v1/notifications/:id/read — Mark a notification as read. Set notificationId (e.g. from List)."
+          }
+        },
+        {
+          "name": "Mark all as read",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/notifications/mark-all-read",
+            "description": "POST /v1/notifications/mark-all-read — Mark all notifications as read for current user."
+          }
+        },
+        {
+          "name": "Dismiss notification",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/notifications/{{notificationId}}/dismiss",
+            "description": "PATCH /v1/notifications/:id/dismiss — Dismiss a notification. Set notificationId."
+          }
+        },
+        {
+          "name": "Get preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/notifications/preferences",
+            "description": "GET /v1/notifications/preferences — Get current user notification preferences."
+          }
+        },
+        {
+          "name": "Update preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": true,\n  \"push\": true,\n  \"webhook\": true\n}"
+            },
+            "url": "{{baseUrl}}/v1/notifications/preferences",
+            "description": "PATCH /v1/notifications/preferences — Update notification preferences (e.g. email, push, webhook toggles)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "List webhooks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/notifications/webhooks",
+            "description": "GET /v1/notifications/webhooks — List webhooks for current org."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const list = (json && json.data && Array.isArray(json.data)) ? json.data : (json && Array.isArray(json.data)) ? json.data : [];",
+                  "if (list.length > 0 && list[0].id) {",
+                  "  pm.collectionVariables.set('webhookId', list[0].id);",
+                  "  console.log('webhookId saved:', list[0].id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create webhook",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"My webhook\",\n  \"url\": \"https://your-server.com/webhook\",\n  \"secret\": \"your-signing-secret\",\n  \"events\": [\"task.created\", \"task.updated\", \"report.export_ready\"]\n}"
+            },
+            "url": "{{baseUrl}}/v1/notifications/webhooks",
+            "description": "POST /v1/notifications/webhooks — Create webhook. events: e.g. task.created, task.updated, task.completed, report.export_ready, user.invited, kpi.alert_triggered, etc."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const d = (json && json.data) ? json.data : json;",
+                  "if (d && d.id) {",
+                  "  pm.collectionVariables.set('webhookId', d.id);",
+                  "  console.log('webhookId saved:', d.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update webhook",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated webhook name\",\n  \"isActive\": true\n}"
+            },
+            "url": "{{baseUrl}}/v1/notifications/webhooks/{{webhookId}}",
+            "description": "PATCH /v1/notifications/webhooks/:id — Update webhook (name, url, secret, events, isActive). Set webhookId."
+          }
+        },
+        {
+          "name": "Send test webhook",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/notifications/webhooks/{{webhookId}}/test",
+            "description": "POST /v1/notifications/webhooks/:id/test — Send a test payload to the webhook URL. Set webhookId."
+          }
+        },
+        {
+          "name": "Delete webhook",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/v1/notifications/webhooks/{{webhookId}}",
+            "description": "DELETE /v1/notifications/webhooks/:id — Delete webhook. Set webhookId."
+          }
+        },
+        {
+          "name": "List webhook deliveries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/notifications/webhooks/{{webhookId}}/deliveries?limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "notifications", "webhooks", "{{webhookId}}", "deliveries"],
+              "query": [{ "key": "limit", "value": "20" }]
+            },
+            "description": "GET /v1/notifications/webhooks/:id/deliveries — List delivery attempts for a webhook. Optional: limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "const list = (json && json.data && Array.isArray(json.data)) ? json.data : (json && Array.isArray(json.data)) ? json.data : [];",
+                  "if (list.length > 0 && list[0].id) {",
+                  "  pm.collectionVariables.set('deliveryId', list[0].id);",
+                  "  console.log('deliveryId saved:', list[0].id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retry webhook delivery",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/v1/notifications/deliveries/{{deliveryId}}/retry",
+            "description": "POST /v1/notifications/deliveries/:id/retry — Retry a failed delivery. Set deliveryId (from List webhook deliveries)."
+          }
+        }
+      ]
+    }
+  ]
+}

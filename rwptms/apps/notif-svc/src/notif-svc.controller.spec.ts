@@ -1,22 +1,29 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { of } from 'rxjs';
 import { NotifSvcController } from './notif-svc.controller';
-import { NotifSvcService } from './notif-svc.service';
+import { NotificationService } from './services/notification.service';
+import { EmailService } from './services/email.service';
+import { WebhookService } from './services/webhook.service';
 
 describe('NotifSvcController', () => {
-  let notifSvcController: NotifSvcController;
+  let controller: NotifSvcController;
 
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [NotifSvcController],
-      providers: [NotifSvcService],
+      providers: [
+        { provide: NotificationService, useValue: {} },
+        { provide: EmailService, useValue: {} },
+        { provide: WebhookService, useValue: {} },
+        { provide: 'EVENT_CLIENT', useValue: { emit: () => {} } },
+        { provide: 'USER_SERVICE', useValue: { send: () => of(null) } },
+      ],
     }).compile();
 
-    notifSvcController = app.get<NotifSvcController>(NotifSvcController);
+    controller = app.get<NotifSvcController>(NotifSvcController);
   });
 
-  describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(notifSvcController.getHello()).toBe('Hello World!');
-    });
+  it('should be defined', () => {
+    expect(controller).toBeDefined();
   });
 });

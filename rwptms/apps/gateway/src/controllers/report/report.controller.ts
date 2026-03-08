@@ -235,10 +235,10 @@ export class ReportController {
   ) {
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.QUEUE_EXPORT, {
-        userId: user.userId,
-        orgId: user.orgId,
         ...query,
         ...body,
+        userId: user.userId,
+        orgId: user.orgId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
