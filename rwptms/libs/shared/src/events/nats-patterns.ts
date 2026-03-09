@@ -44,6 +44,9 @@ export const NATS_PATTERNS = {
     DELETE_TEAM: 'user.delete_team',
     ADD_TEAM_MEMBER: 'user.add_team_member',
     REMOVE_TEAM_MEMBER: 'user.remove_team_member',
+    LIST_ORGS: 'user.list_orgs',
+    UPDATE_ORG_PLAN: 'user.update_org_plan',
+    PLATFORM_STATS: 'user.platform_stats',
   },
   PROJECT: {
     CREATE: 'project.create',
@@ -112,6 +115,8 @@ export const NATS_PATTERNS = {
     CREATE_CLASSIFICATION: 'agent.create_classification',
     UPDATE_CLASSIFICATION: 'agent.update_classification',
     DELETE_CLASSIFICATION: 'agent.delete_classification',
+    LIST_INSTALLATIONS_FOR_ORG: 'agent.list_installations_for_org',
+    DEREGISTER_INSTALLATION: 'agent.deregister_installation',
   },
   SCREENSHOT: {
     UPLOAD: 'screenshot.upload',

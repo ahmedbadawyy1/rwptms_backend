@@ -435,6 +435,27 @@ export class AgentSvcController {
     return { deleted: true };
   }
 
+  @MessagePattern(NATS_PATTERNS.AGENT.LIST_INSTALLATIONS_FOR_ORG)
+  async listInstallationsForOrg(@Payload() payload: { orgId: string }) {
+    return this.installationRepo.find({
+      where: { organizationId: payload.orgId },
+      order: { lastSeenAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.DEREGISTER_INSTALLATION)
+  async deregisterInstallation(@Payload() payload: { id: string; orgId: string }) {
+    const inst = await this.installationRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!inst) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Agent installation not found' });
+    }
+    await this.installationRepo.update(payload.id, { isActive: false });
+    this.eventClient.emit('agent.deregistered', { installationId: payload.id, orgId: payload.orgId, userId: inst.userId });
+    return { success: true };
+  }
+
   private normalizePlatform(p?: string): Platform {
     const s = (p ?? '').toLowerCase();
     if (s.includes('win')) return 'windows';

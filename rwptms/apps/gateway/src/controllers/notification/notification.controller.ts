@@ -11,7 +11,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -22,7 +22,8 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 import { PaginationDto } from '@rwptms/shared';
 import type { IPaginationMeta } from '@rwptms/shared';
 
-@ApiTags('notifications')
+@ApiTags('Notifications')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'notifications', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class NotificationController {

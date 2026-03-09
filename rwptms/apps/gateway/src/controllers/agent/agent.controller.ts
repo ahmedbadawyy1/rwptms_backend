@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Post, Req, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -10,7 +10,8 @@ import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { ActivityBatchDto, HeartbeatDto } from './dto';
 
-@ApiTags('agent')
+@ApiTags('Agent')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'agent', version: '1' })
 @UseGuards(AgentJwtGuard)
 export class AgentController {

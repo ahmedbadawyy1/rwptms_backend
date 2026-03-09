@@ -19,7 +19,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadedFile } from '@nestjs/common';
-import { ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { ConfigService } from '@nestjs/config';
@@ -43,7 +43,8 @@ import {
   AddDependencyDto,
 } from './dto';
 
-@ApiTags('tasks')
+@ApiTags('Tasks')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'tasks', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class TaskController {

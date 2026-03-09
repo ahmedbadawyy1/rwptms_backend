@@ -11,6 +11,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { RpcException } from '@nestjs/microservices';
@@ -32,6 +33,8 @@ import {
   AddTeamMemberDto,
 } from './dto';
 
+@ApiTags('Users')
+@ApiBearerAuth('access-token')
 @Controller({ version: '1' })
 @UseGuards(JwtAuthGuard)
 export class UserController {
@@ -44,6 +47,9 @@ export class UserController {
   }
 
   @Get('auth/me')
+  @ApiOperation({ summary: 'Get current user profile' })
+  @ApiResponse({ status: 200, description: 'User and org data' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   async getMe(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
     try {
       let orgId = user.orgId;
@@ -80,6 +86,9 @@ export class UserController {
   }
 
   @Patch('auth/me')
+  @ApiOperation({ summary: 'Update current user profile' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 400, description: 'Validation error' })
   async updateMe(
     @CurrentUser() user: IAuthUser,
     @Body() dto: UpdateMeDto,
@@ -96,6 +105,9 @@ export class UserController {
   }
 
   @Post('auth/change-password')
+  @ApiOperation({ summary: 'Change password (authenticated)' })
+  @ApiResponse({ status: 200, description: 'Password changed' })
+  @ApiResponse({ status: 400, description: 'Validation or wrong current password' })
   async changePassword(
     @CurrentUser() user: IAuthUser,
     @Body() dto: ChangePasswordDto,
@@ -112,6 +124,8 @@ export class UserController {
   }
 
   @Get('organizations/me')
+  @ApiOperation({ summary: 'Get current organization' })
+  @ApiResponse({ status: 200, description: 'Organization' })
   async getOrg(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_ORG, {

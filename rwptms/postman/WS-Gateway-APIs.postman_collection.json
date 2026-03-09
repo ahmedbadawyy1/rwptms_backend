@@ -1,0 +1,45 @@
+{
+  "info": {
+    "name": "RWPTMS - WS Gateway (Task 19)",
+    "description": "Test ws-gateway HTTP endpoint and reference for WebSocket (Socket.io) testing.\n\n**HTTP:** Only POST /rooms/join is exposed (internal, no auth).\n\n**WebSocket:** Connect with Socket.io to {{baseUrl}} (e.g. http://localhost:3011). Send JWT in handshake: auth: { token: \"YOUR_JWT\" }. Server emits: employee:checkin, employee:checkout, employee:status, task:status_changed, task:comment_added, task:assigned, kpi:alert, report:export_ready, notification:new, policy:updated, ping (reply with pong within 10s). Use a Socket.io client or Postman WebSocket (raw WS) for manual testing.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3011"
+    },
+    {
+      "key": "userId",
+      "value": "PASTE_USER_UUID"
+    },
+    {
+      "key": "projectId",
+      "value": "PASTE_PROJECT_UUID"
+    }
+  ],
+  "item": [
+    {
+      "name": "Join Project Room",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectId\": \"{{projectId}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/rooms/join",
+          "host": ["{{baseUrl}}"],
+          "path": ["rooms", "join"]
+        },
+        "description": "Internal endpoint (no auth). Adds the socket for the given user to the project room so they receive task events. User must already be connected via WebSocket (socket:id stored in Redis). Returns { joined: true } or { joined: false } if no socket found for userId."
+      }
+    }
+  ]
+}

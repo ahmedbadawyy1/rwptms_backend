@@ -14,7 +14,7 @@ import {
   UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -24,7 +24,8 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { ScreenshotUploadService } from './screenshot-upload.service';
 
-@ApiTags('screenshots')
+@ApiTags('Screenshots')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'screenshots', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class ScreenshotController {

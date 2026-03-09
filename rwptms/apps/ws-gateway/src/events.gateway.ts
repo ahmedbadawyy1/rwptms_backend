@@ -1,0 +1,126 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+} from '@nestjs/common';
+import {
+  WebSocketGateway,
+  WebSocketServer,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+} from '@nestjs/websockets';
+import { Server, Socket } from 'socket.io';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
+import Redis from 'ioredis';
+import { NATS_PATTERNS, UserRole } from '@rwptms/shared';
+
+@WebSocketGateway({ cors: { origin: '*' }, namespace: '/' })
+@Injectable()
+export class EventsGateway
+  implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, OnModuleDestroy
+{
+  @WebSocketServer()
+  server!: Server;
+
+  private readonly logger = new Logger(EventsGateway.name);
+  private pingInterval: NodeJS.Timeout | null = null;
+  private readonly pendingPings = new Map<string, NodeJS.Timeout>();
+
+  constructor(
+    @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
+    @Inject('REDIS') private readonly redis: Redis,
+  ) {}
+
+  async handleConnection(client: Socket): Promise<void> {
+    const token = client.handshake.auth?.token as string | undefined;
+    if (!token) {
+      client.emit('error', { code: 'UNAUTHORIZED' });
+      client.disconnect();
+      return;
+    }
+
+    let payload: { userId: string; orgId: string; role: UserRole };
+    try {
+      payload = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, { token }),
+      );
+    } catch (err) {
+      this.logger.warn(`Auth failed for socket ${client.id}: ${String(err)}`);
+      client.emit('error', { code: 'UNAUTHORIZED' });
+      client.disconnect();
+      return;
+    }
+
+    const { userId, orgId, role } = payload;
+    client.data = { userId, orgId, role };
+
+    client.join(`org:${orgId}`);
+    client.join(`user:${userId}`);
+    if (
+      role === UserRole.MANAGER ||
+      role === UserRole.ORG_ADMIN ||
+      role === UserRole.SUPER_ADMIN
+    ) {
+      client.join(`manager:${userId}`);
+    }
+
+    try {
+      await this.redis.setex(`socket:${userId}`, 90, client.id);
+    } catch (err) {
+      this.logger.error('Failed to write socket mapping to Redis', err as Error);
+    }
+
+    client.on('pong', () => {
+      const timeout = this.pendingPings.get(client.id);
+      if (timeout) {
+        clearTimeout(timeout);
+        this.pendingPings.delete(client.id);
+      }
+    });
+
+    this.logger.log(`User ${userId} connected`);
+  }
+
+  async handleDisconnect(client: Socket): Promise<void> {
+    const userId = client.data?.userId as string | undefined;
+    if (userId) {
+      try {
+        await this.redis.del(`socket:${userId}`);
+      } catch (err) {
+        this.logger.error('Failed to delete socket mapping from Redis', err as Error);
+      }
+    }
+  }
+
+  afterInit(server: Server): void {
+    this.server = server;
+    this.pingInterval = setInterval(() => {
+      for (const socket of this.server.sockets.sockets.values()) {
+        if (this.pendingPings.has(socket.id)) continue;
+        const timeout = setTimeout(() => {
+          this.pendingPings.delete(socket.id);
+          if (socket.connected) {
+            socket.disconnect(true);
+          }
+        }, 10_000);
+        this.pendingPings.set(socket.id, timeout);
+        socket.emit('ping');
+      }
+    }, 30_000);
+  }
+
+  onModuleDestroy(): void {
+    if (this.pingInterval) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+    for (const timeout of this.pendingPings.values()) {
+      clearTimeout(timeout);
+    }
+    this.pendingPings.clear();
+  }
+}
+

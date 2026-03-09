@@ -12,7 +12,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -23,7 +23,8 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { StartBreakDto, CorrectSessionDto } from './dto';
 
-@ApiTags('time')
+@ApiTags('Time')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'time', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class TimeController {

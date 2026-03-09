@@ -452,4 +452,40 @@ export class UserSvcController {
     await this.teamService.removeMember(payload.teamId, payload.memberUserId, payload.orgId);
     return { success: true };
   }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_ORGS)
+  async listOrgs(
+    @Payload() payload: { page?: number; limit?: number },
+  ) {
+    const page = Math.max(1, payload.page ?? 1);
+    const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
+    const [data, total] = await this.orgRepo.findAndCount({
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return { data, total, page, limit };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_ORG_PLAN)
+  async updateOrgPlan(
+    @Payload() payload: { targetOrgId: string; plan?: string; maxUsers?: number },
+  ) {
+    const org = await this.orgRepo.findOne({ where: { id: payload.targetOrgId } });
+    if (!org) throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    if (payload.plan !== undefined) org.plan = payload.plan;
+    if (payload.maxUsers !== undefined) org.maxUsers = payload.maxUsers;
+    await this.orgRepo.save(org);
+    this.eventClient.emit('org.plan_changed', { orgId: org.id, plan: org.plan, maxUsers: org.maxUsers });
+    return org;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.PLATFORM_STATS)
+  async platformStats() {
+    const [totalOrgs, totalUsers] = await Promise.all([
+      this.orgRepo.count(),
+      this.userRepo.count(),
+    ]);
+    return { totalOrgs, totalUsers };
+  }
 }

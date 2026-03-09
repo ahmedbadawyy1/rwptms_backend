@@ -1,0 +1,223 @@
+{
+  "info": {
+    "name": "RWPTMS - Admin APIs (Task 18)",
+    "description": "Postman collection to test Admin (org_admin) and Super Admin APIs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "accessToken",
+      "value": "{{YOUR_JWT_ACCESS_TOKEN}}"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Admin (Org Admin)",
+      "description": "Requires org_admin role. JWT must have userId and orgId.",
+      "item": [
+        {
+          "name": "Get Policy",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/policy",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "policy"]
+            }
+          }
+        },
+        {
+          "name": "Update Policy",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"screenshotsEnabled\": true,\n  \"intervalMins\": 15,\n  \"retentionDays\": 30,\n  \"idleThresholdMins\": 5,\n  \"trackWindowTitles\": true,\n  \"employeesCanViewOwn\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/policy",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "policy"]
+            }
+          }
+        },
+        {
+          "name": "List Policy Acknowledgements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/policy/acknowledgements?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "policy", "acknowledgements"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/audit-logs?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "audit-logs"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "startDate", "value": "2025-01-01", "disabled": true },
+                { "key": "endDate", "value": "2025-12-31", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Audit Log by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/audit-logs/:id",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "audit-logs", ":id"],
+              "variable": [
+                { "key": "id", "value": "PASTE_AUDIT_LOG_UUID_HERE" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List Agent Installations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/agents",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "agents"]
+            }
+          }
+        },
+        {
+          "name": "Deregister Agent",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/agents/:id/deregister",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "admin", "agents", ":id", "deregister"],
+              "variable": [
+                { "key": "id", "value": "PASTE_AGENT_INSTALLATION_UUID_HERE" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Super Admin",
+      "description": "Requires super_admin role.",
+      "item": [
+        {
+          "name": "List All Orgs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/super-admin/orgs?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "super-admin", "orgs"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update Org Plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan\": \"pro\",\n  \"maxUsers\": 50\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/super-admin/orgs/:orgId/plan",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "super-admin", "orgs", ":orgId", "plan"],
+              "variable": [
+                { "key": "orgId", "value": "PASTE_TARGET_ORG_UUID_HERE" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "System Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/super-admin/stats",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "super-admin", "stats"]
+            }
+          }
+        },
+        {
+          "name": "Publish Agent Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": \"1.0.0\",\n  \"releaseNotes\": \"Initial release\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/super-admin/agent-versions",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "super-admin", "agent-versions"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

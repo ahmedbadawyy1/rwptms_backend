@@ -10,7 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -20,7 +20,8 @@ import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 
-@ApiTags('super-admin')
+@ApiTags('Super Admin')
+@ApiBearerAuth('access-token')
 @Controller({ path: 'super-admin', version: '1' })
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.SUPER_ADMIN)
@@ -45,6 +46,7 @@ export class SuperAdminController {
       this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_ORGS, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         ...query,
       }),
     );
@@ -64,6 +66,7 @@ export class SuperAdminController {
       this.adminClient.send(NATS_PATTERNS.ADMIN.UPDATE_ORG_PLAN, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         targetOrgId,
         ...body,
       }),
@@ -82,6 +85,7 @@ export class SuperAdminController {
       this.adminClient.send(NATS_PATTERNS.ADMIN.SYSTEM_STATS, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -99,6 +103,7 @@ export class SuperAdminController {
       this.adminClient.send(NATS_PATTERNS.ADMIN.PUBLISH_AGENT_VERSION, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         ...body,
       }),
     );

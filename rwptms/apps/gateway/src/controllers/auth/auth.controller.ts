@@ -1,4 +1,5 @@
 import { Body, Controller, Inject, Logger, Post, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -20,6 +21,7 @@ import {
   ResetPasswordDto,
 } from './dto';
 
+@ApiTags('Auth')
 @Controller({ path: 'auth', version: '1' })
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -28,6 +30,9 @@ export class AuthController {
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
+  @ApiOperation({ summary: 'Register new org and admin user' })
+  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({ status: 400, description: 'Validation error' })
   async register(@Body() dto: RegisterDto) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.REGISTER, dto),
@@ -37,6 +42,11 @@ export class AuthController {
 
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 15 * 60 * 1000 } })
+  @ApiOperation({ summary: 'Login with email and password' })
+  @ApiResponse({ status: 200, description: 'Returns access_token and refresh_token, or status: mfa_required' })
+  @ApiResponse({ status: 401, description: 'Invalid credentials' })
+  @ApiResponse({ status: 403, description: 'Account suspended' })
+  @ApiResponse({ status: 429, description: 'Too many attempts' })
   async login(@Body() dto: LoginDto) {
     try {
       const data = await firstValueFrom(
@@ -53,6 +63,9 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @ApiOperation({ summary: 'Refresh access token' })
+  @ApiResponse({ status: 200, description: 'New access_token and refresh_token' })
+  @ApiResponse({ status: 401, description: 'Invalid or expired refresh token' })
   async refresh(@Body() dto: RefreshDto) {
     try {
       const data = await firstValueFrom(
@@ -72,6 +85,10 @@ export class AuthController {
 
   @Post('logout')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Logout current session' })
+  @ApiResponse({ status: 200, description: 'Logged out' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   async logout(@CurrentUser() user: IAuthUser) {
     try {
       const data = await firstValueFrom(
@@ -89,6 +106,10 @@ export class AuthController {
 
   @Post('logout-all')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Logout all sessions for current user' })
+  @ApiResponse({ status: 200, description: 'All sessions revoked' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   async logoutAll(@CurrentUser() user: IAuthUser) {
     try {
       const data = await firstValueFrom(
@@ -106,6 +127,9 @@ export class AuthController {
 
   @Post('forgot-password')
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
+  @ApiOperation({ summary: 'Request password reset email' })
+  @ApiResponse({ status: 200, description: 'Email sent if account exists' })
+  @ApiResponse({ status: 400, description: 'Validation error' })
   async forgotPassword(@Body() dto: ForgotPasswordDto) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.FORGOT_PASSWORD, dto),
@@ -114,6 +138,9 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @ApiOperation({ summary: 'Reset password with token from email' })
+  @ApiResponse({ status: 200, description: 'Password updated' })
+  @ApiResponse({ status: 400, description: 'Invalid or expired token' })
   async resetPassword(@Body() dto: ResetPasswordDto) {
     try {
       const payload = { token: dto.token, newPassword: dto.password };
@@ -132,6 +159,10 @@ export class AuthController {
 
   @Post('mfa/setup')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Start MFA setup (returns secret and QR)' })
+  @ApiResponse({ status: 200, description: 'MFA setup data' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   async mfaSetup(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_SETUP, { userId: user.userId }),
@@ -141,6 +172,10 @@ export class AuthController {
 
   @Post('mfa/verify')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Verify TOTP and enable MFA' })
+  @ApiResponse({ status: 200, description: 'MFA enabled' })
+  @ApiResponse({ status: 400, description: 'Invalid code' })
   async mfaVerify(@CurrentUser() user: IAuthUser, @Body() dto: MfaVerifyDto) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_VERIFY, {
@@ -153,6 +188,10 @@ export class AuthController {
 
   @Post('mfa/disable')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Disable MFA' })
+  @ApiResponse({ status: 200, description: 'MFA disabled' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   async mfaDisable(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_DISABLE, { userId: user.userId }),
@@ -161,6 +200,9 @@ export class AuthController {
   }
 
   @Post('mfa/challenge')
+  @ApiOperation({ summary: 'MFA challenge (after login when mfa_required)' })
+  @ApiResponse({ status: 200, description: 'Tokens on success' })
+  @ApiResponse({ status: 401, description: 'Invalid code' })
   async mfaChallenge(@Body() dto: MfaChallengeDto) {
     try {
       const data = await firstValueFrom(
@@ -177,6 +219,9 @@ export class AuthController {
   }
 
   @Post('mfa/send-otp')
+  @ApiOperation({ summary: 'Send OTP for MFA' })
+  @ApiResponse({ status: 200, description: 'OTP sent' })
+  @ApiResponse({ status: 400, description: 'Invalid mfa_token' })
   async mfaSendOtp(@Body() dto: MfaSendOtpDto) {
     try {
       const data = await firstValueFrom(
@@ -193,6 +238,9 @@ export class AuthController {
   }
 
   @Post('invite/accept')
+  @ApiOperation({ summary: 'Accept invitation and set password' })
+  @ApiResponse({ status: 200, description: 'Invitation accepted' })
+  @ApiResponse({ status: 400, description: 'Invalid or expired invite' })
   async inviteAccept(@Body() dto: AcceptInviteDto) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.INVITE_ACCEPT, dto),
