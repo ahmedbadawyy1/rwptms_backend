@@ -96,6 +96,7 @@ export interface UpdateMeRequest {
   firstName?: string;
   lastName?: string;
   timezone?: string;
+  avatarUrl?: string;
 }
 
 export interface ChangePasswordRequest {
@@ -108,6 +109,7 @@ export interface InviteUserRequest {
   role: string;
   firstName?: string;
   lastName?: string;
+  avatarUrl?: string;
 }
 
 export interface UpdateUserRequest {
@@ -116,6 +118,7 @@ export interface UpdateUserRequest {
   role?: string;
   status?: string;
   timezone?: string;
+  avatarUrl?: string;
 }
 
 export interface CreateTeamRequest {
@@ -131,6 +134,24 @@ export interface UpdateTeamRequest {
 export interface AddTeamMemberRequest {
   userId: string;
   role?: string;
+}
+
+// --- Projects (enums) ---
+/** Project status (project.status). List filter uses 'active' | 'archived'. */
+export enum ProjectStatus {
+  Active = 'active',
+  Archived = 'archived',
+  Completed = 'completed',
+}
+
+/** Project list query status filter. */
+export type ProjectListStatusFilter = 'active' | 'archived';
+
+/** Role of a user in a project. */
+export enum ProjectMemberRole {
+  Owner = 'owner',
+  Contributor = 'contributor',
+  Viewer = 'viewer',
 }
 
 // --- Projects ---

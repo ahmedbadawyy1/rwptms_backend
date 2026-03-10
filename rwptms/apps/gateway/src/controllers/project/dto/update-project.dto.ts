@@ -1,6 +1,8 @@
 import {
   IsArray,
+  IsBoolean,
   IsHexColor,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -8,6 +10,10 @@ import {
   MinLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+
+/** Allowed project status values when updating. */
+export const PROJECT_STATUS_VALUES = ['active', 'archived', 'completed'] as const;
+export type ProjectStatusValue = (typeof PROJECT_STATUS_VALUES)[number];
 
 export class UpdateProjectDto {
   @IsOptional()
@@ -18,6 +24,11 @@ export class UpdateProjectDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(PROJECT_STATUS_VALUES)
+  status?: ProjectStatusValue;
 
   @IsOptional()
   @IsString()
@@ -40,4 +51,8 @@ export class UpdateProjectDto {
   @IsNumber()
   @Type(() => Number)
   estimatedHours?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isArchived?: boolean;
 }

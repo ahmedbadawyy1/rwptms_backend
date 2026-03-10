@@ -22,10 +22,11 @@ import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { PaginationDto, type IPaginationMeta } from '@rwptms/shared';
+import { type IPaginationMeta } from '@rwptms/shared';
 import {
   CreateProjectDto,
   UpdateProjectDto,
+  ListProjectsQueryDto,
   CreateColumnDto,
   UpdateColumnDto,
   ReorderColumnsDto,
@@ -72,7 +73,7 @@ export class ProjectController {
   @ApiResponse({ status: 200, description: 'Paginated list' })
   async list(
     @CurrentUser() user: IAuthUser,
-    @Query() query: PaginationDto,
+    @Query() query: ListProjectsQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -81,6 +82,8 @@ export class ProjectController {
         orgId: user.orgId,
         page: query.page,
         limit: query.limit,
+        status: query.status,
+        search: query.search,
       }),
     );
     return wrapResponse(

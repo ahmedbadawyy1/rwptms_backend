@@ -1,20 +1,29 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { RpcException } from '@nestjs/microservices';
+import type { Response } from 'express';
+import sharp from 'sharp';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
@@ -32,6 +41,11 @@ import {
   UpdateTeamDto,
   AddTeamMemberDto,
 } from './dto';
+import { AvatarStorageService } from './avatar-storage.service';
+
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47];
+const JPEG_SIG = [0xff, 0xd8, 0xff];
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5MB
 
 @ApiTags('Users')
 @ApiBearerAuth('access-token')
@@ -40,6 +54,7 @@ import {
 export class UserController {
   constructor(
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    private readonly avatarStorage: AvatarStorageService,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -99,6 +114,112 @@ export class UserController {
         userId: user.userId,
         orgId: user.orgId,
         ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('auth/me/avatar')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('avatar'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { avatar: { type: 'string', format: 'binary' } }, required: ['avatar'] } })
+  @ApiOperation({ summary: 'Upload profile image (MinIO, PNG/JPEG → WebP)' })
+  @ApiResponse({ status: 200, description: 'Avatar updated' })
+  @ApiResponse({ status: 400, description: 'Invalid file type or size' })
+  async uploadMyAvatar(
+    @CurrentUser() user: IAuthUser,
+    @UploadedFile() file: { buffer?: Buffer; mimetype?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException({ code: 'MISSING_FILE', message: 'No file uploaded' });
+    }
+    if (file.buffer.length > MAX_AVATAR_BYTES) {
+      throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Avatar must be at most 5MB' });
+    }
+    if (!file.buffer.length || file.buffer.length < 4) {
+      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+    }
+    const isPng =
+      file.buffer[0] === PNG_SIG[0] && file.buffer[1] === PNG_SIG[1] && file.buffer[2] === PNG_SIG[2] && file.buffer[3] === PNG_SIG[3];
+    const isJpeg = file.buffer[0] === JPEG_SIG[0] && file.buffer[1] === JPEG_SIG[1] && file.buffer[2] === JPEG_SIG[2];
+    if (!isPng && !isJpeg) {
+      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+    }
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    if (!orgId) {
+      throw new BadRequestException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    const webp = await sharp(file.buffer).webp({ quality: 85 }).toBuffer();
+    const key = this.avatarStorage.buildKey(orgId, user.userId);
+    await this.avatarStorage.upload(webp, key);
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.UPDATE_ME, {
+        userId: user.userId,
+        orgId,
+        avatarUrl: key,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('auth/me/avatar')
+  @ApiOperation({ summary: 'Stream current user profile image' })
+  @ApiResponse({ status: 200, description: 'Image (image/webp)' })
+  @ApiResponse({ status: 404, description: 'No avatar set' })
+  async getMyAvatar(@CurrentUser() user: IAuthUser, @Res() res: Response) {
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    const me = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
+    ) as { avatarUrl?: string | null };
+    if (!AvatarStorageService.isAvatarPath(me?.avatarUrl)) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No avatar set' } });
+      return;
+    }
+    const stream = await this.avatarStorage.getStream(me.avatarUrl!);
+    if (!stream) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Avatar file not found' } });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/webp');
+    stream.pipe(res);
+  }
+
+  @Delete('auth/me/avatar')
+  @ApiOperation({ summary: 'Remove profile image' })
+  @ApiResponse({ status: 200, description: 'Avatar removed' })
+  async deleteMyAvatar(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    const me = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
+    ) as { avatarUrl?: string | null };
+    if (AvatarStorageService.isAvatarPath(me?.avatarUrl)) {
+      await this.avatarStorage.delete(me.avatarUrl!);
+    }
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.UPDATE_ME, {
+        userId: user.userId,
+        orgId,
+        avatarUrl: null,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -242,6 +363,98 @@ export class UserController {
         userId: user.userId,
         orgId: user.orgId,
         id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('users/:id/avatar')
+  @ApiOperation({ summary: 'Stream user profile image (same org)' })
+  @ApiResponse({ status: 200, description: 'Image (image/webp)' })
+  @ApiResponse({ status: 404, description: 'No avatar set' })
+  async getUserAvatar(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    const target = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: user.userId, orgId, id }),
+    ) as { avatarUrl?: string | null };
+    if (!AvatarStorageService.isAvatarPath(target?.avatarUrl)) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No avatar set' } });
+      return;
+    }
+    const stream = await this.avatarStorage.getStream(target.avatarUrl!);
+    if (!stream) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Avatar file not found' } });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/webp');
+    stream.pipe(res);
+  }
+
+  @Post('users/:id/avatar')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @UseInterceptors(FileInterceptor('avatar'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { avatar: { type: 'string', format: 'binary' } }, required: ['avatar'] } })
+  @ApiOperation({ summary: 'Upload profile image for a user (admin, MinIO)' })
+  @ApiResponse({ status: 200, description: 'User with updated avatarUrl' })
+  @ApiResponse({ status: 400, description: 'Invalid file type or size' })
+  @ApiResponse({ status: 403, description: 'Forbidden' })
+  async uploadUserAvatar(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @UploadedFile() file: { buffer?: Buffer; mimetype?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException({ code: 'MISSING_FILE', message: 'No file uploaded' });
+    }
+    if (file.buffer.length > MAX_AVATAR_BYTES) {
+      throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Avatar must be at most 5MB' });
+    }
+    if (!file.buffer.length || file.buffer.length < 4) {
+      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+    }
+    const isPng =
+      file.buffer[0] === PNG_SIG[0] && file.buffer[1] === PNG_SIG[1] && file.buffer[2] === PNG_SIG[2] && file.buffer[3] === PNG_SIG[3];
+    const isJpeg = file.buffer[0] === JPEG_SIG[0] && file.buffer[1] === JPEG_SIG[1] && file.buffer[2] === JPEG_SIG[2];
+    if (!isPng && !isJpeg) {
+      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+    }
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    if (!orgId) {
+      throw new BadRequestException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    // Ensure target user exists and is in same org (GET_USER throws if not)
+    await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: user.userId, orgId, id }),
+    );
+    const webp = await sharp(file.buffer).webp({ quality: 85 }).toBuffer();
+    const key = this.avatarStorage.buildKey(orgId, id);
+    await this.avatarStorage.upload(webp, key);
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.UPDATE_USER, {
+        userId: user.userId,
+        orgId,
+        id,
+        avatarUrl: key,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

@@ -7,6 +7,7 @@ import { NATS_PATTERNS } from '@rwptms/shared';
 import { ColumnService } from './services/column.service';
 import { ProjectService } from './services/project.service';
 import { KanbanColumn, Project, ProjectMember, ProjectTeam } from './entities';
+import { ProjectStatus } from './constants/enums.js';
 
 const PROJECT_PATTERNS = {
   CREATE: 'project.create',
@@ -118,17 +119,37 @@ export class ProjectSvcController {
   @MessagePattern(PROJECT_PATTERNS.LIST)
   async listProjects(
     @Payload()
-    payload: { userId: string; orgId: string; page?: number; limit?: number },
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number;
+      limit?: number;
+      status?: 'active' | 'archived';
+      search?: string;
+    },
   ) {
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
     const skip = (page - 1) * limit;
-    const [projects, total] = await this.projectRepo.findAndCount({
-      where: { organizationId: payload.orgId },
-      order: { createdAt: 'DESC' },
-      skip,
-      take: limit,
-    });
+
+    const qb = this.projectRepo
+      .createQueryBuilder('p')
+      .where('p.organization_id = :orgId', { orgId: payload.orgId });
+
+    if (payload.status === 'archived') {
+      qb.andWhere('p.is_archived = true');
+    } else if (payload.status === 'active') {
+      qb.andWhere('p.is_archived = false');
+    }
+
+    if (payload.search && payload.search.trim()) {
+      const term = `%${payload.search.trim().replace(/%/g, '\\%')}%`;
+      qb.andWhere('(p.name ILIKE :term OR p.description ILIKE :term)', { term });
+    }
+
+    qb.orderBy('p.created_at', 'DESC').skip(skip).take(limit);
+
+    const [projects, total] = await qb.getManyAndCount();
     const withProgress = await Promise.all(
       projects.map(async (project) => ({
         ...project,
@@ -240,6 +261,20 @@ export class ProjectSvcController {
       }
     }
 
+    // Keep status and isArchived in sync
+    if (payload.status === ProjectStatus.Archived || payload.isArchived === true) {
+      project.status = ProjectStatus.Archived;
+      project.isArchived = true;
+    } else if (payload.status === ProjectStatus.Active || payload.isArchived === false) {
+      project.status = ProjectStatus.Active;
+      project.isArchived = false;
+    } else if (payload.status === ProjectStatus.Completed) {
+      project.status = ProjectStatus.Completed;
+      // leave isArchived as-is
+    } else if (project.isArchived) {
+      project.status = ProjectStatus.Archived;
+    }
+
     return this.projectRepo.save(project);
   }
 
@@ -256,6 +291,7 @@ export class ProjectSvcController {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
     }
     project.isArchived = true;
+    project.status = ProjectStatus.Archived;
     const saved = await this.projectRepo.save(project);
     this.eventClient.emit('project.archived', {
       projectId: project.id,

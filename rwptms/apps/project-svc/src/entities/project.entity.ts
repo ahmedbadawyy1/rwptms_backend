@@ -5,6 +5,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { ProjectStatus } from '../constants/enums.js';
 
 @Entity('projects')
 export class Project {
@@ -20,8 +21,8 @@ export class Project {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
-  @Column({ type: 'varchar', length: 30, default: 'active' })
-  status!: string;
+  @Column({ type: 'varchar', length: 30, default: ProjectStatus.Active })
+  status!: ProjectStatus | string;
 
   @Column({ name: 'owner_id' })
   ownerId!: string;

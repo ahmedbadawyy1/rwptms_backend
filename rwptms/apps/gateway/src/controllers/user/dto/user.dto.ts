@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsUrl, IsUUID } from 'class-validator';
 
 export class UpdateUserDto {
   @IsOptional()
@@ -20,6 +20,12 @@ export class UpdateUserDto {
   @IsOptional()
   @IsString()
   timezone?: string;
+
+  /** Profile / avatar image URL (optional). */
+  @IsOptional()
+  @IsString()
+  @IsUrl({ require_tld: false })
+  avatarUrl?: string;
 }
 
 export class ListUsersQueryDto {

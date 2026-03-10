@@ -13,6 +13,7 @@ import { AppClassificationsController } from './controllers/app-classifications/
 import { ScreenshotController } from './controllers/screenshot/screenshot.controller';
 import { ScreenshotUploadService } from './controllers/screenshot/screenshot-upload.service';
 import { TaskAttachmentStorageService } from './controllers/task/task-attachment-storage.service';
+import { AvatarStorageService } from './controllers/user/avatar-storage.service';
 import { ReportController } from './controllers/report/report.controller';
 import { NotificationController } from './controllers/notification/notification.controller';
 import { AdminController } from './controllers/admin/admin.controller';
@@ -36,6 +37,6 @@ import { SuperAdminController } from './controllers/admin/super-admin.controller
     AdminController,
     SuperAdminController,
   ],
-  providers: [GatewayService, ScreenshotUploadService, TaskAttachmentStorageService],
+  providers: [GatewayService, ScreenshotUploadService, TaskAttachmentStorageService, AvatarStorageService],
 })
 export class GatewayModule {}

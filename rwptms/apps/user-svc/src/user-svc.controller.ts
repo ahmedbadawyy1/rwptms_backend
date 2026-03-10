@@ -242,6 +242,7 @@ export class UserSvcController {
       role: string;
       firstName?: string;
       lastName?: string;
+      avatarUrl?: string;
     },
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
@@ -265,6 +266,7 @@ export class UserSvcController {
         email: payload.email.toLowerCase(),
         firstName: payload.firstName ?? '',
         lastName: payload.lastName ?? '',
+        avatarUrl: payload.avatarUrl ?? null,
         role: payload.role as never,
         status: UserStatus.INVITED,
       }),
@@ -282,7 +284,11 @@ export class UserSvcController {
   @MessagePattern(NATS_PATTERNS.USER.INVITE_BULK)
   async inviteBulk(
     @Payload()
-    payload: { userId: string; orgId: string; invites: Array<{ email: string; role: string; firstName?: string; lastName?: string }> },
+    payload: {
+      userId: string;
+      orgId: string;
+      invites: Array<{ email: string; role: string; firstName?: string; lastName?: string; avatarUrl?: string }>;
+    },
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
     const results: Array<{ email: string; user?: User; invitationToken?: string; error?: string }> = [];
@@ -294,6 +300,7 @@ export class UserSvcController {
           role: inv.role,
           firstName: inv.firstName,
           lastName: inv.lastName,
+          avatarUrl: inv.avatarUrl,
         });
         results.push({ email: inv.email, user, invitationToken });
       } catch (e) {

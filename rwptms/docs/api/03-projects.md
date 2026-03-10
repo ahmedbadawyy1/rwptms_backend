@@ -1,132 +1,378 @@
 # Projects API — Request & Response Models
 
-Base path: **`/v1/projects`**. **Auth:** Bearer required.
+Base path: **`/v1/projects`**. **Auth:** Bearer required for all.  
+**Roles:** Create/update/archive/columns/members require **org_admin** or **manager** (archive and delete project require **org_admin**).
+
+Use these request/response shapes in the frontend to type your API client and handle responses.
 
 ---
 
-## POST /v1/projects
+## Enums (use in frontend)
 
-**Request body:** `CreateProjectRequest`
+**Project status** (field `project.status` and list filter `?status=`):
+
+| Enum | Value | Description |
+|------|--------|-------------|
+| `ProjectStatus.Active` | `'active'` | Default; project is active. |
+| `ProjectStatus.Archived` | `'archived'` | Project is archived (also `isArchived: true`). |
+| `ProjectStatus.Completed` | `'completed'` | Project marked completed. |
+
+List filter accepts only **`active`** or **`archived`** (query param `status=active` \| `status=archived`).
+
+**Project member role** (when adding a member):
+
+| Enum | Value |
+|------|--------|
+| `ProjectMemberRole.Owner` | `'owner'` |
+| `ProjectMemberRole.Contributor` | `'contributor'` |
+| `ProjectMemberRole.Viewer` | `'viewer'` |
+
+These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectListStatusFilter`, and `ProjectMemberRole`.
+
+---
+
+## Overview: what you can do
+
+| Action | Method | Path | Description |
+|--------|--------|------|-------------|
+| **Create** project | POST | `/v1/projects` | Create a new project (and default columns). |
+| **List** projects | GET | `/v1/projects` | Paginated list for the org. |
+| **Get** one project | GET | `/v1/projects/:id` | Full project details. |
+| **Update** project | PATCH | `/v1/projects/:id` | Update name, description, dates, color, estimatedHours, etc. |
+| **Update status / archive** | POST or DELETE | `/v1/projects/:id/archive` or `DELETE /v1/projects/:id` | Archive the project (sets it inactive). |
+| **List** members | GET | `/v1/projects/:id/members` | Members of the project. |
+| **Add** member | POST | `/v1/projects/:id/members` | Add a user to the project with a role. |
+| **Remove** member | DELETE | `/v1/projects/:id/members/:memberUserId` | Remove a member. |
+| **Get Kanban** | GET | `/v1/projects/:id/kanban` | Board with columns and tasks per column. |
+| **Create** column | POST | `/v1/projects/:id/columns` | Add a Kanban column. |
+| **Update** column | PATCH | `/v1/projects/:id/columns/:columnId` | Rename column, color, or isDoneCol. |
+| **Reorder** columns | PATCH | `/v1/projects/:id/columns/reorder` | Set new order of columns. |
+| **Delete** column | DELETE | `/v1/projects/:id/columns/:columnId` | Remove a column. |
+
+---
+
+## 1. Create project
+
+**POST** `/v1/projects`
+
+**Request body:** Send only the fields you want; required: `name`.
 
 ```ts
 {
-  name: string;
+  name: string;              // required, min 2 chars
   description?: string;
-  startDate?: string;
-  targetDate?: string;
-  teamIds?: string[];
-  color?: string;
+  startDate?: string;        // date, e.g. "2025-01-15"
+  targetDate?: string;       // date
+  teamIds?: string[];       // UUIDs of teams to link
+  color?: string;           // hex, e.g. "#3B82F6"
   estimatedHours?: number;
 }
 ```
 
 **Response:** `IApiResponse<Project>`
 
+```ts
+// Project shape (what you get in response.data)
+{
+  id: string;
+  organizationId: string;
+  name: string;
+  description: string | null;
+  status: string;           // e.g. "active"
+  ownerId: string;
+  startDate: string | null;
+  targetDate: string | null;
+  completedAt: string | null;
+  estimatedHours: string | null;
+  color: string | null;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  columns?: KanbanColumn[];  // on create, default columns are returned
+}
+```
+
+**Frontend:** After create, use `response.data` as the new project; you can push it to your list or navigate to `/projects/${response.data.id}`.
+
 ---
 
-## GET /v1/projects
+## 2. List projects
 
-**Query:** `PaginationQuery & { search?: string; status?: string }`
+**GET** `/v1/projects?page=1&limit=25&status=active&search=...`
+
+**Query:**
+
+| Param   | Type   | Description |
+|---------|--------|-------------|
+| `page`  | number | Default 1. |
+| `limit` | number | Default 25, max 100. |
+| `status` | `'active'` \| `'archived'` | Optional. Filter by active (non-archived) or archived projects. |
+| `search` | string | Optional. Search in project name and description (case-insensitive). |
 
 **Response:** `IApiResponse<Project[]>` with `meta: IPaginationMeta`
 
----
-
-## GET /v1/projects/:id
-
-**Response:** `IApiResponse<Project>`
-
----
-
-## PATCH /v1/projects/:id
-
-**Request body:** `UpdateProjectRequest`
-
 ```ts
 {
-  name?: string;
-  description?: string;
-  startDate?: string;
-  targetDate?: string;
-  status?: string;
-  teamIds?: string[];
-  color?: string;
-  estimatedHours?: number;
+  success: true,
+  data: Project[],
+  meta: { page, limit, total, totalPages, hasNext, hasPrev },
+  request_id?: string
 }
 ```
 
+List items may include a `progress` field (e.g. task counts) depending on the backend. **Frontend:** Store `data` and use `meta` for pagination (e.g. "Page meta.page of meta.totalPages", disable next if `!meta.hasNext`).
+
+---
+
+## 3. Get one project
+
+**GET** `/v1/projects/:id`
+
 **Response:** `IApiResponse<Project>`
 
----
-
-## GET /v1/projects/:id/members
-
-**Query:** `PaginationQuery`
-
-**Response:** `IApiResponse<ProjectMember[]>` with `meta`
+**Frontend:** Use `response.data` to show project details; handle 404 if the user has no access or project does not exist.
 
 ---
 
-## POST /v1/projects/:id/members
+## 4. Update project (name, description, status, dates, color, etc.)
 
-**Request body:** `AddMemberRequest`
+**PATCH** `/v1/projects/:id`
+
+Send **only the fields you want to change**. Omitted fields are left unchanged.
+
+**Request body:**
 
 ```ts
-{ userId: string; role?: string }
+{
+  name?: string;            // min 2 chars
+  description?: string;
+  status?: 'active' | 'archived' | 'completed';  // updates status; active/archived also sync isArchived
+  startDate?: string;       // date
+  targetDate?: string;       // date
+  teamIds?: string[];       // UUIDs
+  color?: string;           // hex
+  estimatedHours?: number;
+  isArchived?: boolean;     // true → status archived, false → status active
+}
+```
+
+**How to update status:**
+- Set **`status: 'active'`** → project becomes active, `isArchived: false`.
+- Set **`status: 'archived'`** → project becomes archived, `isArchived: true`.
+- Set **`status: 'completed'`** → only the status field changes (e.g. for “done” projects).
+- Or set **`isArchived: true`** / **`isArchived: false`** — backend keeps `status` in sync.
+
+**Response:** `IApiResponse<Project>` — full updated project.
+
+**Frontend:** Replace the project in state with `response.data`, or merge: `setProject(prev => ({ ...prev, ...response.data }))`.
+
+---
+
+## 5. Update project status / Archive project
+
+The project has a **status** (e.g. `"active"`) and an **isArchived** flag. To mark a project as archived (inactive):
+
+- **POST** `/v1/projects/:id/archive`  
+  **or**
+- **DELETE** `/v1/projects/:id`
+
+Both set the project to archived. **No request body.**  
+**Role:** org_admin only.
+
+**Response:** `IApiResponse<Project>` — same project with `isArchived: true` (and status may reflect archived).
+
+**Frontend:** After archive, remove the project from the active list or set `project.isArchived = true` and filter archived projects in the UI. To “update status” in the sense of archiving, call one of these two endpoints; there is no separate “status” field in the gateway PATCH body today.
+
+---
+
+## 6. List project members
+
+**GET** `/v1/projects/:id/members`
+
+**Query:** Optional pagination if the backend supports it (e.g. `page`, `limit`).
+
+**Response:** `IApiResponse<ProjectMember[]>` (or paginated with `meta`)
+
+```ts
+// ProjectMember shape
+{
+  id?: string;
+  projectId: string;
+  userId: string;
+  role: 'owner' | 'contributor' | 'viewer';
+  user?: { id, email, firstName, lastName };  // if expanded
+}
+```
+
+**Frontend:** Use `response.data` for the members list (table or avatars). Use `meta` if present for pagination.
+
+---
+
+## 7. Add project member
+
+**POST** `/v1/projects/:id/members`
+
+**Request body:**
+
+```ts
+{
+  userId: string;   // UUID of the user to add
+  role: 'owner' | 'contributor' | 'viewer';
+}
 ```
 
 **Response:** `IApiResponse<ProjectMember>`
 
----
-
-## DELETE /v1/projects/:id/members/:userId
-
-**Response:** `IApiResponse<{ deleted: boolean }>`
+**Frontend:** Append `response.data` to your members list or refetch the list.
 
 ---
 
-## GET /v1/projects/:id/kanban
+## 8. Remove project member
 
-**Response:** `IApiResponse<{ columns: KanbanColumn[]; tasksByColumn: Record<string, Task[]> }>`
+**DELETE** `/v1/projects/:id/members/:memberUserId`
+
+- **:id** — project UUID  
+- **:memberUserId** — UUID of the user to remove (not the current user’s id necessarily).
+
+**No request body.**
+
+**Response:** `IApiResponse<{ deleted?: boolean }>` or similar success payload.
+
+**Frontend:** Remove the user from your local members list (filter out `memberUserId`) or refetch the list.
 
 ---
 
-## POST /v1/projects/:id/columns
+## 9. Get Kanban board
 
-**Request body:** `CreateColumnRequest`
+**GET** `/v1/projects/:id/kanban`
+
+**Response:** `IApiResponse<KanbanBoard>`
 
 ```ts
-{ name: string; order?: number }
+// KanbanBoard shape (typical)
+{
+  columns: KanbanColumn[];
+  tasksByColumn?: Record<string, Task[]>;  // key = columnId
+  // or tasks embedded in columns, depending on backend
+}
+
+// KanbanColumn
+{
+  id: string;
+  projectId: string;
+  name: string;
+  position: number;
+  color: string | null;
+  isDoneCol: boolean;
+}
+
+// Task (minimal for Kanban)
+{
+  id: string;
+  projectId: string;
+  columnId: string;
+  title: string;
+  status: string;
+  priority?: string;
+  assigneeId?: string;
+  dueDate?: string;
+  order?: number;
+  // ... other task fields
+}
+```
+
+**Frontend:** Use `response.data.columns` for column headers and `response.data.tasksByColumn` (or equivalent) to render tasks per column. Re-fetch after drag-and-drop or task updates.
+
+---
+
+## 10. Create column
+
+**POST** `/v1/projects/:id/columns`
+
+**Request body:**
+
+```ts
+{
+  name: string;      // required, min 1 char
+  color?: string;    // hex
+  position?: number; // order (backend may use "order" or "position")
+}
 ```
 
 **Response:** `IApiResponse<KanbanColumn>`
 
+**Frontend:** Append `response.data` to `columns` or refetch the Kanban board.
+
 ---
 
-## PATCH /v1/projects/:id/columns/:columnId
+## 11. Update column
 
-**Request body:** `UpdateColumnRequest`
+**PATCH** `/v1/projects/:id/columns/:columnId`
+
+Send only the fields you want to change.
+
+**Request body:**
 
 ```ts
-{ name?: string; order?: number }
+{
+  name?: string;     // min 1 char
+  color?: string;    // hex
+  isDoneCol?: boolean;  // mark as "Done" column
+}
 ```
 
 **Response:** `IApiResponse<KanbanColumn>`
 
+**Frontend:** Replace the column in state with `response.data` or merge into the column list.
+
 ---
 
-## PUT /v1/projects/:id/columns/reorder
+## 12. Reorder columns
 
-**Request body:** `ReorderColumnsRequest`
+**PATCH** `/v1/projects/:id/columns/reorder`
+
+**Request body:**
 
 ```ts
-{ columnIds: string[] }  // ordered list of column IDs
+{
+  columnIds: string[];  // full ordered list of column UUIDs
+}
 ```
 
-**Response:** `IApiResponse<KanbanColumn[]>`
+**Response:** `IApiResponse<KanbanColumn[]>` — columns in the new order.
+
+**Frontend:** After drag-and-drop, send the new order as `columnIds`; then set your local `columns` to `response.data`.
 
 ---
 
-## DELETE /v1/projects/:id/columns/:columnId
+## 13. Delete column
 
-**Response:** `IApiResponse<{ deleted: boolean }>`
+**DELETE** `/v1/projects/:id/columns/:columnId`
+
+**No request body.**
+
+**Response:** `IApiResponse<{ deleted?: boolean }>` or similar.
+
+**Frontend:** Remove the column from state by `columnId` or refetch the Kanban board. Handle tasks that were in that column (backend may move them or prevent delete if not empty).
+
+---
+
+## Summary: request vs response (frontend handling)
+
+| Operation | Request | Response | Frontend use |
+|-----------|---------|----------|--------------|
+| Create project | Body: name + optional fields | `data`: Project (with columns) | Add to list, go to project page |
+| List projects | Query: page, limit | `data`: Project[], `meta`: pagination | Table/list + pagination |
+| Get project | — | `data`: Project | Detail view |
+| Update project | Body: partial fields | `data`: Project | Replace/merge in state |
+| Archive | No body | `data`: Project (archived) | Remove from active or set isArchived |
+| List members | — | `data`: ProjectMember[] | Members list |
+| Add member | Body: userId, role | `data`: ProjectMember | Append to list |
+| Remove member | — | success | Remove memberUserId from list |
+| Get Kanban | — | `data`: { columns, tasksByColumn } | Board UI |
+| Create column | Body: name, color?, position? | `data`: KanbanColumn | Append column |
+| Update column | Body: name?, color?, isDoneCol? | `data`: KanbanColumn | Replace column in state |
+| Reorder columns | Body: columnIds[] | `data`: KanbanColumn[] | Set columns order |
+| Delete column | — | success | Remove column from state |
+
+All success responses use `IApiResponse<T>`: check `response.success === true` and use `response.data`; on error use `response.error` (see [00-common-types.md](./00-common-types.md)).

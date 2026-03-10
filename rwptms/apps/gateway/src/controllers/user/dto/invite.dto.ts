@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsEmail, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsEmail, IsOptional, IsString, IsUrl, ValidateNested } from 'class-validator';
 
 export class InviteUserDto {
   @IsEmail()
@@ -15,6 +15,12 @@ export class InviteUserDto {
   @IsOptional()
   @IsString()
   lastName?: string;
+
+  /** Profile / avatar image URL (optional). */
+  @IsOptional()
+  @IsString()
+  @IsUrl({ require_tld: false })
+  avatarUrl?: string;
 }
 
 export class InviteBulkItemDto {
@@ -31,6 +37,12 @@ export class InviteBulkItemDto {
   @IsOptional()
   @IsString()
   lastName?: string;
+
+  /** Profile / avatar image URL (optional). */
+  @IsOptional()
+  @IsString()
+  @IsUrl({ require_tld: false })
+  avatarUrl?: string;
 }
 
 export class InviteBulkDto {

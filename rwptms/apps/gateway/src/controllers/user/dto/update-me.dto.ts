@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsUrl, MinLength } from 'class-validator';
 
 export class UpdateMeDto {
   @IsOptional()
@@ -16,6 +16,12 @@ export class UpdateMeDto {
   @IsOptional()
   @IsString()
   timezone?: string;
+
+  /** Profile / avatar image URL (optional). */
+  @IsOptional()
+  @IsString()
+  @IsUrl({ require_tld: false })
+  avatarUrl?: string;
 }
 
 export class ChangePasswordDto {

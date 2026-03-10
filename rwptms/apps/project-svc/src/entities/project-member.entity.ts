@@ -8,6 +8,7 @@ import {
   Unique,
 } from 'typeorm';
 import { Project } from './project.entity.js';
+import { ProjectMemberRole } from '../constants/enums.js';
 
 @Entity('project_members')
 @Unique(['projectId', 'userId'])
@@ -25,8 +26,8 @@ export class ProjectMember {
   @Column({ name: 'user_id' })
   userId!: string;
 
-  @Column({ type: 'varchar', length: 30, default: 'contributor' })
-  role!: string;
+  @Column({ type: 'varchar', length: 30, default: ProjectMemberRole.Contributor })
+  role!: ProjectMemberRole | string;
 
   @CreateDateColumn({ name: 'joined_at' })
   joinedAt!: Date;

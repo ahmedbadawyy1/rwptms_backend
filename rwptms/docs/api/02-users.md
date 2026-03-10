@@ -5,6 +5,21 @@ Base path: **`/v1`** (user routes live under `/v1/auth/me`, `/v1/organizations/m
 
 ---
 
+## User enums
+
+**`User.status`** uses the `UserStatus` enum:
+
+| Value      | Meaning |
+|-----------|---------|
+| `active`  | User can sign in and use the system |
+| `inactive`| Deactivated (e.g. left org); cannot sign in |
+| `invited` | Invitation sent, not yet accepted |
+| `suspended` | Temporarily blocked |
+
+**`User.role`** uses the `UserRole` enum: `super_admin` \| `org_admin` \| `manager` \| `employee`.
+
+---
+
 ## GET /v1/auth/me
 
 **Response:** `IApiResponse<User & { organization?: Organization }>`  
@@ -22,10 +37,25 @@ Typical `User`: `{ id, organizationId, email, firstName, lastName, role, status,
   firstName?: string;
   lastName?: string;
   timezone?: string;
+  avatarUrl?: string;  // optional: set via PATCH or POST /v1/auth/me/avatar (MinIO)
 }
 ```
 
 **Response:** `IApiResponse<User>`
+
+---
+
+## Profile image (avatar) — MinIO
+
+Profile images are stored in **MinIO** (same S3-compatible storage as screenshots and task attachments). Use these endpoints to upload and serve avatars.
+
+- **Upload (current user):** `POST /v1/auth/me/avatar` — multipart form field `avatar` (PNG or JPEG, max 5MB). Image is converted to WebP and stored; `User.avatarUrl` is set to the storage path.
+- **Upload (admin, for another user):** `POST /v1/users/:id/avatar` — same as above but for user `:id`. Requires **org_admin** or **manager**. Multipart form field `avatar` (PNG or JPEG, max 5MB).
+- **Stream current user:** `GET /v1/auth/me/avatar` — returns `image/webp` or 404 if none set.
+- **Stream any user (same org):** `GET /v1/users/:id/avatar` — returns `image/webp` or 404. Any authenticated org member can request.
+- **Remove (current user):** `DELETE /v1/auth/me/avatar` — deletes from MinIO and clears `avatarUrl`.
+
+For display in the UI, use the API URLs: `GET /v1/auth/me/avatar` for the current user, and `GET /v1/users/{userId}/avatar` for other users (e.g. `src={apiBase}/v1/users/${user.id}/avatar`). When `User.avatarUrl` starts with `avatars/`, it is the MinIO key; prefer the stream endpoints for `<img>` sources.
 
 ---
 
@@ -74,6 +104,7 @@ e.g. `{ id, name, slug, timezone, logoUrl, plan, maxUsers, workStartTime, workEn
   role: string;
   firstName?: string;
   lastName?: string;
+  avatarUrl?: string;  // optional profile image URL
 }
 ```
 
@@ -89,19 +120,24 @@ e.g. `{ id, name, slug, timezone, logoUrl, plan, maxUsers, workStartTime, workEn
 
 ## PATCH /v1/users/:id
 
+**Who:** `org_admin` or `manager` (same organization only).
+
 **Request body:** `UpdateUserRequest`
 
 ```ts
 {
   firstName?: string;
   lastName?: string;
-  role?: string;
+  role?: string;       // one of: super_admin | org_admin | manager | employee
   status?: string;
   timezone?: string;
+  avatarUrl?: string;  // optional profile image URL
 }
 ```
 
 **Response:** `IApiResponse<User>`
+
+**Change a user's role (admin):** Send `PATCH /v1/users/{userId}` with body `{ "role": "manager" }` (or `"org_admin"`, `"employee"`). The caller must be an org admin or manager in the same organization. Only `super_admin` can set `role: "super_admin"` (enforced in backend).
 
 ---
 
