@@ -51,7 +51,7 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 { refresh_token: string }
 ```
 
-**Response:** `IApiResponse<LoginResponse>`
+**Response:** `IApiResponse<LoginResponse>` → `{ access_token, refresh_token, expires_in? }`
 
 ---
 
@@ -98,6 +98,22 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 **Response:** `IApiResponse<{ message?: string }>`
 
 ---
+## POST /v1/auth/invite/accept
+
+**Request body:** `AcceptInviteRequest`
+
+```ts
+{
+  token: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+}
+```
+
+**Response:** `IApiResponse<{ user: User; organization: Organization }>`
+
+
 
 ## POST /v1/auth/mfa/setup
 
@@ -157,17 +173,3 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 
 ---
 
-## POST /v1/auth/invite/accept
-
-**Request body:** `AcceptInviteRequest`
-
-```ts
-{
-  token: string;
-  password: string;
-  firstName?: string;
-  lastName?: string;
-}
-```
-
-**Response:** `IApiResponse<{ user: User; organization: Organization }>`

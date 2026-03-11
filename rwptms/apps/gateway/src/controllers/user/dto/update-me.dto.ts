@@ -15,6 +15,18 @@ export class UpdateMeDto {
 
   @IsOptional()
   @IsString()
+  department?: string;
+
+  @IsOptional()
+  @IsString()
+  jobTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
   timezone?: string;
 
   /** Profile / avatar image URL (optional). */

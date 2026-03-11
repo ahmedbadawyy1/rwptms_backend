@@ -347,6 +347,12 @@ export class AuthSvcController {
     return this.mfaService.generateMfaSecret(payload.userId, email);
   }
 
+  @MessagePattern(NATS_PATTERNS.AUTH.MFA_STATUS)
+  async mfaStatus(@Payload() payload: { userId: string }) {
+    const user = await this.authUserRepo.findOne({ where: { id: payload.userId } });
+    return { mfaEnabled: !!user?.mfaEnabled };
+  }
+
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_VERIFY)
   async mfaVerify(@Payload() payload: MfaVerifyPayload) {
     const ok = await this.mfaService.verifyTotpCode(payload.userId, payload.code);

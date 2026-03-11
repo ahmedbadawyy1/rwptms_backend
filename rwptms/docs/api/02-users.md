@@ -36,6 +36,9 @@ Typical `User`: `{ id, organizationId, email, firstName, lastName, role, status,
   email?: string;
   firstName?: string;
   lastName?: string;
+  department?: string;
+  jobTitle?: string;
+  phone?: string;
   timezone?: string;
   avatarUrl?: string;  // optional: set via PATCH or POST /v1/auth/me/avatar (MinIO)
 }

@@ -54,6 +54,7 @@ const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5MB
 export class UserController {
   constructor(
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
     private readonly avatarStorage: AvatarStorageService,
   ) {}
 
@@ -88,7 +89,22 @@ export class UserController {
           orgId,
         }),
       );
-      return wrapResponse(data, undefined, this.reqId(req));
+      const mfa = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.MFA_STATUS, {
+          userId: user.userId,
+        }),
+      ).catch(() => ({ mfaEnabled: false })) as { mfaEnabled?: boolean };
+      const enriched =
+        data && typeof data === 'object'
+          ? {
+              ...(data as Record<string, unknown>),
+              user: {
+                ...(data as { user?: Record<string, unknown> }).user,
+                mfaEnabled: !!mfa.mfaEnabled,
+              },
+            }
+          : data;
+      return wrapResponse(enriched, undefined, this.reqId(req));
     } catch (err) {
       if (err instanceof RpcException) {
         throw err;
@@ -182,14 +198,18 @@ export class UserController {
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
-    const me = await firstValueFrom(
+    const me = (await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
-    ) as { avatarUrl?: string | null };
-    if (!AvatarStorageService.isAvatarPath(me?.avatarUrl)) {
+    )) as { user?: { avatarUrl?: string | null } } | { avatarUrl?: string | null };
+    const avatarUrl =
+      (me as { user?: { avatarUrl?: string | null } })?.user?.avatarUrl ??
+      (me as { avatarUrl?: string | null })?.avatarUrl ??
+      null;
+    if (!AvatarStorageService.isAvatarPath(avatarUrl)) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No avatar set' } });
       return;
     }
-    const stream = await this.avatarStorage.getStream(me.avatarUrl!);
+    const stream = await this.avatarStorage.getStream(avatarUrl!);
     if (!stream) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Avatar file not found' } });
       return;
@@ -209,11 +229,15 @@ export class UserController {
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
-    const me = await firstValueFrom(
+    const me = (await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
-    ) as { avatarUrl?: string | null };
-    if (AvatarStorageService.isAvatarPath(me?.avatarUrl)) {
-      await this.avatarStorage.delete(me.avatarUrl!);
+    )) as { user?: { avatarUrl?: string | null } } | { avatarUrl?: string | null };
+    const avatarUrl =
+      (me as { user?: { avatarUrl?: string | null } })?.user?.avatarUrl ??
+      (me as { avatarUrl?: string | null })?.avatarUrl ??
+      null;
+    if (AvatarStorageService.isAvatarPath(avatarUrl)) {
+      await this.avatarStorage.delete(avatarUrl!);
     }
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.UPDATE_ME, {

@@ -15,8 +15,24 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
+    // Only handle HTTP requests here; let other contexts (RPC, WS) use their own handlers
+    if (host.getType() !== 'http') {
+      throw exception;
+    }
+
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+
+    // If the response was already sent by a route handler or another filter, don't try to write again
+    if (response.headersSent) {
+      this.logger.error(
+        `INTERNAL_ERROR: Response headers already sent for exception: ${
+          (exception as Error)?.message ?? 'Unknown error'
+        }`,
+      );
+      return;
+    }
+
     const request = ctx.getRequest<{ headers?: { 'x-request-id'?: string } }>();
     const requestId =
       (request?.headers && request.headers['x-request-id']) ?? undefined;

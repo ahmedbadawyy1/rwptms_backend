@@ -11,6 +11,7 @@ export const NATS_PATTERNS = {
     MFA_DISABLE: 'auth.mfa.disable',
     MFA_CHALLENGE: 'auth.mfa.challenge',
     MFA_SEND_OTP: 'auth.mfa.send_otp',
+    MFA_STATUS: 'auth.mfa.status',
     INVITE_VALIDATE: 'auth.invite.validate',
     INVITE_CREATE: 'auth.invite.create',
     INVITE_ACCEPT: 'auth.invite.accept',

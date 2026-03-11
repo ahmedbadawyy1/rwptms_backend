@@ -52,7 +52,27 @@ export class AuthController {
       const data = await firstValueFrom(
         this.authClient.send(NATS_PATTERNS.AUTH.LOGIN, dto),
       );
-      return wrapResponse(data);
+      const normalized =
+        data && typeof data === 'object'
+          ? (() => {
+              const body = data as Record<string, unknown>;
+              // Preserve MFA flow shape; only normalize token field names when tokens are present
+              if ('accessToken' in body || 'refreshToken' in body) {
+                const { accessToken, refreshToken, ...rest } = body as {
+                  accessToken?: string;
+                  refreshToken?: string;
+                  [k: string]: unknown;
+                };
+                return {
+                  ...rest,
+                  ...(accessToken && { access_token: accessToken }),
+                  ...(refreshToken && { refresh_token: refreshToken }),
+                };
+              }
+              return body;
+            })()
+          : data;
+      return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Login RPC error', err);
       const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
@@ -73,7 +93,19 @@ export class AuthController {
           refreshToken: dto.refresh_token,
         }),
       );
-      return wrapResponse(data);
+      const normalized =
+        data && typeof data === 'object'
+          ? (() => {
+              const body = data as { accessToken?: string; refreshToken?: string; [k: string]: unknown };
+              const { accessToken, refreshToken, ...rest } = body;
+              return {
+                ...rest,
+                ...(accessToken && { access_token: accessToken }),
+                ...(refreshToken && { refresh_token: refreshToken }),
+              };
+            })()
+          : data;
+      return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Refresh RPC error', err);
       const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
@@ -208,7 +240,19 @@ export class AuthController {
       const data = await firstValueFrom(
         this.authClient.send(NATS_PATTERNS.AUTH.MFA_CHALLENGE, dto),
       );
-      return wrapResponse(data);
+      const normalized =
+        data && typeof data === 'object'
+          ? (() => {
+              const body = data as { accessToken?: string; refreshToken?: string; [k: string]: unknown };
+              const { accessToken, refreshToken, ...rest } = body;
+              return {
+                ...rest,
+                ...(accessToken && { access_token: accessToken }),
+                ...(refreshToken && { refresh_token: refreshToken }),
+              };
+            })()
+          : data;
+      return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('MFA challenge RPC error', err);
       const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
