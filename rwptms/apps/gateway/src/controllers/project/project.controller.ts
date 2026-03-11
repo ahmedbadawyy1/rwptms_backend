@@ -80,6 +80,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
         userId: user.userId,
         orgId: user.orgId,
+        role: user.role,
         page: query.page,
         limit: query.limit,
         status: query.status,

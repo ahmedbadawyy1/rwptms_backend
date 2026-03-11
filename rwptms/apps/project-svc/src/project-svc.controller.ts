@@ -1,4 +1,4 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Logger } from '@nestjs/common';
 import { EventPattern, MessagePattern, Payload, ClientProxy, RpcException } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -27,9 +27,12 @@ const PROJECT_PATTERNS = {
 
 const ORG_ADMIN_ROLE = 'org_admin';
 const SUPER_ADMIN_ROLE = 'super_admin';
+const MANAGER_ROLE = 'manager';
 
 @Controller()
 export class ProjectSvcController {
+  private readonly logger = new Logger(ProjectSvcController.name);
+
   constructor(
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
@@ -122,6 +125,7 @@ export class ProjectSvcController {
     payload: {
       userId: string;
       orgId: string;
+      role?: string;
       page?: number;
       limit?: number;
       status?: 'active' | 'archived';
@@ -132,9 +136,44 @@ export class ProjectSvcController {
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
     const skip = (page - 1) * limit;
 
-    const qb = this.projectRepo
-      .createQueryBuilder('p')
-      .where('p.organization_id = :orgId', { orgId: payload.orgId });
+    // Support both userId and user_id (in case gateway/NATS sends snake_case)
+    const requestUserId =
+      payload.userId ??
+      (payload as { user_id?: string }).user_id ??
+      (payload as { sub?: string }).sub;
+
+    // Every user sees projects they are a member of (any project role: owner, contributor, viewer).
+    // Employee (and any non-admin role): only those projects. Org_admin / super_admin / manager: all org projects.
+    const roleLower = (payload.role ?? '').toLowerCase();
+    const seeAllOrg =
+      roleLower === ORG_ADMIN_ROLE || roleLower === SUPER_ADMIN_ROLE || roleLower === MANAGER_ROLE;
+
+    let qb = this.projectRepo.createQueryBuilder('p');
+
+    if (!seeAllOrg) {
+      if (!requestUserId) {
+        this.logger.warn('LIST_PROJECTS: no userId/user_id/sub in payload, returning empty');
+        return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
+      }
+      const memberRows = await this.projectMemberRepo.find({
+        where: { userId: requestUserId },
+        select: ['projectId'],
+      });
+      const projectIds = memberRows.map((m) => m.projectId);
+      this.logger.log(
+        `LIST_PROJECTS: userId=${requestUserId} role=${payload.role} memberCount=${memberRows.length} projectIds=${projectIds.join(',') || '(none)'}`,
+      );
+      if (projectIds.length === 0) {
+        return {
+          data: [],
+          meta: { total: 0, page, limit, totalPages: 0 },
+        };
+      }
+      // List only projects user is a member of (no orgId filter so JWT org doesn't hide them)
+      qb = qb.where('p.id IN (:...projectIds)', { projectIds });
+    } else {
+      qb = qb.where('p.organization_id = :orgId', { orgId: payload.orgId });
+    }
 
     if (payload.status === 'archived') {
       qb.andWhere('p.is_archived = true');
