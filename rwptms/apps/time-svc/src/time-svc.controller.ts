@@ -68,17 +68,21 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.CHECKIN)
   async checkin(@Payload() payload: CheckinPayload) {
     try {
+      const orgId = payload.orgId ?? '';
       const timezone = payload.timezone ?? 'UTC';
       const today = this.timezoneService.todayInTz(timezone);
 
-      const activeSession = await this.sessionRepo.findOne({
-        where: {
-          userId: payload.userId,
-          organizationId: payload.orgId,
-          date: today,
-          status: In(['active', 'on_break']),
-        },
-      });
+      const activeQb = this.sessionRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId: payload.userId })
+        .andWhere('s.date = :today', { today })
+        .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] });
+      if (orgId) {
+        activeQb.andWhere('s.organizationId = :orgId', { orgId });
+      } else {
+        activeQb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+      }
+      const activeSession = await activeQb.getOne();
       if (activeSession) {
         throw new RpcException({
           code: 'ACTIVE_SESSION_EXISTS',
@@ -89,7 +93,7 @@ export class TimeSvcController {
       const session = await this.sessionRepo.save(
         this.sessionRepo.create({
           userId: payload.userId,
-          organizationId: payload.orgId,
+          organizationId: orgId,
           status: 'active',
           checkedInAt: new Date(),
           date: today,
@@ -117,31 +121,31 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.CHECKOUT)
   async checkout(@Payload() payload: CheckoutPayload) {
     try {
-      const today = this.timezoneService.todayInTz('UTC');
-      const activeStatuses = In(['active', 'on_break']);
-      let session = await this.sessionRepo.findOne({
-        where: {
-          userId: payload.userId,
-          organizationId: payload.orgId,
-          date: today,
-          status: activeStatuses,
-        },
-        order: { checkedInAt: 'DESC' },
-      });
+      const orgId = payload.orgId ?? '';
+      const qb = this.sessionRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId: payload.userId })
+        .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] })
+        .orderBy('s.checkedInAt', 'DESC')
+        .take(1);
+      if (orgId) {
+        qb.andWhere('s.organizationId = :orgId', { orgId });
+      } else {
+        qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+      }
+      let session = await qb.getOne();
       if (!session) {
-        session = await this.sessionRepo.findOne({
-          where: {
-            userId: payload.userId,
-            organizationId: payload.orgId,
-            status: activeStatuses,
-          },
-          order: { checkedInAt: 'DESC' },
-        });
+        session = await this.sessionRepo
+          .createQueryBuilder('s')
+          .where('s.userId = :userId', { userId: payload.userId })
+          .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] })
+          .orderBy('s.checkedInAt', 'DESC')
+          .getOne();
       }
       if (!session) {
         throw new RpcException({
           code: 'NOT_FOUND',
-          message: 'No active work session found for today',
+          message: 'No active work session found. Check in first, or you may already be checked out.',
         });
       }
 
@@ -276,50 +280,63 @@ export class TimeSvcController {
 
   @MessagePattern(NATS_PATTERNS.TIME.START_TASK_TIMER)
   async startTaskTimer(@Payload() payload: TaskTimerPayload) {
-    const today = this.timezoneService.todayInTz('UTC');
-    const workSession = await this.sessionRepo.findOne({
-      where: { userId: payload.userId, date: today, status: 'active' },
-      order: { checkedInAt: 'DESC' },
-    });
-    if (!workSession) {
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Work session must be active (not on break, not completed)',
-      });
-    }
+    try {
+      const today = this.timezoneService.todayInTz('UTC');
+      const workSessionQb = this.sessionRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId: payload.userId })
+        .andWhere('s.date = :today', { today })
+        .andWhere('s.status = :status', { status: 'active' })
+        .orderBy('s.checkedInAt', 'DESC')
+        .take(1);
+      const workSession = await workSessionQb.getOne();
+      if (!workSession) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Work session must be active (not on break, not completed). Check in first.',
+        });
+      }
 
-    const existingActive = await this.taskSessionRepo.findOne({
-      where: { userId: payload.userId, status: 'active' },
-    });
-    if (existingActive) {
-      const now = new Date();
-      const segment = Math.floor(
-        (now.getTime() - new Date(existingActive.startedAt).getTime()) / 1000,
+      const existingActive = await this.taskSessionRepo.findOne({
+        where: { userId: payload.userId, status: 'active' },
+      });
+      if (existingActive) {
+        const now = new Date();
+        const segment = Math.floor(
+          (now.getTime() - new Date(existingActive.startedAt).getTime()) / 1000,
+        );
+        await this.taskSessionRepo.update(existingActive.id, {
+          status: 'paused',
+          pausedAt: now,
+          accumulatedSecs: (existingActive.accumulatedSecs ?? 0) + Math.max(0, segment),
+        });
+      }
+
+      const taskSession = await this.taskSessionRepo.save(
+        this.taskSessionRepo.create({
+          taskId: payload.taskId,
+          userId: payload.userId,
+          status: 'active',
+          startedAt: new Date(),
+          notes: payload.notes ?? null,
+        }),
       );
-      await this.taskSessionRepo.update(existingActive.id, {
-        status: 'paused',
-        pausedAt: now,
-        accumulatedSecs: (existingActive.accumulatedSecs ?? 0) + Math.max(0, segment),
-      });
-    }
 
-    const taskSession = await this.taskSessionRepo.save(
-      this.taskSessionRepo.create({
+      this.emit('time.task_timer_started', {
         taskId: payload.taskId,
         userId: payload.userId,
-        status: 'active',
-        startedAt: new Date(),
-        notes: payload.notes ?? null,
-      }),
-    );
-
-    this.emit('time.task_timer_started', {
-      taskId: payload.taskId,
-      userId: payload.userId,
-      orgId: payload.orgId,
-      taskSessionId: taskSession.id,
-    });
-    return taskSession;
+        orgId: payload.orgId ?? '',
+        taskSessionId: taskSession.id,
+      });
+      return taskSession;
+    } catch (err) {
+      if (err instanceof RpcException) throw err;
+      this.logger.warn(`START_TASK_TIMER failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new RpcException({
+        code: 'INTERNAL_ERROR',
+        message: err instanceof Error ? err.message : 'Failed to start task timer',
+      });
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.PAUSE_TASK_TIMER)
@@ -525,29 +542,120 @@ export class TimeSvcController {
     @Payload()
     payload: {
       userId: string;
-      orgId: string;
+      orgId?: string;
       from?: string;
       to?: string;
       page?: number;
       limit?: number;
     },
   ) {
+    const orgId = payload.orgId ?? '';
     const qb = this.sessionRepo
       .createQueryBuilder('s')
-      .where('s.user_id = :userId', { userId: payload.userId })
-      .andWhere('s.organization_id = :orgId', { orgId: payload.orgId });
+      .where('s.userId = :userId', { userId: payload.userId });
+    if (orgId) {
+      qb.andWhere('s.organizationId = :orgId', { orgId });
+    } else {
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+    }
     if (payload.from) {
       qb.andWhere('s.date >= :from', { from: payload.from });
     }
     if (payload.to) {
       qb.andWhere('s.date <= :to', { to: payload.to });
     }
-    qb.orderBy('s.date', 'DESC');
+    qb.orderBy('s.date', 'DESC').addOrderBy('s.checkedInAt', 'DESC');
     const page = Math.max(1, payload.page ?? 1);
-    const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
+    let limit = Math.min(100, Math.max(1, payload.limit ?? 20));
+    if (payload.from && payload.to && limit < 20) {
+      limit = Math.max(limit, 20);
+    }
+    qb.skip((page - 1) * limit).take(limit);
+    const [sessions, total] = await qb.leftJoinAndSelect('s.breaks', 'breaks').getManyAndCount();
+    return { data: sessions, total, page, limit };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.SUMMARY_TODAY)
+  async summaryToday(@Payload() payload: { userId: string; orgId?: string; timezone?: string }) {
+    const orgId = payload.orgId ?? '';
+    const today = this.timezoneService.todayInTz(payload.timezone ?? 'UTC');
+    const qb = this.sessionRepo
+      .createQueryBuilder('s')
+      .where('s.userId = :userId', { userId: payload.userId })
+      .andWhere('s.date = :today', { today });
+    if (orgId) {
+      qb.andWhere('s.organizationId = :orgId', { orgId });
+    } else {
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+    }
+    const sessions = await qb.getMany();
+    let totalSecs = 0;
+    let activeSecs = 0;
+    let idleSecs = 0;
+    let completedCount = 0;
+    for (const s of sessions) {
+      totalSecs += s.totalSecs ?? 0;
+      activeSecs += s.activeSecs ?? 0;
+      idleSecs += s.idleSecs ?? 0;
+      if (s.status === 'completed' && s.totalSecs != null) completedCount++;
+    }
+    const denominator = activeSecs + idleSecs;
+    const productivityPct =
+      denominator > 0 ? Math.round((activeSecs / denominator) * 100) : null;
+    return {
+      totalHours: Math.round((totalSecs / 3600) * 100) / 100,
+      totalSecs,
+      activeHours: Math.round((activeSecs / 3600) * 100) / 100,
+      activeSecs,
+      idleHours: Math.round((idleSecs / 3600) * 100) / 100,
+      idleSecs,
+      productivityPct,
+      sessionCount: sessions.length,
+      completedSessionCount: completedCount,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.GET_BREAKS)
+  async getBreaks(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId?: string;
+      date?: string;
+      startDate?: string;
+      endDate?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const orgId = payload.orgId ?? '';
+    const qb = this.breakRepo
+      .createQueryBuilder('b')
+      .innerJoinAndSelect('b.workSession', 's')
+      .where('s.userId = :userId', { userId: payload.userId });
+    if (orgId) {
+      qb.andWhere('s.organizationId = :orgId', { orgId });
+    } else {
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+    }
+    if (payload.date) qb.andWhere('s.date = :date', { date: payload.date });
+    if (payload.startDate) qb.andWhere('s.date >= :startDate', { startDate: payload.startDate });
+    if (payload.endDate) qb.andWhere('s.date <= :endDate', { endDate: payload.endDate });
+    qb.orderBy('b.startedAt', 'DESC');
+    const page = Math.max(1, payload.page ?? 1);
+    const limit = Math.min(100, Math.max(1, payload.limit ?? 50));
     qb.skip((page - 1) * limit).take(limit);
     const [data, total] = await qb.getManyAndCount();
-    return { data, total, page, limit };
+    const breaks = data.map((b) => ({
+      id: b.id,
+      workSessionId: b.workSessionId,
+      breakType: b.breakType,
+      startedAt: b.startedAt,
+      endedAt: b.endedAt,
+      durationSecs: b.durationSecs,
+      date: (b.workSession as WorkSession).date,
+    }));
+    return { data: breaks, total, page, limit };
   }
 
   @EventPattern('task.completed')

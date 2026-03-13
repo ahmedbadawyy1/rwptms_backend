@@ -28,10 +28,24 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 **Request body:** `StartBreakRequest`
 
 ```ts
-{ reason?: string }
+{ breakType: BreakType }  // required
 ```
 
-**Response:** `IApiResponse<WorkSessionBreak>`
+**Break types** (`breakType` must be one of):
+
+| Value         | Description              |
+|---------------|--------------------------|
+| `short_break` | Short rest (e.g. 5–15 min) |
+| `lunch_break` | Lunch / meal break       |
+| `other`       | Other (custom)           |
+
+**Example:**
+
+```json
+{ "breakType": "lunch_break" }
+```
+
+**Response:** `IApiResponse<{ session: WorkSession; break: WorkSessionBreak }>` — current session and the started break.
 
 ---
 
@@ -75,11 +89,48 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 
 ---
 
+## GET /v1/time/summary/today
+
+**Query:** `timezone?` (default: UTC)
+
+**Response:** `IApiResponse<TodaySummary>` — aggregated totals for today:
+
+| Field               | Type   | Description                         |
+|---------------------|--------|-------------------------------------|
+| `totalHours`        | number | Total work hours today              |
+| `totalSecs`         | number | Total seconds                       |
+| `activeHours`       | number | Active (productive) hours           |
+| `activeSecs`        | number | Active seconds                      |
+| `idleHours`         | number | Idle seconds                        |
+| `idleSecs`          | number | Idle seconds                        |
+| `productivityPct`   | number | Productivity % (active / (active + idle)) or null |
+| `sessionCount`      | number | Number of sessions today            |
+| `completedSessionCount` | number | Completed sessions count      |
+
+---
+
+## GET /v1/time/breaks
+
+**Query:** `date?`, `startDate?`, `endDate?`, `page?`, `limit?`
+
+| Param      | Type   | Description |
+|------------|--------|-------------|
+| `date`     | string | YYYY-MM-DD — breaks for a single day |
+| `startDate`| string | YYYY-MM-DD — filter from date |
+| `endDate`  | string | YYYY-MM-DD — filter to date |
+| `page`     | number | Default 1 |
+| `limit`    | number | Default 50, max 100 |
+
+**Response:** `IApiResponse<WorkSessionBreak[]>` with `meta: { total, page, limit, totalPages, hasNext, hasPrev }`  
+Each break includes `date` (work session date).
+
+---
+
 ## GET /v1/time/timeline
 
-**Query:** `date` (required, YYYY-MM-DD), `userId?`
+**Query:** `workSessionId` (required), or `date` (YYYY-MM-DD) + `userId?`
 
-**Response:** `IApiResponse<{ sessions: WorkSession[]; taskSessions: TaskSession[]; breaks: WorkSessionBreak[] }>`
+**Response:** `IApiResponse<{ workSession; items: Array<{ type; start; end?; data }> }>` — timeline items (work_session, break, task_session) for a specific work session.
 
 ---
 
@@ -87,7 +138,15 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 
 **Query:** `startDate`, `endDate`, `userId?`, `page?`, `limit?`
 
-**Response:** `IApiResponse<WorkSession[]>` with `meta`
+| Param      | Type   | Description |
+|------------|--------|-------------|
+| `startDate` | string | YYYY-MM-DD, filter from date |
+| `endDate`   | string | YYYY-MM-DD, filter to date |
+| `page`      | number | Default 1 |
+| `limit`     | number | Default 20, max 100. When both startDate and endDate are provided, minimum 20 is used so day/week views return all sessions. |
+
+**Response:** `IApiResponse<WorkSession[]>` with `meta: { total, page, limit, totalPages, hasNext, hasPrev }`  
+Each session includes `breaks` for full history. Sessions are ordered by date DESC, then checkedInAt DESC (most recent first). Multiple check-in/check-out cycles in a day appear as separate sessions.
 
 ---
 

@@ -208,12 +208,14 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.GET_BY_ID)
-  async getById(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async getById(@Payload() payload: { userId: string; orgId?: string; id: string }) {
     await this.projectService.assertMembership(payload.userId, payload.id, payload.orgId);
 
-    const project = await this.projectRepo.findOne({
-      where: { id: payload.id, organizationId: payload.orgId },
-    });
+    const where: { id: string; organizationId?: string } = { id: payload.id };
+    if (payload.orgId && payload.orgId.trim()) {
+      where.organizationId = payload.orgId;
+    }
+    const project = await this.projectRepo.findOne({ where });
     if (!project) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
     }
@@ -235,10 +237,13 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.LIST_MEMBERS)
-  async listMembers(@Payload() payload: { userId: string; orgId: string; projectId: string }) {
-    const project = await this.projectRepo.findOne({
-      where: { id: payload.projectId, organizationId: payload.orgId },
-    });
+  async listMembers(@Payload() payload: { userId: string; orgId?: string; projectId: string }) {
+    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
+    const where: { id: string; organizationId?: string } = { id: payload.projectId };
+    if (payload.orgId && payload.orgId.trim()) {
+      where.organizationId = payload.orgId;
+    }
+    const project = await this.projectRepo.findOne({ where });
     if (!project) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
     }

@@ -375,17 +375,25 @@ export class UserController {
   }
 
   @Get('users/:id')
-  @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Get user by ID (same org)' })
+  @ApiResponse({ status: 200, description: 'User' })
+  @ApiResponse({ status: 404, description: 'Not found' })
   async getUser(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
     @Req() req: { requestId?: string },
   ) {
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId,
         id,
       }),
     );

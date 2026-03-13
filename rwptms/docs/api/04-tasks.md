@@ -74,11 +74,61 @@ Base path: **`/v1/tasks`**. **Auth:** Bearer required.
 
 ---
 
-## PUT /v1/tasks/reorder
+## Reorder task in column
 
-**Request body:** `{ taskId: string; columnId: string; order: number }`
+Change the order of a task **within the same column** (e.g. drag to a different row).
 
-**Response:** `IApiResponse<Task[]>`
+**PATCH** `/v1/tasks/:id/reorder` or **PATCH** `/v1/tasks/:id/position`
+
+**Request body:** (camelCase only)
+
+```ts
+{
+  columnId: string;   // UUID of the column the task is already in
+  position: number;   // New 0-based index in that column (e.g. 0 = first, 1 = second)
+}
+```
+
+**Example — move task to 3rd position in same column:**
+```http
+PATCH /v1/tasks/<task-id>/reorder
+Content-Type: application/json
+
+{ "columnId": "<current-column-uuid>", "position": 2 }
+```
+
+**Response:** `IApiResponse<Task>` — the updated task.
+
+---
+
+## Move task between columns
+
+Move a task **to a different column** (e.g. from “To Do” to “In Progress”). Task status is updated to match the target column’s workflow state.
+
+**PATCH** `/v1/tasks/:id/reorder` or **PATCH** `/v1/tasks/:id/position`
+
+**Request body:** (camelCase only)
+
+```ts
+{
+  columnId: string;   // UUID of the target column
+  position: number;   // 0-based index in the target column (e.g. 0 = top)
+}
+```
+
+**Example — move task to “In Progress” at top:**
+```http
+PATCH /v1/tasks/<task-id>/reorder
+Content-Type: application/json
+
+{ "columnId": "<in-progress-column-uuid>", "position": 0 }
+```
+
+**Response:** `IApiResponse<Task>` — the updated task (including new `columnId`, `position`, and possibly `status`).
+
+---
+
+**Summary:** One endpoint handles both actions. Use the same **columnId** to reorder in place; use a different **columnId** to move between columns.
 
 ---
 

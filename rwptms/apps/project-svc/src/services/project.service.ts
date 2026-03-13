@@ -19,14 +19,18 @@ export class ProjectService {
     private readonly columnRepo: Repository<KanbanColumn>,
   ) {}
 
-  async assertMembership(userId: string, projectId: string, orgId: string): Promise<void> {
-    const member = await this.projectMemberRepo
+  async assertMembership(userId: string, projectId: string, orgId?: string): Promise<void> {
+    const qb = this.projectMemberRepo
       .createQueryBuilder('pm')
       .innerJoin(Project, 'p', 'p.id = pm.project_id')
       .where('pm.user_id = :userId', { userId })
-      .andWhere('pm.project_id = :projectId', { projectId })
-      .andWhere('p.organization_id = :orgId', { orgId })
-      .getOne();
+      .andWhere('pm.project_id = :projectId', { projectId });
+
+    if (orgId && orgId.trim()) {
+      qb.andWhere('p.organization_id = :orgId', { orgId });
+    }
+
+    const member = await qb.getOne();
 
     if (!member) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Not a project member' });

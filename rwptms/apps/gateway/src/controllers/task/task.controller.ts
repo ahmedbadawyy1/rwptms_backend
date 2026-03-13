@@ -133,27 +133,6 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Put(':id')
-  @Patch(':id')
-  @ApiOperation({ summary: 'Update task fields' })
-  @ApiResponse({ status: 200, description: 'Updated' })
-  async update(
-    @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Body() dto: UpdateTaskDto,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.taskClient.send(NATS_PATTERNS.TASK.UPDATE, {
-        userId: user.userId,
-        orgId: user.orgId,
-        id,
-        ...dto,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
   @Patch(':id/status')
   @ApiOperation({ summary: 'Change task status' })
   @ApiResponse({ status: 200, description: 'Status updated' })
@@ -175,8 +154,7 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Patch(':id/position')
-  @Patch(':id/reorder')
+  @Patch([':id/position', ':id/reorder'])
   @ApiOperation({ summary: 'Reorder task within/between columns' })
   @ApiResponse({ status: 200, description: 'Reordered' })
   async reorder(
@@ -187,6 +165,27 @@ export class TaskController {
   ) {
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.REORDER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Put(':id')
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update task fields' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async update(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.UPDATE, {
         userId: user.userId,
         orgId: user.orgId,
         id,

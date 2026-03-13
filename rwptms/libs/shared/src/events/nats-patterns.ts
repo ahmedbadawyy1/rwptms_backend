@@ -100,6 +100,8 @@ export const NATS_PATTERNS = {
     CORRECT_SESSION: 'time.correct_session',
     GET_TIMELINE: 'time.get_timeline',
     GET_SESSIONS: 'time.get_sessions',
+    SUMMARY_TODAY: 'time.summary_today',
+    GET_BREAKS: 'time.get_breaks',
   },
   AGENT: {
     REGISTER: 'agent.register',
