@@ -60,6 +60,8 @@ Base path: **`/v1/tasks`**. **Auth:** Bearer required.
 
 **Response:** `IApiResponse<Task>`
 
+**Change assignee:** Send only `assigneeId` to reassign; use `assigneeId: null` to unassign.
+
 ---
 
 ## PATCH /v1/tasks/:id/status

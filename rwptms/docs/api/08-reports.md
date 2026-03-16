@@ -6,24 +6,32 @@ Base path: **`/v1/reports`**. **Auth:** Bearer required.
 
 ## GET /v1/reports/me
 
-**Query:** `startDate?`, `endDate?` (date range for report).
+**Query:** `startDate?`, `endDate?`, `period?` (date range for report).
 
-**Response:** `IApiResponse<ProductivityReport>`  
+**Response:** `IApiResponse<{ productivityReports, appUsageSummaries }>`  
 e.g. `{ userId, period, totalHours, activeHours, productivityScore, appBreakdown, ... }`
 
 ---
 
 ## GET /v1/reports/user/:userId
 
-**Query:** `startDate?`, `endDate?`. **Roles:** manager or admin.
+**Query:** `startDate?`, `endDate?`. **Roles:** manager or org_admin.
 
 **Response:** `IApiResponse<ProductivityReport>`
 
 ---
 
+## GET /v1/reports/productivity/team/all
+
+**Query:** `startDate?`, `endDate?`, `period?` (e.g. `this_week`). **Roles:** manager or org_admin.
+
+**Response:** `IApiResponse<OrgReport>` — org-level productivity (all teams).
+
+---
+
 ## GET /v1/reports/team/:teamId
 
-**Query:** `startDate?`, `endDate?`. **Roles:** manager or admin.
+**Query:** `startDate?`, `endDate?`. **Roles:** manager or org_admin.
 
 **Response:** `IApiResponse<TeamReport>` (aggregate or list of user reports).
 
@@ -37,32 +45,95 @@ e.g. `{ userId, period, totalHours, activeHours, productivityScore, appBreakdown
 
 ---
 
-## GET /v1/reports/app-usage
+## GET /v1/reports/productivity/org
 
-**Query:** `userId?`, `startDate?`, `endDate?`, `category?`.
+**Query:** `startDate?`, `endDate?`. **Roles:** org_admin.
 
-**Response:** `IApiResponse<AppUsageBreakdown[]>`  
-e.g. `[{ appName, category, totalMinutes, percentage }, ...]`
-
----
-
-## GET /v1/reports/export
-
-**Query:** `format?` (e.g. csv, xlsx), `startDate?`, `endDate?`, `userId?`.
-
-**Response:** `IApiResponse<{ exportId: string; status: string }>` or file download.
+**Response:** `IApiResponse<OrgReport>` — alias for GET /v1/reports/org.
 
 ---
 
-## GET /v1/reports/exports/:exportId/status
+## GET /v1/reports/apps/:userId
+
+**Query:** `startDate?`, `endDate?`. **Roles:** manager or org_admin.
+
+App usage breakdown for one user. **:userId** — target user UUID.
+
+**Response:** `IApiResponse<AppUsageBreakdown>`  
+e.g. `{ userId, startDate, endDate, breakdown: [{ appName, category, totalMinutes, percentage }, ...] }`
+
+---
+
+## GET /v1/reports/timeline/:userId
+
+**Query:** `date?`. **Roles:** manager or org_admin.
+
+Full-day activity timeline for a user. **:userId** — target user UUID.
+
+**Response:** `IApiResponse<ActivityTimeline>` — activity by hour.
+
+---
+
+## GET /v1/reports/comparison
+
+**Query:** `startDate?`, `endDate?`, `userIds?` (comma-separated user UUIDs). **Roles:** manager or org_admin.
+
+**Response:** `IApiResponse<ComparisonReport>` — side-by-side comparison of multiple employees.
+
+---
+
+## GET /v1/reports/manager-dashboard
+
+**Query:** `startDate?`, `endDate?`. **Roles:** manager or org_admin.
+
+**Response:** `IApiResponse<ManagerDashboard>` — dashboard data.
+
+---
+
+## POST /v1/reports/export
+
+**Query:** `startDate?`, `endDate?`. **Body:** `{ format?: string }` (e.g. csv, xlsx).
+
+Queue an export job. **Not** GET — use POST.
+
+**Response:** `IApiResponse<{ exportId?: string; status?: string }>`
+
+---
+
+## GET /v1/reports/export/:exportId
+
+Get export status (and download URL when ready). Note: path is **export** (singular), not **exports**.
 
 **Response:** `IApiResponse<{ status: string; downloadUrl?: string }>`
 
 ---
 
-## Alerts / thresholds (if implemented)
+## GET /v1/reports/alerts
 
-**GET /v1/reports/alerts** — list KPI alerts.  
-**POST /v1/reports/thresholds** — create threshold.  
-**PATCH /v1/reports/thresholds/:id** — update.  
-**DELETE /v1/reports/thresholds/:id** — delete.
+**Query:** `page?`, `limit?`. **Roles:** manager or org_admin.
+
+**Response:** `IApiResponse<Alert[]>` — paginated KPI alerts.
+
+---
+
+## POST /v1/reports/thresholds
+
+**Body:** threshold payload. **Roles:** org_admin.
+
+**Response:** `IApiResponse<Threshold>`
+
+---
+
+## PATCH /v1/reports/thresholds/:id
+
+**Body:** partial threshold. **Roles:** org_admin.
+
+**Response:** `IApiResponse<Threshold>`
+
+---
+
+## DELETE /v1/reports/thresholds/:id
+
+**Roles:** org_admin.
+
+**Response:** success

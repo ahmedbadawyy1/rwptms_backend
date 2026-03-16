@@ -45,10 +45,14 @@ export class EventsGateway
     let payload: { userId: string; orgId: string; role: UserRole };
     try {
       payload = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, { token }),
+        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, { accessToken: token }),
       );
     } catch (err) {
-      this.logger.warn(`Auth failed for socket ${client.id}: ${String(err)}`);
+      const msg =
+        (err as { response?: { code?: string; message?: string } })?.response?.message ??
+        (err as Error)?.message ??
+        (typeof err === 'object' && err !== null ? JSON.stringify(err) : String(err));
+      this.logger.warn(`Auth failed for socket ${client.id}: ${msg}`);
       client.emit('error', { code: 'UNAUTHORIZED' });
       client.disconnect();
       return;
@@ -98,7 +102,9 @@ export class EventsGateway
   afterInit(server: Server): void {
     this.server = server;
     this.pingInterval = setInterval(() => {
-      for (const socket of this.server.sockets.sockets.values()) {
+      const socketMap = this.server?.sockets?.sockets;
+      if (!socketMap) return;
+      for (const socket of socketMap.values()) {
         if (this.pendingPings.has(socket.id)) continue;
         const timeout = setTimeout(() => {
           this.pendingPings.delete(socket.id);

@@ -1,11 +1,13 @@
 import { IsOptional, IsString } from 'class-validator';
 
 export class ReportQueryDto {
+  @IsOptional()
   @IsString()
-  startDate!: string;
+  startDate?: string;
 
+  @IsOptional()
   @IsString()
-  endDate!: string;
+  endDate?: string;
 
   @IsOptional()
   @IsString()

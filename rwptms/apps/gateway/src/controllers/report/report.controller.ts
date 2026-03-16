@@ -75,6 +75,26 @@ export class ReportController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('productivity/team/all')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get org productivity report (all teams)' })
+  @ApiResponse({ status: 200, description: 'Org report for all teams' })
+  async getProductivityTeamAll(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_ORG_REPORT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('team/:teamId')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)

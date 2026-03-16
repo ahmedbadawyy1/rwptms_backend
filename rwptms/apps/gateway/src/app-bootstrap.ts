@@ -10,10 +10,26 @@ async function bootstrap() {
   const config = app.get(ConfigService);
 
   const port = config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;
-  const corsOrigins = (config.get<string>('CORS_ORIGINS') ?? 'http://localhost:3000').split(',').map((s) => s.trim());
+  const corsOriginsRaw = config.get<string>('CORS_ORIGINS');
+  const corsOrigins = corsOriginsRaw
+    ? corsOriginsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
 
   app.use(helmet());
-  app.enableCors({ origin: corsOrigins, credentials: true });
+  // CORS: for browser/Flutter web. Native Flutter desktop is not subject to CORS; "Connection failed" = server unreachable.
+  app.enableCors({
+    origin:
+      corsOrigins.length > 0
+        ? corsOrigins
+        : (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
+            if (!origin) return cb(null, true);
+            if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+            cb(null, false);
+          },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+  });
   // Global validation pipe is registered in AppModule (MultipartAwareValidationPipe) so file uploads work
   app.enableVersioning({ type: VersioningType.URI });
 
