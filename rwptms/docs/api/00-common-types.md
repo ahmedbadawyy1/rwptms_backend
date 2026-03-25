@@ -81,3 +81,7 @@ All request types and common response shapes are in **`docs/api/frontend-types.t
 | [Notifications](./09-notifications.md) | List, read, preferences, webhooks |
 | [Admin](./10-admin.md) | Policy, audit logs, agent installations |
 | [Super Admin](./11-super-admin.md) | Orgs list, org plan, system stats, agent versions |
+| [Live Team Dashboard](./12-live-team-dashboard.md) | Manager dashboard REST + Socket.IO contract, portal ↔ gateway mapping |
+| [Screenshots agent & portal](./13-screenshots-agent-and-portal.md) | Agent upload flow; admin/employee list & display (signed URLs) |
+| [Work Session portal](./14-work-session-portal.md) | Work Session page: sessions, check-in/out, breaks, summary, timeline |
+| [Flutter agent session startup](./15-agent-flutter-session-startup.md) | After login: derive active session and show Check in vs Check out |

@@ -16,7 +16,13 @@ export class TeamService {
 
   async createTeam(
     orgId: string,
-    dto: { name: string; description?: string; managerId?: string; creatorUserId: string; color?: string },
+    dto: {
+      name: string;
+      description?: string;
+      managerId?: string;
+      creatorUserId: string;
+      color?: string;
+    },
   ): Promise<Team> {
     const team = this.teamRepo.create({
       organizationId: orgId,
@@ -38,7 +44,12 @@ export class TeamService {
   async updateTeam(
     teamId: string,
     orgId: string,
-    dto: Partial<{ name: string; description: string; managerId: string; color: string }>,
+    dto: Partial<{
+      name: string;
+      description: string;
+      managerId: string;
+      color: string;
+    }>,
   ): Promise<Team> {
     const team = await this.teamRepo.findOne({
       where: { id: teamId, organizationId: orgId },
@@ -61,7 +72,11 @@ export class TeamService {
     await this.teamRepo.remove(team);
   }
 
-  async addMember(teamId: string, userId: string, orgId: string): Promise<TeamMember> {
+  async addMember(
+    teamId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<TeamMember> {
     const team = await this.teamRepo.findOne({
       where: { id: teamId, organizationId: orgId },
     });
@@ -78,7 +93,11 @@ export class TeamService {
     return this.teamMemberRepo.save(member);
   }
 
-  async removeMember(teamId: string, userId: string, orgId: string): Promise<void> {
+  async removeMember(
+    teamId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<void> {
     const team = await this.teamRepo.findOne({
       where: { id: teamId, organizationId: orgId },
     });
@@ -91,7 +110,10 @@ export class TeamService {
   async listTeams(
     orgId: string,
     pagination: { page?: number; limit?: number },
-  ): Promise<{ data: Team[]; meta: { total: number; page: number; limit: number; totalPages: number } }> {
+  ): Promise<{
+    data: Team[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
     const page = Math.max(1, pagination.page ?? 1);
     const limit = Math.min(100, Math.max(1, pagination.limit ?? 20));
     const skip = (page - 1) * limit;

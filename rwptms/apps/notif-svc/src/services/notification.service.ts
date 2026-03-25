@@ -12,12 +12,16 @@ import {
 @Injectable()
 export class NotificationService {
   constructor(
-    @InjectRepository(Notification) private readonly notifRepo: Repository<Notification>,
-    @InjectRepository(NotificationPreference) private readonly prefRepo: Repository<NotificationPreference>,
+    @InjectRepository(Notification)
+    private readonly notifRepo: Repository<Notification>,
+    @InjectRepository(NotificationPreference)
+    private readonly prefRepo: Repository<NotificationPreference>,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
 
-  async getOrCreatePreferences(userId: string): Promise<NotificationPreference> {
+  async getOrCreatePreferences(
+    userId: string,
+  ): Promise<NotificationPreference> {
     let pref = await this.prefRepo.findOne({ where: { userId } });
     if (!pref) {
       pref = this.prefRepo.create({
@@ -55,7 +59,10 @@ export class NotificationService {
       referenceId,
     });
     const saved = await this.notifRepo.save(notif);
-    this.eventClient.emit('notification.created', { userId, notification: saved });
+    this.eventClient.emit('notification.created', {
+      userId,
+      notification: saved,
+    });
     return saved;
   }
 
@@ -65,7 +72,10 @@ export class NotificationService {
     page = 1,
     limit = 20,
     unreadOnly = false,
-  ): Promise<{ data: Notification[]; meta: { total: number; page: number; limit: number } }> {
+  ): Promise<{
+    data: Notification[];
+    meta: { total: number; page: number; limit: number };
+  }> {
     const qb = this.notifRepo
       .createQueryBuilder('n')
       .where('n.user_id = :userId', { userId })
@@ -85,8 +95,14 @@ export class NotificationService {
     };
   }
 
-  async markRead(id: string, userId: string, organizationId: string): Promise<Notification | null> {
-    const notif = await this.notifRepo.findOne({ where: { id, userId, organizationId } });
+  async markRead(
+    id: string,
+    userId: string,
+    organizationId: string,
+  ): Promise<Notification | null> {
+    const notif = await this.notifRepo.findOne({
+      where: { id, userId, organizationId },
+    });
     if (!notif) return null;
     notif.status = 'read';
     notif.readAt = new Date();
@@ -100,14 +116,23 @@ export class NotificationService {
     );
   }
 
-  async dismiss(id: string, userId: string, organizationId: string): Promise<Notification | null> {
-    const notif = await this.notifRepo.findOne({ where: { id, userId, organizationId } });
+  async dismiss(
+    id: string,
+    userId: string,
+    organizationId: string,
+  ): Promise<Notification | null> {
+    const notif = await this.notifRepo.findOne({
+      where: { id, userId, organizationId },
+    });
     if (!notif) return null;
     notif.status = 'dismissed';
     return this.notifRepo.save(notif);
   }
 
-  async getUnreadCount(userId: string, organizationId: string): Promise<number> {
+  async getUnreadCount(
+    userId: string,
+    organizationId: string,
+  ): Promise<number> {
     return this.notifRepo.count({
       where: { userId, organizationId, status: 'unread' },
     });

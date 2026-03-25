@@ -41,7 +41,13 @@ export class EmailService {
         resolved = candidate;
         break;
       }
-      const srcTemplates = path.join(dir, 'apps', 'notif-svc', 'src', 'templates');
+      const srcTemplates = path.join(
+        dir,
+        'apps',
+        'notif-svc',
+        'src',
+        'templates',
+      );
       if (fs.existsSync(path.join(srcTemplates, 'invitation.hbs'))) {
         resolved = srcTemplates;
         break;
@@ -136,7 +142,10 @@ export class EmailService {
     await this.send(to, `Account deactivated - ${orgName}`, html);
   }
 
-  async sendDailySummaryEmail(to: string, report: DailySummaryReport): Promise<void> {
+  async sendDailySummaryEmail(
+    to: string,
+    report: DailySummaryReport,
+  ): Promise<void> {
     const t = this.templates.get('daily-summary');
     if (!t) return;
     const html = t(report);

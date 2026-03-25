@@ -1,5 +1,17 @@
-import { Body, Controller, Inject, Logger, Post, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Inject,
+  Logger,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+} from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -26,7 +38,9 @@ import {
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 
-  constructor(@Inject('AUTH_SERVICE') private readonly authClient: ClientProxy) {}
+  constructor(
+    @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
+  ) {}
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
@@ -43,7 +57,11 @@ export class AuthController {
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 15 * 60 * 1000 } })
   @ApiOperation({ summary: 'Login with email and password' })
-  @ApiResponse({ status: 200, description: 'Returns access_token and refresh_token, or status: mfa_required' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Returns access_token and refresh_token, or status: mfa_required',
+  })
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
   @ApiResponse({ status: 403, description: 'Account suspended' })
   @ApiResponse({ status: 429, description: 'Too many attempts' })
@@ -75,16 +93,25 @@ export class AuthController {
       return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Login RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
 
   @Post('refresh')
   @ApiOperation({ summary: 'Refresh access token' })
-  @ApiResponse({ status: 200, description: 'New access_token and refresh_token' })
+  @ApiResponse({
+    status: 200,
+    description: 'New access_token and refresh_token',
+  })
   @ApiResponse({ status: 401, description: 'Invalid or expired refresh token' })
   async refresh(@Body() dto: RefreshDto) {
     try {
@@ -96,7 +123,11 @@ export class AuthController {
       const normalized =
         data && typeof data === 'object'
           ? (() => {
-              const body = data as { accessToken?: string; refreshToken?: string; [k: string]: unknown };
+              const body = data as {
+                accessToken?: string;
+                refreshToken?: string;
+                [k: string]: unknown;
+              };
               const { accessToken, refreshToken, ...rest } = body;
               return {
                 ...rest,
@@ -108,9 +139,15 @@ export class AuthController {
       return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Refresh RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -124,14 +161,22 @@ export class AuthController {
   async logout(@CurrentUser() user: IAuthUser) {
     try {
       const data = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.LOGOUT, { userId: user.userId }),
+        this.authClient.send(NATS_PATTERNS.AUTH.LOGOUT, {
+          userId: user.userId,
+        }),
       );
       return wrapResponse(data);
     } catch (err) {
       this.logger.warn('Logout RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -145,14 +190,22 @@ export class AuthController {
   async logoutAll(@CurrentUser() user: IAuthUser) {
     try {
       const data = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.LOGOUT_ALL, { userId: user.userId }),
+        this.authClient.send(NATS_PATTERNS.AUTH.LOGOUT_ALL, {
+          userId: user.userId,
+        }),
       );
       return wrapResponse(data);
     } catch (err) {
       this.logger.warn('Logout-all RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -182,9 +235,15 @@ export class AuthController {
       return wrapResponse(data);
     } catch (err) {
       this.logger.warn('Reset password RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -197,7 +256,9 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async mfaSetup(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
-      this.authClient.send(NATS_PATTERNS.AUTH.MFA_SETUP, { userId: user.userId }),
+      this.authClient.send(NATS_PATTERNS.AUTH.MFA_SETUP, {
+        userId: user.userId,
+      }),
     );
     return wrapResponse(data);
   }
@@ -226,7 +287,9 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async mfaDisable(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
-      this.authClient.send(NATS_PATTERNS.AUTH.MFA_DISABLE, { userId: user.userId }),
+      this.authClient.send(NATS_PATTERNS.AUTH.MFA_DISABLE, {
+        userId: user.userId,
+      }),
     );
     return wrapResponse(data);
   }
@@ -243,7 +306,11 @@ export class AuthController {
       const normalized =
         data && typeof data === 'object'
           ? (() => {
-              const body = data as { accessToken?: string; refreshToken?: string; [k: string]: unknown };
+              const body = data as {
+                accessToken?: string;
+                refreshToken?: string;
+                [k: string]: unknown;
+              };
               const { accessToken, refreshToken, ...rest } = body;
               return {
                 ...rest,
@@ -255,9 +322,15 @@ export class AuthController {
       return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('MFA challenge RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -269,14 +342,22 @@ export class AuthController {
   async mfaSendOtp(@Body() dto: MfaSendOtpDto) {
     try {
       const data = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.MFA_SEND_OTP, { mfa_token: dto.mfa_token }),
+        this.authClient.send(NATS_PATTERNS.AUTH.MFA_SEND_OTP, {
+          mfa_token: dto.mfa_token,
+        }),
       );
       return wrapResponse(data);
     } catch (err) {
       this.logger.warn('MFA send OTP RPC error', err);
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.statusCode as string) ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }

@@ -18,6 +18,7 @@ import { ReportController } from './controllers/report/report.controller';
 import { NotificationController } from './controllers/notification/notification.controller';
 import { AdminController } from './controllers/admin/admin.controller';
 import { SuperAdminController } from './controllers/admin/super-admin.controller';
+import { MonitoringController } from './controllers/monitoring/monitoring.controller';
 
 @Module({
   imports: [NatsClientsModule],
@@ -36,7 +37,13 @@ import { SuperAdminController } from './controllers/admin/super-admin.controller
     NotificationController,
     AdminController,
     SuperAdminController,
+    MonitoringController,
   ],
-  providers: [GatewayService, ScreenshotUploadService, TaskAttachmentStorageService, AvatarStorageService],
+  providers: [
+    GatewayService,
+    ScreenshotUploadService,
+    TaskAttachmentStorageService,
+    AvatarStorageService,
+  ],
 })
 export class GatewayModule {}

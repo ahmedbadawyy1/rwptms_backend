@@ -34,7 +34,9 @@ export class WorkSessionBreak {
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
-  @ManyToOne(() => WorkSession, (s: WorkSession) => s.breaks, { onDelete: 'CASCADE' })
+  @ManyToOne(() => WorkSession, (s: WorkSession) => s.breaks, {
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({ name: 'work_session_id' })
   workSession!: WorkSession;
 }

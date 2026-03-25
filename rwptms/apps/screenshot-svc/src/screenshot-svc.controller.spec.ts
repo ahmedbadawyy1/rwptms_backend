@@ -11,7 +11,9 @@ describe('ScreenshotSvcController', () => {
       providers: [ScreenshotSvcService],
     }).compile();
 
-    screenshotSvcController = app.get<ScreenshotSvcController>(ScreenshotSvcController);
+    screenshotSvcController = app.get<ScreenshotSvcController>(
+      ScreenshotSvcController,
+    );
   });
 
   describe('root', () => {

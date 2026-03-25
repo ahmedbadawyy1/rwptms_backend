@@ -31,21 +31,34 @@ export class NotifSvcController {
       expiryHours?: number;
     },
   ) {
-    const inviteUrl = payload.inviteUrl ?? `https://app.rwptms.local/invite?token=${payload.invitationToken ?? ''}`;
+    const inviteUrl =
+      payload.inviteUrl ??
+      `https://app.rwptms.local/invite?token=${payload.invitationToken ?? ''}`;
     const orgName = payload.orgName ?? 'Your organization';
     const expiryHours = payload.expiryHours ?? 48;
-    await this.emailService.sendInvitationEmail(payload.email, orgName, inviteUrl, expiryHours);
+    await this.emailService.sendInvitationEmail(
+      payload.email,
+      orgName,
+      inviteUrl,
+      expiryHours,
+    );
   }
 
   // —— EventPattern: user.deactivated ——
   @EventPattern('user.deactivated')
-  async onUserDeactivated(@Payload() payload: { userId: string; orgId: string }) {
+  async onUserDeactivated(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
     let email = '';
     try {
       const res = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: payload.userId, orgId: payload.orgId, id: payload.userId }).pipe(
-          catchError(() => of(null)),
-        ),
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId: payload.userId,
+            orgId: payload.orgId,
+            id: payload.userId,
+          })
+          .pipe(catchError(() => of(null))),
       );
       const u = res as { email?: string } | null;
       if (u?.email) email = u.email;
@@ -54,9 +67,12 @@ export class NotifSvcController {
     }
     if (email) {
       const orgRes = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG, { userId: payload.userId, orgId: payload.orgId }).pipe(
-          catchError(() => of({ name: 'Organization' })),
-        ),
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_ORG, {
+            userId: payload.userId,
+            orgId: payload.orgId,
+          })
+          .pipe(catchError(() => of({ name: 'Organization' }))),
       );
       const orgName = (orgRes as { name?: string })?.name ?? 'Organization';
       await this.emailService.sendDeactivationEmail(email, orgName);
@@ -76,7 +92,9 @@ export class NotifSvcController {
     },
   ) {
     if (payload.assigneeId && payload.orgId) {
-      const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+      const pref = await this.notifService.getOrCreatePreferences(
+        payload.assigneeId,
+      );
       if (pref.inAppEnabled && pref.taskAssigned) {
         await this.notifService.create(
           payload.assigneeId,
@@ -90,23 +108,37 @@ export class NotifSvcController {
       }
       if (pref.emailEnabled && pref.taskAssigned) {
         const userRes = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
-            userId: payload.createdBy,
-            orgId: payload.orgId,
-            id: payload.assigneeId,
-          }).pipe(catchError(() => of(null))),
-        );
-        const u = userRes as { email?: string; firstName?: string; lastName?: string } | null;
-        if (u?.email) {
-          const creatorRes = await firstValueFrom(
-            this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+          this.userClient
+            .send(NATS_PATTERNS.USER.GET_USER, {
               userId: payload.createdBy,
               orgId: payload.orgId,
-              id: payload.createdBy,
-            }).pipe(catchError(() => of(null))),
+              id: payload.assigneeId,
+            })
+            .pipe(catchError(() => of(null))),
+        );
+        const u = userRes as {
+          email?: string;
+          firstName?: string;
+          lastName?: string;
+        } | null;
+        if (u?.email) {
+          const creatorRes = await firstValueFrom(
+            this.userClient
+              .send(NATS_PATTERNS.USER.GET_USER, {
+                userId: payload.createdBy,
+                orgId: payload.orgId,
+                id: payload.createdBy,
+              })
+              .pipe(catchError(() => of(null))),
           );
-          const creator = creatorRes as { firstName?: string; lastName?: string } | null;
-          const assignerName = creator ? [creator.firstName, creator.lastName].filter(Boolean).join(' ') || 'Someone' : 'Someone';
+          const creator = creatorRes as {
+            firstName?: string;
+            lastName?: string;
+          } | null;
+          const assignerName = creator
+            ? [creator.firstName, creator.lastName].filter(Boolean).join(' ') ||
+              'Someone'
+            : 'Someone';
           await this.emailService.sendTaskAssignedEmail(
             u.email,
             'New task',
@@ -121,7 +153,11 @@ export class NotifSvcController {
       const webhooks = await this.webhookService.listByOrg(payload.orgId);
       for (const w of webhooks) {
         if (w.events?.includes('task_created')) {
-          await this.webhookService.deliverWebhook(w.id, 'task_created', payload);
+          await this.webhookService.deliverWebhook(
+            w.id,
+            'task_created',
+            payload,
+          );
         }
       }
     }
@@ -140,7 +176,9 @@ export class NotifSvcController {
     },
   ) {
     if (!payload.assigneeId || !payload.orgId) return;
-    const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+    const pref = await this.notifService.getOrCreatePreferences(
+      payload.assigneeId,
+    );
     if (pref.inAppEnabled && pref.taskAssigned) {
       await this.notifService.create(
         payload.assigneeId,
@@ -162,7 +200,11 @@ export class NotifSvcController {
           })
           .pipe(catchError(() => of(null))),
       );
-      const u = userRes as { email?: string; firstName?: string; lastName?: string } | null;
+      const u = userRes as {
+        email?: string;
+        firstName?: string;
+        lastName?: string;
+      } | null;
       if (u?.email && payload.assignedBy) {
         const assignerRes = await firstValueFrom(
           this.userClient
@@ -173,9 +215,14 @@ export class NotifSvcController {
             })
             .pipe(catchError(() => of(null))),
         );
-        const assigner = assignerRes as { firstName?: string; lastName?: string } | null;
-        const assignerName =
-          assigner ? [assigner.firstName, assigner.lastName].filter(Boolean).join(' ') || 'Someone' : 'Someone';
+        const assigner = assignerRes as {
+          firstName?: string;
+          lastName?: string;
+        } | null;
+        const assignerName = assigner
+          ? [assigner.firstName, assigner.lastName].filter(Boolean).join(' ') ||
+            'Someone'
+          : 'Someone';
         await this.emailService.sendTaskAssignedEmail(
           u.email,
           'Task assigned to you',
@@ -197,24 +244,47 @@ export class NotifSvcController {
   }
 
   @EventPattern('task.completed')
-  async onTaskCompleted(@Payload() payload: { taskId: string; userId: string; projectId: string; orgId?: string }) {
+  async onTaskCompleted(
+    @Payload()
+    payload: {
+      taskId: string;
+      userId: string;
+      projectId: string;
+      orgId?: string;
+    },
+  ) {
     if (payload.orgId) {
       const webhooks = await this.webhookService.listByOrg(payload.orgId);
       for (const w of webhooks) {
         if (w.events?.includes('task_completed')) {
-          await this.webhookService.deliverWebhook(w.id, 'task_completed', payload);
+          await this.webhookService.deliverWebhook(
+            w.id,
+            'task_completed',
+            payload,
+          );
         }
       }
     }
   }
 
   @EventPattern('task.updated')
-  async onTaskUpdated(@Payload() payload: { taskId: string; orgId?: string; [k: string]: unknown }) {
+  async onTaskUpdated(
+    @Payload()
+    payload: {
+      taskId: string;
+      orgId?: string;
+      [k: string]: unknown;
+    },
+  ) {
     if (payload.orgId) {
       const webhooks = await this.webhookService.listByOrg(payload.orgId);
       for (const w of webhooks) {
         if (w.events?.includes('task_updated')) {
-          await this.webhookService.deliverWebhook(w.id, 'task_updated', payload);
+          await this.webhookService.deliverWebhook(
+            w.id,
+            'task_updated',
+            payload,
+          );
         }
       }
     }
@@ -222,9 +292,18 @@ export class NotifSvcController {
 
   @EventPattern('task.comment_added')
   async onTaskCommentAdded(
-    @Payload() payload: { taskId: string; commentId: string; userId: string; assigneeId?: string; orgId?: string },
+    @Payload()
+    payload: {
+      taskId: string;
+      commentId: string;
+      userId: string;
+      assigneeId?: string;
+      orgId?: string;
+    },
   ) {
-    const targetIds = [payload.assigneeId, payload.userId].filter(Boolean) as string[];
+    const targetIds = [payload.assigneeId, payload.userId].filter(
+      Boolean,
+    ) as string[];
     const uniq = [...new Set(targetIds)].filter((id) => id !== payload.userId);
     if (payload.orgId) {
       for (const uid of uniq) {
@@ -284,7 +363,9 @@ export class NotifSvcController {
   }
 
   @EventPattern('report.export_ready')
-  async onReportExportReady(@Payload() payload: { userId: string; orgId?: string; exportId: string }) {
+  async onReportExportReady(
+    @Payload() payload: { userId: string; orgId?: string; exportId: string },
+  ) {
     const orgId = payload.orgId ?? '';
     const pref = await this.notifService.getOrCreatePreferences(payload.userId);
     if (pref.inAppEnabled && pref.reportReady) {
@@ -302,7 +383,11 @@ export class NotifSvcController {
       const webhooks = await this.webhookService.listByOrg(orgId);
       for (const w of webhooks) {
         if (w.events?.includes('report_ready')) {
-          await this.webhookService.deliverWebhook(w.id, 'report_ready', payload);
+          await this.webhookService.deliverWebhook(
+            w.id,
+            'report_ready',
+            payload,
+          );
         }
       }
     }
@@ -310,9 +395,17 @@ export class NotifSvcController {
 
   @EventPattern('task.overdue')
   async onTaskOverdue(
-    @Payload() payload: { taskId: string; assigneeId: string; managerId?: string; orgId: string },
+    @Payload()
+    payload: {
+      taskId: string;
+      assigneeId: string;
+      managerId?: string;
+      orgId: string;
+    },
   ) {
-    const pref = await this.notifService.getOrCreatePreferences(payload.assigneeId);
+    const pref = await this.notifService.getOrCreatePreferences(
+      payload.assigneeId,
+    );
     if (pref.inAppEnabled && pref.taskOverdue) {
       await this.notifService.create(
         payload.assigneeId,
@@ -325,7 +418,9 @@ export class NotifSvcController {
       );
     }
     if (payload.managerId) {
-      const managerPref = await this.notifService.getOrCreatePreferences(payload.managerId);
+      const managerPref = await this.notifService.getOrCreatePreferences(
+        payload.managerId,
+      );
       if (managerPref.inAppEnabled && managerPref.taskOverdue) {
         await this.notifService.create(
           payload.managerId,
@@ -342,7 +437,16 @@ export class NotifSvcController {
 
   // —— MessagePattern: notifications ——
   @MessagePattern(NATS_PATTERNS.NOTIF.LIST)
-  async list(@Payload() payload: { userId: string; orgId: string; page?: number; limit?: number; unreadOnly?: boolean }) {
+  async list(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number;
+      limit?: number;
+      unreadOnly?: boolean;
+    },
+  ) {
     return this.notifService.list(
       payload.userId,
       payload.orgId,
@@ -353,8 +457,14 @@ export class NotifSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.MARK_READ)
-  async markRead(@Payload() payload: { userId: string; orgId: string; id: string }) {
-    return this.notifService.markRead(payload.id, payload.userId, payload.orgId);
+  async markRead(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
+    return this.notifService.markRead(
+      payload.id,
+      payload.userId,
+      payload.orgId,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.MARK_ALL_READ)
@@ -364,7 +474,9 @@ export class NotifSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.DISMISS)
-  async dismiss(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async dismiss(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     return this.notifService.dismiss(payload.id, payload.userId, payload.orgId);
   }
 
@@ -388,7 +500,11 @@ export class NotifSvcController {
       dailySummary?: boolean;
     },
   ) {
-    return this.notifService.updatePreferences(payload.userId, payload.orgId, payload);
+    return this.notifService.updatePreferences(
+      payload.userId,
+      payload.orgId,
+      payload,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.GET_UNREAD_COUNT)
@@ -446,27 +562,48 @@ export class NotifSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.DELETE_WEBHOOK)
-  async deleteWebhook(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async deleteWebhook(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     await this.webhookService.delete(payload.id, payload.orgId);
     return { ok: true };
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.TEST_WEBHOOK)
-  async testWebhook(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async testWebhook(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     const webhooks = await this.webhookService.listByOrg(payload.orgId);
     const w = webhooks.find((x) => x.id === payload.id);
     if (!w) return { ok: false, error: 'Webhook not found' };
-    const result = await this.webhookService.deliverWebhook(w.id, 'test', { message: 'Test delivery from RWPTMS', ts: new Date().toISOString() });
+    const result = await this.webhookService.deliverWebhook(w.id, 'test', {
+      message: 'Test delivery from RWPTMS',
+      ts: new Date().toISOString(),
+    });
     return { ok: result.success };
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.LIST_DELIVERIES)
-  async listDeliveries(@Payload() payload: { userId: string; orgId: string; webhookId: string; limit?: number }) {
-    return this.webhookService.listDeliveries(payload.webhookId, payload.orgId, payload.limit ?? 50);
+  async listDeliveries(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      webhookId: string;
+      limit?: number;
+    },
+  ) {
+    return this.webhookService.listDeliveries(
+      payload.webhookId,
+      payload.orgId,
+      payload.limit ?? 50,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.NOTIF.RETRY_DELIVERY)
-  async retryDelivery(@Payload() payload: { userId: string; orgId: string; deliveryId: string }) {
+  async retryDelivery(
+    @Payload() payload: { userId: string; orgId: string; deliveryId: string },
+  ) {
     await this.webhookService.retryDelivery(payload.deliveryId, payload.orgId);
     return { ok: true };
   }

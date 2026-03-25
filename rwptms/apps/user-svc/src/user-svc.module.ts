@@ -14,7 +14,9 @@ import { TeamService } from './services/team.service';
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        url: config.get<string>('USERS_DB_URL') ?? 'postgresql://rwptms:rwptms_secret@localhost:5434/rwptms_users',
+        url:
+          config.get<string>('USERS_DB_URL') ??
+          'postgresql://rwptms:rwptms_secret@localhost:5434/rwptms_users',
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: process.env.NODE_ENV !== 'production',
       }),
@@ -32,7 +34,9 @@ import { TeamService } from './services/team.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],
@@ -43,7 +47,9 @@ import { TeamService } from './services/team.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],
@@ -54,7 +60,9 @@ import { TeamService } from './services/team.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],

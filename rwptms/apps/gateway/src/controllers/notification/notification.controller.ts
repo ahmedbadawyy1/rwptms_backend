@@ -11,7 +11,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -164,7 +169,10 @@ export class NotificationController {
   @Get('webhooks')
   @ApiOperation({ summary: 'List webhooks' })
   @ApiResponse({ status: 200, description: 'Webhooks' })
-  async listWebhooks(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+  async listWebhooks(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.notifClient.send(NATS_PATTERNS.NOTIF.LIST_WEBHOOKS, {
         userId: user.userId,
@@ -179,7 +187,8 @@ export class NotificationController {
   @ApiResponse({ status: 201, description: 'Created' })
   async createWebhook(
     @CurrentUser() user: IAuthUser,
-    @Body() body: { name: string; url: string; secret: string; events: string[] },
+    @Body()
+    body: { name: string; url: string; secret: string; events: string[] },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -198,7 +207,14 @@ export class NotificationController {
   async updateWebhook(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: Partial<{ name: string; url: string; secret: string; events: string[]; isActive: boolean }>,
+    @Body()
+    body: Partial<{
+      name: string;
+      url: string;
+      secret: string;
+      events: string[];
+      isActive: boolean;
+    }>,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(

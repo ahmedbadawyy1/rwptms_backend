@@ -6,7 +6,13 @@ import * as crypto from 'crypto';
 import { Webhook, WebhookDelivery } from '../entities';
 import { CryptoService } from './crypto.service';
 
-const RETRY_DELAYS_MS = [0, 5 * 60 * 1000, 30 * 60 * 1000, 2 * 60 * 60 * 1000, 24 * 60 * 60 * 1000];
+const RETRY_DELAYS_MS = [
+  0,
+  5 * 60 * 1000,
+  30 * 60 * 1000,
+  2 * 60 * 60 * 1000,
+  24 * 60 * 60 * 1000,
+];
 const MAX_ATTEMPTS = 5;
 
 export interface WebhookJobPayload {
@@ -19,8 +25,10 @@ export interface WebhookJobPayload {
 @Injectable()
 export class WebhookService {
   constructor(
-    @InjectRepository(Webhook) private readonly webhookRepo: Repository<Webhook>,
-    @InjectRepository(WebhookDelivery) private readonly deliveryRepo: Repository<WebhookDelivery>,
+    @InjectRepository(Webhook)
+    private readonly webhookRepo: Repository<Webhook>,
+    @InjectRepository(WebhookDelivery)
+    private readonly deliveryRepo: Repository<WebhookDelivery>,
     private readonly crypto: CryptoService,
     @Inject('WEBHOOK_QUEUE') private readonly queue: Queue,
   ) {}
@@ -56,9 +64,17 @@ export class WebhookService {
   async update(
     id: string,
     organizationId: string,
-    data: Partial<{ name: string; url: string; secret: string; events: string[]; isActive: boolean }>,
+    data: Partial<{
+      name: string;
+      url: string;
+      secret: string;
+      events: string[];
+      isActive: boolean;
+    }>,
   ): Promise<Webhook> {
-    const webhook = await this.webhookRepo.findOne({ where: { id, organizationId } });
+    const webhook = await this.webhookRepo.findOne({
+      where: { id, organizationId },
+    });
     if (!webhook) throw new Error('Webhook not found');
     if (data.name != null) webhook.name = data.name;
     if (data.url != null) webhook.url = data.url;
@@ -72,8 +88,14 @@ export class WebhookService {
     await this.webhookRepo.delete({ id, organizationId });
   }
 
-  async listDeliveries(webhookId: string, organizationId: string, limit = 50): Promise<WebhookDelivery[]> {
-    const webhook = await this.webhookRepo.findOne({ where: { id: webhookId, organizationId } });
+  async listDeliveries(
+    webhookId: string,
+    organizationId: string,
+    limit = 50,
+  ): Promise<WebhookDelivery[]> {
+    const webhook = await this.webhookRepo.findOne({
+      where: { id: webhookId, organizationId },
+    });
     if (!webhook) return [];
     return this.deliveryRepo.find({
       where: { webhookId },
@@ -88,7 +110,9 @@ export class WebhookService {
     payload: Record<string, unknown>,
     attemptCount = 1,
   ): Promise<{ success: boolean; deliveryId?: string }> {
-    const webhook = await this.webhookRepo.findOne({ where: { id: webhookId } });
+    const webhook = await this.webhookRepo.findOne({
+      where: { id: webhookId },
+    });
     if (!webhook || !webhook.isActive) {
       return { success: false };
     }
@@ -126,7 +150,8 @@ export class WebhookService {
       });
       await this.deliveryRepo.save(delivery);
       if (!res.ok && attemptCount < MAX_ATTEMPTS) {
-        const delay = RETRY_DELAYS_MS[Math.min(attemptCount, RETRY_DELAYS_MS.length - 1)];
+        const delay =
+          RETRY_DELAYS_MS[Math.min(attemptCount, RETRY_DELAYS_MS.length - 1)];
         await this.queue.add(
           'deliver',
           { webhookId, event, payload, attemptCount: attemptCount + 1 },
@@ -144,13 +169,16 @@ export class WebhookService {
         event,
         payload,
         httpStatus,
-        responseBody: responseBody ?? (err instanceof Error ? err.message : String(err)).slice(0, 2000),
+        responseBody:
+          responseBody ??
+          (err instanceof Error ? err.message : String(err)).slice(0, 2000),
         attemptCount,
         deliveredAt: null,
       });
       await this.deliveryRepo.save(delivery);
       if (attemptCount < MAX_ATTEMPTS) {
-        const delay = RETRY_DELAYS_MS[Math.min(attemptCount, RETRY_DELAYS_MS.length - 1)];
+        const delay =
+          RETRY_DELAYS_MS[Math.min(attemptCount, RETRY_DELAYS_MS.length - 1)];
         await this.queue.add(
           'deliver',
           { webhookId, event, payload, attemptCount: attemptCount + 1 },
@@ -163,13 +191,24 @@ export class WebhookService {
     }
   }
 
-  async retryDelivery(deliveryId: string, organizationId: string): Promise<void> {
+  async retryDelivery(
+    deliveryId: string,
+    organizationId: string,
+  ): Promise<void> {
     const delivery = await this.deliveryRepo.findOne({
       where: { id: deliveryId },
       relations: ['webhook'],
     });
-    if (!delivery?.webhook || delivery.webhook.organizationId !== organizationId) return;
+    if (
+      !delivery?.webhook ||
+      delivery.webhook.organizationId !== organizationId
+    )
+      return;
     const { webhookId, event, payload, attemptCount } = delivery;
-    await this.queue.add('deliver', { webhookId, event, payload, attemptCount: attemptCount + 1 }, { delay: 0 });
+    await this.queue.add(
+      'deliver',
+      { webhookId, event, payload, attemptCount: attemptCount + 1 },
+      { delay: 0 },
+    );
   }
 }

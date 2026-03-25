@@ -12,10 +12,7 @@ const ROUTE_TIMEOUT_MS = 30000;
 
 @Injectable()
 export class TimeoutInterceptor implements NestInterceptor {
-  intercept(
-    context: ExecutionContext,
-    next: CallHandler,
-  ): Observable<unknown> {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     return next.handle().pipe(
       timeout(ROUTE_TIMEOUT_MS),
       catchError((err) => {

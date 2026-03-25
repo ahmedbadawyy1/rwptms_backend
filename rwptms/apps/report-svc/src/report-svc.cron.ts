@@ -17,7 +17,8 @@ export class ReportSvcCron {
   private readonly bucket: string;
 
   constructor(
-    @InjectRepository(ReportExport) private readonly exportRepo: Repository<ReportExport>,
+    @InjectRepository(ReportExport)
+    private readonly exportRepo: Repository<ReportExport>,
     private readonly reportGenerator: ReportGeneratorService,
     private readonly kpiEvaluator: KpiEvaluatorService,
     private readonly config: ConfigService,
@@ -31,7 +32,8 @@ export class ReportSvcCron {
     const region = this.config.get<string>('AWS_REGION') ?? 'us-east-1';
     const accessKey = this.config.get<string>('MINIO_ACCESS_KEY') ?? '';
     const secretKey = this.config.get<string>('MINIO_SECRET_KEY') ?? '';
-    this.bucket = this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
+    this.bucket =
+      this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
     if (endpoint && accessKey && secretKey) {
       this.s3 = new S3Client({
         region,
@@ -64,11 +66,16 @@ export class ReportSvcCron {
       let users: { id: string }[] = [];
       try {
         const uRes = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
-            userId: org.id,
-            orgId: org.id,
-            limit: 500,
-          }).pipe(timeout(5000), catchError(() => of({ data: [] }))),
+          this.userClient
+            .send(NATS_PATTERNS.USER.LIST_USERS, {
+              userId: org.id,
+              orgId: org.id,
+              limit: 500,
+            })
+            .pipe(
+              timeout(5000),
+              catchError(() => of({ data: [] })),
+            ),
         );
         users = (uRes as { data?: { id: string }[] }).data ?? [];
       } catch {
@@ -76,7 +83,11 @@ export class ReportSvcCron {
       }
       for (const u of users) {
         try {
-          const report = await this.reportGenerator.generateDailyReport(u.id, org.id, dateStr);
+          const report = await this.reportGenerator.generateDailyReport(
+            u.id,
+            org.id,
+            dateStr,
+          );
           await this.kpiEvaluator.evaluateKpiThresholds(u.id, org.id, report);
         } catch {
           // skip failed user
@@ -103,12 +114,14 @@ export class ReportSvcCron {
     for (const org of orgs) {
       let tasks: { taskId: string; userId: string | null }[] = [];
       try {
-        tasks = await firstValueFrom(
-          this.taskClient.send(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS, { orgId: org.id }).pipe(
-            timeout(10000),
-            catchError(() => of([])),
-          ),
-        ) as { taskId: string; userId: string | null }[];
+        tasks = (await firstValueFrom(
+          this.taskClient
+            .send(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS, { orgId: org.id })
+            .pipe(
+              timeout(10000),
+              catchError(() => of([])),
+            ),
+        )) as { taskId: string; userId: string | null }[];
       } catch {
         continue;
       }

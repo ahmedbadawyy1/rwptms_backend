@@ -12,7 +12,11 @@ import {
 import { Type } from 'class-transformer';
 
 /** Allowed project status values when updating. */
-export const PROJECT_STATUS_VALUES = ['active', 'archived', 'completed'] as const;
+export const PROJECT_STATUS_VALUES = [
+  'active',
+  'archived',
+  'completed',
+] as const;
 export type ProjectStatusValue = (typeof PROJECT_STATUS_VALUES)[number];
 
 export class UpdateProjectDto {

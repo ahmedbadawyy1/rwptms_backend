@@ -26,4 +26,3 @@ export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
 
 export const IS_AGENT_REQUEST_KEY = 'isAgentRequest';
 export const IsAgentRequest = () => SetMetadata(IS_AGENT_REQUEST_KEY, true);
-

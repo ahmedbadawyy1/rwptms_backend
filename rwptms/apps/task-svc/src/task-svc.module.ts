@@ -4,7 +4,13 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { TaskSvcController } from './task-svc.controller';
 import { TaskSvcService } from './task-svc.service';
-import { Task, TaskComment, TaskDependency, TaskHistory, TaskAttachment } from './entities';
+import {
+  Task,
+  TaskComment,
+  TaskDependency,
+  TaskHistory,
+  TaskAttachment,
+} from './entities';
 import { TaskService } from './services/task.service';
 import { TaskStateMachineService } from './services/task-state-machine.service';
 
@@ -18,13 +24,25 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
         url:
           config.get<string>('TASKS_DB_URL') ??
           'postgresql://rwptms:rwptms_secret@localhost:5436/rwptms_tasks',
-        entities: [Task, TaskDependency, TaskComment, TaskAttachment, TaskHistory],
+        entities: [
+          Task,
+          TaskDependency,
+          TaskComment,
+          TaskAttachment,
+          TaskHistory,
+        ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
       }),
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Task, TaskComment, TaskDependency, TaskHistory, TaskAttachment]),
+    TypeOrmModule.forFeature([
+      Task,
+      TaskComment,
+      TaskDependency,
+      TaskHistory,
+      TaskAttachment,
+    ]),
   ],
   controllers: [TaskSvcController],
   providers: [
@@ -36,7 +54,11 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -45,7 +67,11 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

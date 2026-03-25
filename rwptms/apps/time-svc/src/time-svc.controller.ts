@@ -6,11 +6,7 @@ import { Repository, Not, IsNull, In } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import {
-  WorkSession,
-  WorkSessionBreak,
-  TaskSession,
-} from './entities';
+import { WorkSession, WorkSessionBreak, TaskSession } from './entities';
 import type { BreakType } from './entities/work-session-break.entity';
 import type { SessionStatus } from './entities/task-session.entity';
 import { TimezoneService } from './services/timezone.service';
@@ -26,11 +22,20 @@ type CheckinPayload = {
 
 type CheckoutPayload = { userId: string; orgId: string };
 
-type BreakStartPayload = { userId: string; orgId: string; breakType?: BreakType };
+type BreakStartPayload = {
+  userId: string;
+  orgId: string;
+  breakType?: BreakType;
+};
 
 type BreakEndPayload = { userId: string; orgId: string };
 
-type TaskTimerPayload = { userId: string; orgId: string; taskId: string; notes?: string | null };
+type TaskTimerPayload = {
+  userId: string;
+  orgId: string;
+  taskId: string;
+  notes?: string | null;
+};
 
 type ValidatePayload = { userId: string; orgId: string };
 
@@ -44,17 +49,24 @@ type CorrectPayload = {
   reason?: string;
 };
 
-type GetTimelinePayload = { userId: string; orgId: string; workSessionId: string };
-
+type GetTimelinePayload = {
+  userId: string;
+  orgId: string;
+  workSessionId?: string;
+  date?: string;
+};
 
 @Controller()
 export class TimeSvcController {
   private readonly logger = new Logger(TimeSvcController.name);
 
   constructor(
-    @InjectRepository(WorkSession) private readonly sessionRepo: Repository<WorkSession>,
-    @InjectRepository(WorkSessionBreak) private readonly breakRepo: Repository<WorkSessionBreak>,
-    @InjectRepository(TaskSession) private readonly taskSessionRepo: Repository<TaskSession>,
+    @InjectRepository(WorkSession)
+    private readonly sessionRepo: Repository<WorkSession>,
+    @InjectRepository(WorkSessionBreak)
+    private readonly breakRepo: Repository<WorkSessionBreak>,
+    @InjectRepository(TaskSession)
+    private readonly taskSessionRepo: Repository<TaskSession>,
     private readonly timezoneService: TimezoneService,
     private readonly sessionMetrics: SessionMetricsService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
@@ -72,21 +84,19 @@ export class TimeSvcController {
       const timezone = payload.timezone ?? 'UTC';
       const today = this.timezoneService.todayInTz(timezone);
 
-      const activeQb = this.sessionRepo
-        .createQueryBuilder('s')
-        .where('s.userId = :userId', { userId: payload.userId })
-        .andWhere('s.date = :today', { today })
-        .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] });
-      if (orgId) {
-        activeQb.andWhere('s.organizationId = :orgId', { orgId });
-      } else {
-        activeQb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
-      }
-      const activeSession = await activeQb.getOne();
-      if (activeSession) {
+      const openSession = await this.sessionRepo.findOne({
+        where: {
+          userId: payload.userId,
+          status: In(['active', 'on_break']),
+          checkedOutAt: IsNull(),
+        },
+        order: { checkedInAt: 'DESC' },
+      });
+      if (openSession) {
         throw new RpcException({
           code: 'ACTIVE_SESSION_EXISTS',
-          message: 'Already checked in for today. Check out first to start a new session.',
+          message:
+            'You already have an active work session. Check out before checking in again.',
         });
       }
 
@@ -110,10 +120,14 @@ export class TimeSvcController {
       return session;
     } catch (err) {
       if (err instanceof RpcException) throw err;
-      this.logger.error(`Checkin failed: ${err instanceof Error ? err.message : String(err)}`, err instanceof Error ? err.stack : undefined);
+      this.logger.error(
+        `Checkin failed: ${err instanceof Error ? err.message : String(err)}`,
+        err instanceof Error ? err.stack : undefined,
+      );
       throw new RpcException({
         code: 'SERVICE_UNAVAILABLE',
-        message: 'Check-in failed. Ensure time-svc database (rwptms_time) is running and reachable.',
+        message:
+          'Check-in failed. Ensure time-svc database (rwptms_time) is running and reachable.',
       });
     }
   }
@@ -125,27 +139,34 @@ export class TimeSvcController {
       const qb = this.sessionRepo
         .createQueryBuilder('s')
         .where('s.userId = :userId', { userId: payload.userId })
-        .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] })
+        .andWhere('s.status IN (:...statuses)', {
+          statuses: ['active', 'on_break'],
+        })
         .orderBy('s.checkedInAt', 'DESC')
         .take(1);
       if (orgId) {
         qb.andWhere('s.organizationId = :orgId', { orgId });
       } else {
-        qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+        qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+          empty: '',
+        });
       }
       let session = await qb.getOne();
       if (!session) {
         session = await this.sessionRepo
           .createQueryBuilder('s')
           .where('s.userId = :userId', { userId: payload.userId })
-          .andWhere('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] })
+          .andWhere('s.status IN (:...statuses)', {
+            statuses: ['active', 'on_break'],
+          })
           .orderBy('s.checkedInAt', 'DESC')
           .getOne();
       }
       if (!session) {
         throw new RpcException({
           code: 'NOT_FOUND',
-          message: 'No active work session found. Check in first, or you may already be checked out.',
+          message:
+            'No active work session found. Check in first, or you may already be checked out.',
         });
       }
 
@@ -155,17 +176,24 @@ export class TimeSvcController {
         status: 'completed',
       });
 
-      const totalSecs = Math.floor((checkedOutAt.getTime() - new Date(session.checkedInAt).getTime()) / 1000);
+      const totalSecs = Math.floor(
+        (checkedOutAt.getTime() - new Date(session.checkedInAt).getTime()) /
+          1000,
+      );
       const breakSecs = await this.sessionMetrics.sumBreakDuration(session.id);
 
       let activeSecs = 0;
       let idleSecs = 0;
       try {
         const metrics = await firstValueFrom(
-          this.agentClient.send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS, { workSessionId: session.id }).pipe(
-            timeout(5000),
-            catchError(() => of({ activeSecs: 0, idleSecs: 0 })),
-          ),
+          this.agentClient
+            .send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS, {
+              workSessionId: session.id,
+            })
+            .pipe(
+              timeout(5000),
+              catchError(() => of({ activeSecs: 0, idleSecs: 0 })),
+            ),
         );
         activeSecs = metrics?.activeSecs ?? 0;
         idleSecs = metrics?.idleSecs ?? 0;
@@ -184,17 +212,23 @@ export class TimeSvcController {
         totalSecs,
         activeSecs,
         idleSecs,
-        productivityPct: productivityPct != null ? String(productivityPct) : null,
+        productivityPct:
+          productivityPct != null ? String(productivityPct) : null,
       });
 
       const openTaskSessions = await this.taskSessionRepo.find({
         where: { userId: payload.userId, status: 'active' as SessionStatus },
       });
       for (const ts of openTaskSessions) {
-        this.emit('time.close_open_sessions', { taskId: ts.taskId, userId: payload.userId });
+        this.emit('time.close_open_sessions', {
+          taskId: ts.taskId,
+          userId: payload.userId,
+        });
       }
 
-      const updated = await this.sessionRepo.findOne({ where: { id: session.id } });
+      const updated = await this.sessionRepo.findOne({
+        where: { id: session.id },
+      });
       this.emit('employee.checked_out', {
         userId: payload.userId,
         orgId: payload.orgId,
@@ -208,10 +242,14 @@ export class TimeSvcController {
       return updated;
     } catch (err) {
       if (err instanceof RpcException) throw err;
-      this.logger.error(`Checkout failed: ${err instanceof Error ? err.message : String(err)}`, err instanceof Error ? err.stack : undefined);
+      this.logger.error(
+        `Checkout failed: ${err instanceof Error ? err.message : String(err)}`,
+        err instanceof Error ? err.stack : undefined,
+      );
       throw new RpcException({
         code: 'SERVICE_UNAVAILABLE',
-        message: 'Check-out failed. Ensure time-svc database is running and reachable.',
+        message:
+          'Check-out failed. Ensure time-svc database is running and reachable.',
       });
     }
   }
@@ -224,7 +262,10 @@ export class TimeSvcController {
       order: { checkedInAt: 'DESC' },
     });
     if (!session) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'No active work session' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'No active work session',
+      });
     }
 
     await this.sessionRepo.update(session.id, { status: 'on_break' });
@@ -253,14 +294,20 @@ export class TimeSvcController {
       order: { checkedInAt: 'DESC' },
     });
     if (!session) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'No work session on break' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'No work session on break',
+      });
     }
 
     const openBreak = await this.breakRepo.findOne({
       where: { workSessionId: session.id, endedAt: IsNull() },
     });
     if (!openBreak) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'No open break to end' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'No open break to end',
+      });
     }
 
     const endedAt = new Date();
@@ -275,7 +322,9 @@ export class TimeSvcController {
       orgId: payload.orgId,
       status: 'active',
     });
-    return this.breakRepo.findOne({ where: { id: openBreak.id } });
+    const br = await this.breakRepo.findOne({ where: { id: openBreak.id } });
+    const sess = await this.sessionRepo.findOne({ where: { id: session.id } });
+    return { session: sess, break: br };
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.START_TASK_TIMER)
@@ -293,7 +342,8 @@ export class TimeSvcController {
       if (!workSession) {
         throw new RpcException({
           code: 'VALIDATION_ERROR',
-          message: 'Work session must be active (not on break, not completed). Check in first.',
+          message:
+            'Work session must be active (not on break, not completed). Check in first.',
         });
       }
 
@@ -308,7 +358,8 @@ export class TimeSvcController {
         await this.taskSessionRepo.update(existingActive.id, {
           status: 'paused',
           pausedAt: now,
-          accumulatedSecs: (existingActive.accumulatedSecs ?? 0) + Math.max(0, segment),
+          accumulatedSecs:
+            (existingActive.accumulatedSecs ?? 0) + Math.max(0, segment),
         });
       }
 
@@ -331,10 +382,13 @@ export class TimeSvcController {
       return taskSession;
     } catch (err) {
       if (err instanceof RpcException) throw err;
-      this.logger.warn(`START_TASK_TIMER failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `START_TASK_TIMER failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw new RpcException({
         code: 'INTERNAL_ERROR',
-        message: err instanceof Error ? err.message : 'Failed to start task timer',
+        message:
+          err instanceof Error ? err.message : 'Failed to start task timer',
       });
     }
   }
@@ -342,10 +396,17 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.PAUSE_TASK_TIMER)
   async pauseTaskTimer(@Payload() payload: TaskTimerPayload) {
     const active = await this.taskSessionRepo.findOne({
-      where: { userId: payload.userId, taskId: payload.taskId, status: 'active' },
+      where: {
+        userId: payload.userId,
+        taskId: payload.taskId,
+        status: 'active',
+      },
     });
     if (!active) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'No active task session' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'No active task session',
+      });
     }
     const now = new Date();
     const segment = Math.floor(
@@ -362,10 +423,17 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.RESUME_TASK_TIMER)
   async resumeTaskTimer(@Payload() payload: TaskTimerPayload) {
     const paused = await this.taskSessionRepo.findOne({
-      where: { userId: payload.userId, taskId: payload.taskId, status: 'paused' },
+      where: {
+        userId: payload.userId,
+        taskId: payload.taskId,
+        status: 'paused',
+      },
     });
     if (!paused) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'No paused task session' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'No paused task session',
+      });
     }
     await this.taskSessionRepo.update(paused.id, {
       status: 'active',
@@ -379,23 +447,40 @@ export class TimeSvcController {
   async stopTaskTimer(@Payload() payload: TaskTimerPayload) {
     const byTask = payload.taskId && payload.taskId.trim() !== '';
     const activeWhere = byTask
-      ? { userId: payload.userId, taskId: payload.taskId, status: 'active' as SessionStatus }
+      ? {
+          userId: payload.userId,
+          taskId: payload.taskId,
+          status: 'active' as SessionStatus,
+        }
       : { userId: payload.userId, status: 'active' as SessionStatus };
     const pausedWhere = byTask
-      ? { userId: payload.userId, taskId: payload.taskId, status: 'paused' as SessionStatus }
+      ? {
+          userId: payload.userId,
+          taskId: payload.taskId,
+          status: 'paused' as SessionStatus,
+        }
       : { userId: payload.userId, status: 'paused' as SessionStatus };
     const active = await this.taskSessionRepo.findOne({ where: activeWhere });
     if (!active) {
       const paused = await this.taskSessionRepo.findOne({ where: pausedWhere });
       if (paused) {
         const now = new Date();
-        const durationSecs = this.sessionMetrics.computeTaskSessionDuration(paused, now);
-        const updatePayload: { status: SessionStatus; endedAt: Date; durationSecs: number; notes?: string } = {
+        const durationSecs = this.sessionMetrics.computeTaskSessionDuration(
+          paused,
+          now,
+        );
+        const updatePayload: {
+          status: SessionStatus;
+          endedAt: Date;
+          durationSecs: number;
+          notes?: string;
+        } = {
           status: 'ended',
           endedAt: now,
           durationSecs,
         };
-        if (payload.notes != null && payload.notes !== '') updatePayload.notes = payload.notes;
+        if (payload.notes != null && payload.notes !== '')
+          updatePayload.notes = payload.notes;
         await this.taskSessionRepo.update(paused.id, updatePayload);
         this.emit('time.task_session_ended', {
           taskId: paused.taskId,
@@ -406,17 +491,29 @@ export class TimeSvcController {
         });
         return this.taskSessionRepo.findOne({ where: { id: paused.id } });
       }
-      throw new RpcException({ code: 'NOT_FOUND', message: 'No active or paused task session' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'No active or paused task session',
+      });
     }
 
     const now = new Date();
-    const durationSecs = this.sessionMetrics.computeTaskSessionDuration(active, now);
-    const updatePayload: { status: SessionStatus; endedAt: Date; durationSecs: number; notes?: string } = {
+    const durationSecs = this.sessionMetrics.computeTaskSessionDuration(
+      active,
+      now,
+    );
+    const updatePayload: {
+      status: SessionStatus;
+      endedAt: Date;
+      durationSecs: number;
+      notes?: string;
+    } = {
       status: 'ended',
       endedAt: now,
       durationSecs,
     };
-    if (payload.notes != null && payload.notes !== '') updatePayload.notes = payload.notes;
+    if (payload.notes != null && payload.notes !== '')
+      updatePayload.notes = payload.notes;
     await this.taskSessionRepo.update(active.id, updatePayload);
     this.emit('time.task_session_ended', {
       taskId: active.taskId,
@@ -455,26 +552,40 @@ export class TimeSvcController {
       where: { id: payload.workSessionId },
     });
     if (!session) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Work session not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Work session not found',
+      });
     }
 
     const updates: Partial<WorkSession> = {};
-    if (payload.checkedInAt != null) updates.checkedInAt = new Date(payload.checkedInAt);
-    if (payload.checkedOutAt != null) updates.checkedOutAt = new Date(payload.checkedOutAt);
+    if (payload.checkedInAt != null)
+      updates.checkedInAt = new Date(payload.checkedInAt);
+    if (payload.checkedOutAt != null)
+      updates.checkedOutAt = new Date(payload.checkedOutAt);
     if (Object.keys(updates).length > 0) {
       await this.sessionRepo.update(payload.workSessionId, updates);
     }
-    const updated = await this.sessionRepo.findOne({ where: { id: payload.workSessionId } });
+    const updated = await this.sessionRepo.findOne({
+      where: { id: payload.workSessionId },
+    });
     if (updated?.checkedOutAt && updated.checkedInAt) {
       const totalSecs = Math.floor(
-        (new Date(updated.checkedOutAt).getTime() - new Date(updated.checkedInAt).getTime()) / 1000,
+        (new Date(updated.checkedOutAt).getTime() -
+          new Date(updated.checkedInAt).getTime()) /
+          1000,
       );
-      const breakSecs = await this.sessionMetrics.sumBreakDuration(payload.workSessionId);
+      const breakSecs = await this.sessionMetrics.sumBreakDuration(
+        payload.workSessionId,
+      );
       const pct =
         updated.activeSecs != null &&
         updated.idleSecs != null &&
         updated.activeSecs + updated.idleSecs > 0
-          ? this.sessionMetrics.computeProductivityPct(updated.activeSecs, updated.idleSecs)
+          ? this.sessionMetrics.computeProductivityPct(
+              updated.activeSecs,
+              updated.idleSecs,
+            )
           : null;
       await this.sessionRepo.update(payload.workSessionId, {
         totalSecs,
@@ -493,12 +604,40 @@ export class TimeSvcController {
 
   @MessagePattern(NATS_PATTERNS.TIME.GET_TIMELINE)
   async getTimeline(@Payload() payload: GetTimelinePayload) {
-    const session = await this.sessionRepo.findOne({
-      where: { id: payload.workSessionId },
-      relations: ['breaks'],
-    });
+    let session: WorkSession | null = null;
+    const wid = payload.workSessionId?.trim();
+    const d = payload.date?.trim();
+    if (wid) {
+      session = await this.sessionRepo.findOne({
+        where: { id: wid },
+        relations: ['breaks'],
+      });
+    } else if (d) {
+      const orgId = payload.orgId ?? '';
+      const qb = this.sessionRepo
+        .createQueryBuilder('s')
+        .leftJoinAndSelect('s.breaks', 'breaks')
+        .where('s.userId = :userId', { userId: payload.userId })
+        .andWhere('s.date = :date', { date: d })
+        .orderBy('s.checkedInAt', 'DESC');
+      if (orgId) {
+        qb.andWhere('s.organizationId = :orgId', { orgId });
+      } else {
+        qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+          empty: '',
+        });
+      }
+      session = await qb.getOne();
+    }
     if (!session) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Work session not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message:
+          'Work session not found. Pass workSessionId or date (YYYY-MM-DD).',
+      });
+    }
+    if (session.userId !== payload.userId) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
 
     const taskSessions = await this.taskSessionRepo
@@ -507,7 +646,12 @@ export class TimeSvcController {
       .andWhere('DATE(ts.started_at) = :date', { date: session.date })
       .getMany();
 
-    const items: Array<{ type: string; start: Date; end?: Date; data: unknown }> = [];
+    const items: Array<{
+      type: string;
+      start: Date;
+      end?: Date;
+      data: unknown;
+    }> = [];
     items.push({
       type: 'work_session',
       start: session.checkedInAt,
@@ -531,10 +675,37 @@ export class TimeSvcController {
       });
     }
     items.sort(
-      (a, b) =>
-        new Date(a.start).getTime() - new Date(b.start).getTime(),
+      (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
     );
     return { workSession: session, items };
+  }
+
+  /** Open work session (checked in, not checked out). No org filter — used by manager dashboard; matches portal check-in even when `organization_id` is empty. */
+  @MessagePattern(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY)
+  async getActiveWorkSessionToday(
+    @Payload() payload: { userId: string; date?: string },
+  ) {
+    const qb = this.sessionRepo
+      .createQueryBuilder('s')
+      .where('s.userId = :userId', { userId: payload.userId })
+      .andWhere('s.status IN (:...st)', { st: ['active', 'on_break'] })
+      .andWhere('s.checkedOutAt IS NULL')
+      .orderBy('s.checkedInAt', 'DESC')
+      .take(1);
+    if (payload.date?.trim()) {
+      qb.andWhere('s.date = :date', { date: payload.date.trim() });
+    }
+    const session = await qb.getOne();
+    return session
+      ? {
+          id: session.id,
+          userId: session.userId,
+          organizationId: session.organizationId,
+          status: session.status,
+          checkedInAt: session.checkedInAt,
+          date: session.date,
+        }
+      : null;
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.GET_SESSIONS)
@@ -556,7 +727,9 @@ export class TimeSvcController {
     if (orgId) {
       qb.andWhere('s.organizationId = :orgId', { orgId });
     } else {
-      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+        empty: '',
+      });
     }
     if (payload.from) {
       qb.andWhere('s.date >= :from', { from: payload.from });
@@ -571,12 +744,16 @@ export class TimeSvcController {
       limit = Math.max(limit, 20);
     }
     qb.skip((page - 1) * limit).take(limit);
-    const [sessions, total] = await qb.leftJoinAndSelect('s.breaks', 'breaks').getManyAndCount();
+    const [sessions, total] = await qb
+      .leftJoinAndSelect('s.breaks', 'breaks')
+      .getManyAndCount();
     return { data: sessions, total, page, limit };
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.SUMMARY_TODAY)
-  async summaryToday(@Payload() payload: { userId: string; orgId?: string; timezone?: string }) {
+  async summaryToday(
+    @Payload() payload: { userId: string; orgId?: string; timezone?: string },
+  ) {
     const orgId = payload.orgId ?? '';
     const today = this.timezoneService.todayInTz(payload.timezone ?? 'UTC');
     const qb = this.sessionRepo
@@ -586,7 +763,9 @@ export class TimeSvcController {
     if (orgId) {
       qb.andWhere('s.organizationId = :orgId', { orgId });
     } else {
-      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+        empty: '',
+      });
     }
     const sessions = await qb.getMany();
     let totalSecs = 0;
@@ -636,11 +815,15 @@ export class TimeSvcController {
     if (orgId) {
       qb.andWhere('s.organizationId = :orgId', { orgId });
     } else {
-      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', { empty: '' });
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+        empty: '',
+      });
     }
     if (payload.date) qb.andWhere('s.date = :date', { date: payload.date });
-    if (payload.startDate) qb.andWhere('s.date >= :startDate', { startDate: payload.startDate });
-    if (payload.endDate) qb.andWhere('s.date <= :endDate', { endDate: payload.endDate });
+    if (payload.startDate)
+      qb.andWhere('s.date >= :startDate', { startDate: payload.startDate });
+    if (payload.endDate)
+      qb.andWhere('s.date <= :endDate', { endDate: payload.endDate });
     qb.orderBy('b.startedAt', 'DESC');
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.min(100, Math.max(1, payload.limit ?? 50));
@@ -653,7 +836,7 @@ export class TimeSvcController {
       startedAt: b.startedAt,
       endedAt: b.endedAt,
       durationSecs: b.durationSecs,
-      date: (b.workSession as WorkSession).date,
+      date: b.workSession.date,
     }));
     return { data: breaks, total, page, limit };
   }
@@ -669,7 +852,11 @@ export class TimeSvcController {
     });
     for (const p of paused) {
       const durationSecs = this.sessionMetrics.computeTaskSessionDuration(p);
-      await this.taskSessionRepo.update(p.id, { status: 'ended', endedAt: new Date(), durationSecs });
+      await this.taskSessionRepo.update(p.id, {
+        status: 'ended',
+        endedAt: new Date(),
+        durationSecs,
+      });
     }
   }
 
@@ -684,7 +871,11 @@ export class TimeSvcController {
     });
     for (const p of paused) {
       const durationSecs = this.sessionMetrics.computeTaskSessionDuration(p);
-      await this.taskSessionRepo.update(p.id, { status: 'ended', endedAt: new Date(), durationSecs });
+      await this.taskSessionRepo.update(p.id, {
+        status: 'ended',
+        endedAt: new Date(),
+        durationSecs,
+      });
     }
   }
 }

@@ -27,7 +27,9 @@ import { EventsController } from './events.controller';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],

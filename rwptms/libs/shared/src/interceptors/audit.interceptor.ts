@@ -21,10 +21,7 @@ export class AuditInterceptor implements NestInterceptor {
     private readonly adminClient: ClientProxy | null,
   ) {}
 
-  intercept(
-    context: ExecutionContext,
-    next: CallHandler,
-  ): Observable<unknown> {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest<{
       method?: string;
       path?: string;
@@ -63,7 +60,9 @@ export class AuditInterceptor implements NestInterceptor {
     err: unknown,
   ): void {
     if (!this.adminClient) return;
-    const response = context.switchToHttp().getResponse<{ statusCode?: number }>();
+    const response = context
+      .switchToHttp()
+      .getResponse<{ statusCode?: number }>();
     const statusCode = response?.statusCode ?? 500;
     const payload = {
       userId: request.user?.userId ?? null,
@@ -71,7 +70,8 @@ export class AuditInterceptor implements NestInterceptor {
       method: request.method,
       path: request.path,
       statusCode,
-      ip: request.ip ?? (request.headers?.['x-forwarded-for'] as string) ?? null,
+      ip:
+        request.ip ?? (request.headers?.['x-forwarded-for'] as string) ?? null,
       requestId: request.requestId ?? null,
       timestamp: new Date().toISOString(),
     };

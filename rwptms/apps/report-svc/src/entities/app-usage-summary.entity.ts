@@ -27,7 +27,13 @@ export class AppUsageSummary {
   @Column({ name: 'total_secs', type: 'int', default: 0 })
   totalSecs!: number;
 
-  @Column({ name: 'pct_of_day', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'pct_of_day',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   pctOfDay!: string | null;
 
   @Column({ name: 'generated_at', type: 'timestamptz' })

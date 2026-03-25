@@ -33,15 +33,39 @@ type CreatePayload = {
 
 type UpdatePayload = CreatePayload & { id: string };
 
-type ChangeStatusPayload = { userId: string; orgId: string; id: string; status: TaskStatus; role?: string };
+type ChangeStatusPayload = {
+  userId: string;
+  orgId: string;
+  id: string;
+  status: TaskStatus;
+  role?: string;
+};
 
-type ReorderPayload = { userId: string; orgId: string; id: string; columnId: string; position: number };
+type ReorderPayload = {
+  userId: string;
+  orgId: string;
+  id: string;
+  columnId: string;
+  position: number;
+};
 
-type IdPayload = { userId: string; orgId: string; id?: string; taskId?: string };
+type IdPayload = {
+  userId: string;
+  orgId: string;
+  id?: string;
+  taskId?: string;
+};
 
 type CommentPayload = IdPayload & { content?: string; commentId?: string };
 
-type AttachmentPayload = IdPayload & { url?: string; filename?: string; fileName?: string; fileSize?: number; fileType?: string; storagePath?: string };
+type AttachmentPayload = IdPayload & {
+  url?: string;
+  filename?: string;
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  storagePath?: string;
+};
 
 type DependencyPayload = IdPayload & { dependsOnId?: string; depId?: string };
 
@@ -49,10 +73,14 @@ type DependencyPayload = IdPayload & { dependsOnId?: string; depId?: string };
 export class TaskSvcController {
   constructor(
     @InjectRepository(Task) private readonly taskRepo: Repository<Task>,
-    @InjectRepository(TaskComment) private readonly commentRepo: Repository<TaskComment>,
-    @InjectRepository(TaskDependency) private readonly depRepo: Repository<TaskDependency>,
-    @InjectRepository(TaskHistory) private readonly historyRepo: Repository<TaskHistory>,
-    @InjectRepository(TaskAttachment) private readonly attachmentRepo: Repository<TaskAttachment>,
+    @InjectRepository(TaskComment)
+    private readonly commentRepo: Repository<TaskComment>,
+    @InjectRepository(TaskDependency)
+    private readonly depRepo: Repository<TaskDependency>,
+    @InjectRepository(TaskHistory)
+    private readonly historyRepo: Repository<TaskHistory>,
+    @InjectRepository(TaskAttachment)
+    private readonly attachmentRepo: Repository<TaskAttachment>,
     private readonly dataSource: DataSource,
     private readonly taskService: TaskService,
     private readonly stateMachine: TaskStateMachineService,
@@ -79,9 +107,16 @@ export class TaskSvcController {
     },
   ) {
     if (!payload.projectId) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'projectId is required' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'projectId is required',
+      });
     }
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, payload.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+    );
 
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
@@ -94,10 +129,15 @@ export class TaskSvcController {
 
     if (payload.assigneeId !== undefined) {
       if (payload.assigneeId === '') qb.andWhere('t.assignee_id IS NULL');
-      else qb.andWhere('t.assignee_id = :assigneeId', { assigneeId: payload.assigneeId });
+      else
+        qb.andWhere('t.assignee_id = :assigneeId', {
+          assigneeId: payload.assigneeId,
+        });
     }
-    if (payload.status) qb.andWhere('t.status = :status', { status: payload.status });
-    if (payload.priority) qb.andWhere('t.priority = :priority', { priority: payload.priority });
+    if (payload.status)
+      qb.andWhere('t.status = :status', { status: payload.status });
+    if (payload.priority)
+      qb.andWhere('t.priority = :priority', { priority: payload.priority });
 
     const [tasks, total] = await qb
       .orderBy('t.column_id')
@@ -114,7 +154,11 @@ export class TaskSvcController {
 
   @MessagePattern(NATS_PATTERNS.TASK.CREATE)
   async create(@Payload() payload: CreatePayload) {
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, payload.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+    );
 
     const status = await this.taskService.resolveStatusFromColumnId(
       payload.projectId,
@@ -140,9 +184,14 @@ export class TaskSvcController {
         assigneeId: payload.assigneeId ?? null,
         createdBy: payload.userId,
         status,
-        priority: (payload.priority as 'critical' | 'high' | 'medium' | 'low') ?? 'medium',
+        priority:
+          (payload.priority as 'critical' | 'high' | 'medium' | 'low') ??
+          'medium',
         dueDate: payload.dueDate ?? null,
-        estimatedHours: payload.estimatedHours != null ? String(payload.estimatedHours) : null,
+        estimatedHours:
+          payload.estimatedHours != null
+            ? String(payload.estimatedHours)
+            : null,
         actualHours: '0',
         position,
         tags: payload.tags ?? [],
@@ -151,7 +200,13 @@ export class TaskSvcController {
       }),
     );
 
-    await this.taskService.recordHistory(task.id, payload.userId, 'status', null, status);
+    await this.taskService.recordHistory(
+      task.id,
+      payload.userId,
+      'status',
+      null,
+      status,
+    );
     this.emit('task.created', {
       taskId: task.id,
       projectId: task.projectId,
@@ -163,14 +218,29 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_BY_ID)
-  async getById(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async getById(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     const task = await this.taskService.findOneOrThrow(payload.id);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     const [comments, attachments, history, dependencies] = await Promise.all([
-      this.commentRepo.find({ where: { taskId: payload.id }, order: { createdAt: 'ASC' } }),
-      this.attachmentRepo.find({ where: { taskId: payload.id }, order: { createdAt: 'ASC' } }),
-      this.historyRepo.find({ where: { taskId: payload.id }, order: { changedAt: 'DESC' } }),
+      this.commentRepo.find({
+        where: { taskId: payload.id },
+        order: { createdAt: 'ASC' },
+      }),
+      this.attachmentRepo.find({
+        where: { taskId: payload.id },
+        order: { createdAt: 'ASC' },
+      }),
+      this.historyRepo.find({
+        where: { taskId: payload.id },
+        order: { changedAt: 'DESC' },
+      }),
       this.depRepo.find({ where: { taskId: payload.id } }),
     ]);
 
@@ -186,7 +256,11 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.UPDATE)
   async update(@Payload() payload: UpdatePayload) {
     const task = await this.taskService.findOneOrThrow(payload.id);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     const updates: Partial<Task> = {};
     const fields: Array<[keyof Task, string]> = [
@@ -204,7 +278,14 @@ export class TaskSvcController {
       const val = (payload as Record<string, unknown>)[payloadKey];
       if (val === undefined) continue;
       const oldVal = task[entityKey];
-      const newVal = entityKey === 'estimatedHours' && val != null ? String(val) : entityKey === 'tags' ? (Array.isArray(val) ? val : task.tags) : val;
+      const newVal =
+        entityKey === 'estimatedHours' && val != null
+          ? String(val)
+          : entityKey === 'tags'
+            ? Array.isArray(val)
+              ? val
+              : task.tags
+            : val;
       if (oldVal === newVal) continue;
       (updates as Record<string, unknown>)[entityKey] = newVal;
       await this.taskService.recordHistory(
@@ -236,12 +317,22 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.CHANGE_STATUS)
   async changeStatus(@Payload() payload: ChangeStatusPayload) {
     const task = await this.taskService.findOneOrThrow(payload.id);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
-    const from = task.status as TaskStatus;
-    const to = payload.status as TaskStatus;
+    const from = task.status;
+    const to = payload.status;
 
-    this.stateMachine.validateTransition(from, to, payload.role, payload.userId, task);
+    this.stateMachine.validateTransition(
+      from,
+      to,
+      payload.role,
+      payload.userId,
+      task,
+    );
 
     await this.dataSource.transaction(async (manager) => {
       const taskRepo = manager.getRepository(Task);
@@ -273,7 +364,12 @@ export class TaskSvcController {
       });
 
       const event = this.statusToEvent(from, to);
-      if (event) this.emit(event, { taskId: payload.id, userId: payload.userId, projectId: task.projectId });
+      if (event)
+        this.emit(event, {
+          taskId: payload.id,
+          userId: payload.userId,
+          projectId: task.projectId,
+        });
     });
 
     return this.taskService.findOneOrThrow(payload.id);
@@ -292,7 +388,11 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.REORDER)
   async reorder(@Payload() payload: ReorderPayload) {
     const task = await this.taskService.findOneOrThrow(payload.id);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     let eventToEmit: string | null = null;
 
@@ -329,11 +429,16 @@ export class TaskSvcController {
         for (let i = current.position + 1; i < oldColTasks.length; i++) {
           await repo.update(oldColTasks[i].id, { position: i - 1 });
         }
-        const toShift = newColTasks.filter((t) => t.position >= targetPosition).sort((a, b) => b.position - a.position);
+        const toShift = newColTasks
+          .filter((t) => t.position >= targetPosition)
+          .sort((a, b) => b.position - a.position);
         for (const t of toShift) {
           await repo.update(t.id, { position: t.position + 1 });
         }
-        await repo.update(payload.id, { columnId: payload.columnId, position: targetPosition });
+        await repo.update(payload.id, {
+          columnId: payload.columnId,
+          position: targetPosition,
+        });
 
         const newStatus = await this.taskService.resolveStatusFromColumnId(
           task.projectId,
@@ -342,7 +447,8 @@ export class TaskSvcController {
           payload.orgId,
         );
         const updatePayload: Partial<Task> = { status: newStatus };
-        if (newStatus === 'done') (updatePayload as Task).completedAt = new Date();
+        if (newStatus === 'done')
+          (updatePayload as Task).completedAt = new Date();
         await repo.update(payload.id, updatePayload);
 
         const historyRepo = manager.getRepository(TaskHistory);
@@ -353,7 +459,7 @@ export class TaskSvcController {
           oldValue: current.status,
           newValue: newStatus,
         });
-        eventToEmit = this.statusToEvent(current.status as TaskStatus, newStatus);
+        eventToEmit = this.statusToEvent(current.status, newStatus);
       }
     });
 
@@ -372,9 +478,17 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.ARCHIVE)
   async archive(@Payload() payload: IdPayload) {
     const id = payload.id ?? payload.taskId;
-    if (!id) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id required' });
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id required',
+      });
     const task = await this.taskService.findOneOrThrow(id);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     await this.taskRepo.update(id, { isArchived: true });
     this.emit('time.close_open_sessions', { taskId: id });
@@ -384,12 +498,24 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.ADD_COMMENT)
   async addComment(@Payload() payload: CommentPayload) {
     const taskId = payload.taskId ?? payload.id;
-    if (!taskId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id required' });
+    if (!taskId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     const content = payload.content?.trim();
-    if (!content) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Content required' });
+    if (!content)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Content required',
+      });
     const comment = await this.commentRepo.save(
       this.commentRepo.create({
         taskId,
@@ -397,7 +523,11 @@ export class TaskSvcController {
         content,
       }),
     );
-    this.emit('task.comment_added', { taskId, commentId: comment.id, userId: payload.userId });
+    this.emit('task.comment_added', {
+      taskId,
+      commentId: comment.id,
+      userId: payload.userId,
+    });
     return comment;
   }
 
@@ -405,15 +535,36 @@ export class TaskSvcController {
   async updateComment(@Payload() payload: CommentPayload) {
     const taskId = payload.taskId ?? payload.id;
     const commentId = payload.commentId;
-    if (!taskId || !commentId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and comment id required' });
-    if (!payload.content) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Content required' });
+    if (!taskId || !commentId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and comment id required',
+      });
+    if (!payload.content)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Content required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
-    const comment = await this.commentRepo.findOne({ where: { id: commentId, taskId } });
-    if (!comment) throw new RpcException({ code: 'NOT_FOUND', message: 'Comment not found' });
+    const comment = await this.commentRepo.findOne({
+      where: { id: commentId, taskId },
+    });
+    if (!comment)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Comment not found',
+      });
     if (comment.userId !== payload.userId) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Only the comment author can edit' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only the comment author can edit',
+      });
     }
     comment.content = payload.content.trim();
     comment.isEdited = true;
@@ -422,19 +573,41 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.DELETE_COMMENT)
-  async deleteComment(@Payload() payload: DependencyPayload & { commentId?: string; role?: string }) {
+  async deleteComment(
+    @Payload()
+    payload: DependencyPayload & { commentId?: string; role?: string },
+  ) {
     const taskId = payload.taskId ?? payload.id;
     const commentId = payload.commentId ?? payload.depId;
-    if (!taskId || !commentId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and comment id required' });
+    if (!taskId || !commentId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and comment id required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
-    const comment = await this.commentRepo.findOne({ where: { id: commentId, taskId } });
-    if (!comment) throw new RpcException({ code: 'NOT_FOUND', message: 'Comment not found' });
+    const comment = await this.commentRepo.findOne({
+      where: { id: commentId, taskId },
+    });
+    if (!comment)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Comment not found',
+      });
     const isOwner = comment.userId === payload.userId;
-    const isManager = payload.role != null && ['manager', 'org_admin', 'super_admin'].includes(String(payload.role));
+    const isManager =
+      payload.role != null &&
+      ['manager', 'org_admin', 'super_admin'].includes(String(payload.role));
     if (!isOwner && !isManager) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Only author or manager can delete comment' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only author or manager can delete comment',
+      });
     }
     await this.commentRepo.remove(comment);
     return { success: true };
@@ -443,9 +616,17 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.UPLOAD_ATTACHMENT)
   async uploadAttachment(@Payload() payload: AttachmentPayload) {
     const taskId = payload.taskId ?? payload.id;
-    if (!taskId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id required' });
+    if (!taskId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     const fileName = payload.fileName ?? payload.filename ?? 'file';
     const storagePath = payload.storagePath ?? payload.url ?? '';
@@ -469,25 +650,55 @@ export class TaskSvcController {
   async getAttachment(@Payload() payload: IdPayload & { attachId?: string }) {
     const taskId = payload.taskId ?? payload.id;
     const attachId = payload.attachId;
-    if (!taskId || !attachId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and attachId required' });
+    if (!taskId || !attachId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and attachId required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
-    const attachment = await this.attachmentRepo.findOne({ where: { id: attachId, taskId } });
-    if (!attachment) throw new RpcException({ code: 'NOT_FOUND', message: 'Attachment not found' });
+    const attachment = await this.attachmentRepo.findOne({
+      where: { id: attachId, taskId },
+    });
+    if (!attachment)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Attachment not found',
+      });
     return attachment;
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.DELETE_ATTACHMENT)
-  async deleteAttachment(@Payload() payload: IdPayload & { attachId?: string }) {
+  async deleteAttachment(
+    @Payload() payload: IdPayload & { attachId?: string },
+  ) {
     const taskId = payload.taskId ?? payload.id;
     const attachId = payload.attachId;
-    if (!taskId || !attachId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and attachId required' });
+    if (!taskId || !attachId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and attachId required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
-    const attachment = await this.attachmentRepo.findOne({ where: { id: attachId, taskId } });
-    if (!attachment) throw new RpcException({ code: 'NOT_FOUND', message: 'Attachment not found' });
+    const attachment = await this.attachmentRepo.findOne({
+      where: { id: attachId, taskId },
+    });
+    if (!attachment)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Attachment not found',
+      });
     await this.attachmentRepo.remove(attachment);
     return { success: true };
   }
@@ -495,9 +706,17 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.GET_HISTORY)
   async getHistory(@Payload() payload: IdPayload) {
     const taskId = payload.taskId ?? payload.id;
-    if (!taskId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id required' });
+    if (!taskId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     return this.historyRepo.find({
       where: { taskId },
@@ -509,22 +728,54 @@ export class TaskSvcController {
   async addDependency(@Payload() payload: DependencyPayload) {
     const taskId = payload.taskId ?? payload.id;
     const dependsOnId = payload.dependsOnId;
-    if (!taskId || !dependsOnId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and dependsOnId required' });
-    if (taskId === dependsOnId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task cannot depend on itself' });
+    if (!taskId || !dependsOnId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and dependsOnId required',
+      });
+    if (taskId === dependsOnId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task cannot depend on itself',
+      });
 
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
     const other = await this.taskRepo.findOne({ where: { id: dependsOnId } });
-    if (!other) throw new RpcException({ code: 'NOT_FOUND', message: 'Depends-on task not found' });
-    if (other.projectId !== task.projectId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Dependency must be in same project' });
+    if (!other)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Depends-on task not found',
+      });
+    if (other.projectId !== task.projectId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Dependency must be in same project',
+      });
 
     const cycle = await this.taskService.wouldCreateCycle(taskId, dependsOnId);
-    if (cycle) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Circular dependency' });
+    if (cycle)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Circular dependency',
+      });
 
-    const existing = await this.depRepo.findOne({ where: { taskId, dependsOnId } });
-    if (existing) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Dependency already exists' });
+    const existing = await this.depRepo.findOne({
+      where: { taskId, dependsOnId },
+    });
+    if (existing)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Dependency already exists',
+      });
 
-    const dep = await this.depRepo.save(this.depRepo.create({ taskId, dependsOnId }));
+    const dep = await this.depRepo.save(
+      this.depRepo.create({ taskId, dependsOnId }),
+    );
     return dep;
   }
 
@@ -532,12 +783,24 @@ export class TaskSvcController {
   async deleteDependency(@Payload() payload: DependencyPayload) {
     const taskId = payload.taskId ?? payload.id;
     const depId = payload.depId;
-    if (!taskId || !depId) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Task id and depId required' });
+    if (!taskId || !depId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id and depId required',
+      });
     const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(payload.userId, payload.orgId, task.projectId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      task.projectId,
+    );
 
     const dep = await this.depRepo.findOne({ where: { id: depId, taskId } });
-    if (!dep) throw new RpcException({ code: 'NOT_FOUND', message: 'Dependency not found' });
+    if (!dep)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Dependency not found',
+      });
     await this.depRepo.remove(dep);
     return { success: true };
   }
@@ -573,10 +836,16 @@ export class TaskSvcController {
       .groupBy('t.status')
       .getRawMany<{ status: string; cnt: string }>();
 
-    const counts = { todoCount: 0, inProgressCount: 0, reviewCount: 0, doneCount: 0 };
+    const counts = {
+      todoCount: 0,
+      inProgressCount: 0,
+      reviewCount: 0,
+      doneCount: 0,
+    };
     for (const r of rows) {
       if (r.status === 'todo') counts.todoCount = Number(r.cnt);
-      else if (r.status === 'in_progress') counts.inProgressCount = Number(r.cnt);
+      else if (r.status === 'in_progress')
+        counts.inProgressCount = Number(r.cnt);
       else if (r.status === 'review') counts.reviewCount = Number(r.cnt);
       else if (r.status === 'done') counts.doneCount = Number(r.cnt);
     }
@@ -585,14 +854,21 @@ export class TaskSvcController {
 
   @MessagePattern(NATS_PATTERNS.TASK.COUNT_BY_COLUMN)
   async countByColumn(@Payload() payload: { columnId: string }) {
-    const result = await this.taskRepo.count({ where: { columnId: payload.columnId } });
+    const result = await this.taskRepo.count({
+      where: { columnId: payload.columnId },
+    });
     return { count: result };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_STATS_FOR_USER)
   async getStatsForUser(
     @Payload()
-    payload: { userId: string; orgId: string; startDate?: string; endDate?: string },
+    payload: {
+      userId: string;
+      orgId: string;
+      startDate?: string;
+      endDate?: string;
+    },
   ) {
     const res = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
@@ -655,7 +931,9 @@ export class TaskSvcController {
       .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
       .andWhere('t.is_archived = false')
       .andWhere('t.due_date < :today', { today })
-      .andWhere('t.status NOT IN (:...statuses)', { statuses: ['done', 'cancelled'] })
+      .andWhere('t.status NOT IN (:...statuses)', {
+        statuses: ['done', 'cancelled'],
+      })
       .getCount();
     const sums = await this.taskRepo
       .createQueryBuilder('t')
@@ -665,7 +943,9 @@ export class TaskSvcController {
       .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
       .andWhere('t.is_archived = false');
     if (startDate && endDate) {
-      sums.andWhere('t.created_at::date >= :start', { start: startDate }).andWhere('t.created_at::date <= :end', { end: endDate });
+      sums
+        .andWhere('t.created_at::date >= :start', { start: startDate })
+        .andWhere('t.created_at::date <= :end', { end: endDate });
     }
     const row = await sums.getRawOne<{ est: string; act: string }>();
     return {
@@ -678,7 +958,9 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS)
-  async getOverdueTasks(@Payload() payload: { orgId: string; userId?: string }) {
+  async getOverdueTasks(
+    @Payload() payload: { orgId: string; userId?: string },
+  ) {
     const res = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
         userId: payload.userId ?? payload.orgId,
@@ -700,8 +982,18 @@ export class TaskSvcController {
       .where('t.project_id IN (:...ids)', { ids: projectIds })
       .andWhere('t.is_archived = false')
       .andWhere('t.due_date < :today', { today })
-      .andWhere('t.status NOT IN (:...statuses)', { statuses: ['done', 'cancelled'] })
-      .getRawMany<{ taskId: string; userId: string | null; projectId: string }>();
-    return tasks.map((t) => ({ taskId: t.taskId, userId: t.userId, projectId: t.projectId }));
+      .andWhere('t.status NOT IN (:...statuses)', {
+        statuses: ['done', 'cancelled'],
+      })
+      .getRawMany<{
+        taskId: string;
+        userId: string | null;
+        projectId: string;
+      }>();
+    return tasks.map((t) => ({
+      taskId: t.taskId,
+      userId: t.userId,
+      projectId: t.projectId,
+    }));
   }
 }

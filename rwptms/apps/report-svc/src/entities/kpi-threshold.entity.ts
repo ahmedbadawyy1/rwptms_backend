@@ -16,10 +16,22 @@ export class KpiThreshold {
   @Column({ name: 'metric_name', type: 'varchar', length: 100 })
   metricName!: string;
 
-  @Column({ name: 'warning_threshold', type: 'decimal', precision: 12, scale: 4, nullable: true })
+  @Column({
+    name: 'warning_threshold',
+    type: 'decimal',
+    precision: 12,
+    scale: 4,
+    nullable: true,
+  })
   warningThreshold!: string | null;
 
-  @Column({ name: 'critical_threshold', type: 'decimal', precision: 12, scale: 4, nullable: true })
+  @Column({
+    name: 'critical_threshold',
+    type: 'decimal',
+    precision: 12,
+    scale: 4,
+    nullable: true,
+  })
   criticalThreshold!: string | null;
 
   @Column({ name: 'alert_manager', type: 'boolean', default: true })

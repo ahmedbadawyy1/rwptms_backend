@@ -11,7 +11,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -100,7 +105,13 @@ export class AdminController {
   @ApiResponse({ status: 200, description: 'Paginated audit logs' })
   async listAuditLogs(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { page?: number; limit?: number; startDate?: string; endDate?: string },
+    @Query()
+    query: {
+      page?: number;
+      limit?: number;
+      startDate?: string;
+      endDate?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(

@@ -34,11 +34,24 @@ export class ActivityRecordDto {
   @IsNumber()
   @Type(() => Number)
   durationSecs?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  sequenceNumber?: number;
+
+  @IsOptional()
+  @IsString()
+  signature?: string;
 }
 
 export class ActivityBatchDto {
   @IsUUID()
   workSessionId!: string;
+
+  @IsOptional()
+  @IsString()
+  agentTimestamp?: string;
 
   @IsArray()
   @ValidateNested({ each: true })
@@ -55,4 +68,8 @@ export class HeartbeatDto {
 
   @IsString()
   orgId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  workSessionId?: string;
 }

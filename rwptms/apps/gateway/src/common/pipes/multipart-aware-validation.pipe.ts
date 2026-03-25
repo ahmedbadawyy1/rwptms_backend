@@ -19,7 +19,9 @@ export class MultipartAwareValidationPipe extends ValidationPipe {
   constructor(
     @Optional()
     @Inject(REQUEST)
-    private readonly request?: Request & { _skipStrictBodyValidation?: boolean },
+    private readonly request?: Request & {
+      _skipStrictBodyValidation?: boolean;
+    },
   ) {
     super({
       whitelist: true,
@@ -28,7 +30,10 @@ export class MultipartAwareValidationPipe extends ValidationPipe {
     });
   }
 
-  override async transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
+  override async transform(
+    value: unknown,
+    metadata: ArgumentMetadata,
+  ): Promise<unknown> {
     const skipStrict = this.request?._skipStrictBodyValidation === true;
     if (skipStrict) {
       const originalForbid = this.validatorOptions.forbidNonWhitelisted;

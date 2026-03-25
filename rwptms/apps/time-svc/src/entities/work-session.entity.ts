@@ -8,7 +8,11 @@ import {
 } from 'typeorm';
 import { WorkSessionBreak } from './work-session-break.entity.js';
 
-export const WORK_SESSION_STATUS_VALUES = ['active', 'on_break', 'completed'] as const;
+export const WORK_SESSION_STATUS_VALUES = [
+  'active',
+  'on_break',
+  'completed',
+] as const;
 export type WorkSessionStatus = (typeof WORK_SESSION_STATUS_VALUES)[number];
 
 @Entity('work_sessions')
@@ -41,7 +45,13 @@ export class WorkSession {
   @Column({ name: 'idle_secs', type: 'int', nullable: true })
   idleSecs!: number | null;
 
-  @Column({ name: 'productivity_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'productivity_pct',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   productivityPct!: string | null;
 
   @Column({ type: 'date' })
@@ -50,7 +60,12 @@ export class WorkSession {
   @Column({ name: 'ip_address', type: 'varchar', length: 45, nullable: true })
   ipAddress!: string | null;
 
-  @Column({ name: 'agent_version', type: 'varchar', length: 50, nullable: true })
+  @Column({
+    name: 'agent_version',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
   agentVersion!: string | null;
 
   @CreateDateColumn({ name: 'created_at' })

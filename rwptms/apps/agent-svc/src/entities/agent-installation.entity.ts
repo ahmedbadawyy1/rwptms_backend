@@ -26,7 +26,12 @@ export class AgentInstallation {
   @Column({ type: 'varchar', length: 20 })
   platform!: Platform;
 
-  @Column({ name: 'agent_version', type: 'varchar', length: 50, nullable: true })
+  @Column({
+    name: 'agent_version',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
   agentVersion!: string | null;
 
   @Column({ type: 'varchar', length: 255 })
@@ -40,6 +45,14 @@ export class AgentInstallation {
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive!: boolean;
+
+  @Column({
+    name: 'signing_key_hash',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  signingKeyHash!: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;

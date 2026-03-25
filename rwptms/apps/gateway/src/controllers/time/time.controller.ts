@@ -12,12 +12,18 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { HTTP_STATUS_MAP, type IPaginationMeta } from '@rwptms/shared';
 import { CurrentUser } from '@rwptms/shared';
+import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
@@ -38,7 +44,11 @@ export class TimeController {
     return req?.requestId;
   }
 
-  private normalizeTimeError(err: unknown): { code: string; message: string; status: number } {
+  private normalizeTimeError(err: unknown): {
+    code: string;
+    message: string;
+    status: number;
+  } {
     const anyErr = err as Record<string, unknown>;
     const candidates = [
       anyErr?.response,
@@ -49,9 +59,17 @@ export class TimeController {
       (anyErr?.error as Record<string, unknown>)?.response,
     ];
     for (const payload of candidates) {
-      const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
-      if (body && typeof body.code === 'string' && typeof body.message === 'string') {
-        const status = HTTP_STATUS_MAP[body.code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      const body =
+        typeof payload === 'object' && payload !== null
+          ? (payload as Record<string, unknown>)
+          : null;
+      if (
+        body &&
+        typeof body.code === 'string' &&
+        typeof body.message === 'string'
+      ) {
+        const status =
+          HTTP_STATUS_MAP[body.code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
         return { code: body.code, message: body.message, status };
       }
     }
@@ -59,8 +77,12 @@ export class TimeController {
     if (typeof msg === 'string' && msg.startsWith('{')) {
       try {
         const parsed = JSON.parse(msg) as Record<string, unknown>;
-        if (typeof parsed.code === 'string' && typeof parsed.message === 'string') {
-          const status = HTTP_STATUS_MAP[parsed.code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+        if (
+          typeof parsed.code === 'string' &&
+          typeof parsed.message === 'string'
+        ) {
+          const status =
+            HTTP_STATUS_MAP[parsed.code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
           return { code: parsed.code, message: parsed.message, status };
         }
       } catch {
@@ -76,7 +98,8 @@ export class TimeController {
     }
     return {
       code: 'SERVICE_UNAVAILABLE',
-      message: 'Time service unavailable. Ensure time-svc is running and NATS is reachable.',
+      message:
+        'Time service unavailable. Ensure time-svc is running and NATS is reachable.',
       status: HttpStatus.SERVICE_UNAVAILABLE,
     };
   }
@@ -239,7 +262,11 @@ export class TimeController {
     return this.pauseTaskTimer(user, body.taskId, req);
   }
 
-  private async pauseTaskTimer(user: IAuthUser, taskId: string, req: { requestId?: string }) {
+  private async pauseTaskTimer(
+    user: IAuthUser,
+    taskId: string,
+    req: { requestId?: string },
+  ) {
     try {
       const data = await firstValueFrom(
         this.timeClient.send(NATS_PATTERNS.TIME.PAUSE_TASK_TIMER, {
@@ -284,7 +311,11 @@ export class TimeController {
     return this.resumeTaskTimer(user, body.taskId, req);
   }
 
-  private async resumeTaskTimer(user: IAuthUser, taskId: string, req: { requestId?: string }) {
+  private async resumeTaskTimer(
+    user: IAuthUser,
+    taskId: string,
+    req: { requestId?: string },
+  ) {
     try {
       const data = await firstValueFrom(
         this.timeClient.send(NATS_PATTERNS.TIME.RESUME_TASK_TIMER, {
@@ -321,7 +352,12 @@ export class TimeController {
     @Body() body: { taskId?: string; notes?: string },
     @Req() req: { requestId?: string },
   ) {
-    return this.stopTaskTimer(user, body?.taskId ?? '', body?.notes ?? null, req);
+    return this.stopTaskTimer(
+      user,
+      body?.taskId ?? '',
+      body?.notes ?? null,
+      req,
+    );
   }
 
   private async stopTaskTimer(
@@ -348,7 +384,9 @@ export class TimeController {
   }
 
   @Get('summary/today')
-  @ApiOperation({ summary: 'Today summary (total/active/idle hours, productivity)' })
+  @ApiOperation({
+    summary: 'Today summary (total/active/idle hours, productivity)',
+  })
   @ApiResponse({ status: 200, description: 'Today summary' })
   async getSummaryToday(
     @CurrentUser() user: IAuthUser,
@@ -370,7 +408,14 @@ export class TimeController {
   @ApiResponse({ status: 200, description: 'Breaks list with meta' })
   async getBreaks(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { date?: string; startDate?: string; endDate?: string; page?: string; limit?: string },
+    @Query()
+    query: {
+      date?: string;
+      startDate?: string;
+      endDate?: string;
+      page?: string;
+      limit?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const payload: Record<string, unknown> = {
@@ -384,7 +429,7 @@ export class TimeController {
     };
     const result = await firstValueFrom(
       this.timeClient.send(NATS_PATTERNS.TIME.GET_BREAKS, payload),
-    ) as { data: unknown[]; total: number; page: number; limit: number };
+    );
     const meta: IPaginationMeta = {
       total: result.total,
       page: result.page,
@@ -433,33 +478,49 @@ export class TimeController {
   }
 
   @Get('timeline')
-  @ApiOperation({ summary: 'Get timeline' })
-  @ApiResponse({ status: 200, description: 'Work session timeline' })
+  @ApiOperation({ summary: 'Get timeline for a work session' })
+  @ApiResponse({
+    status: 200,
+    description: 'workSession + items (work_session, break, task_session)',
+  })
   async getTimeline(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { startDate?: string; endDate?: string },
+    @Query() query: { workSessionId?: string; date?: string },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.timeClient.send(NATS_PATTERNS.TIME.GET_TIMELINE, {
         userId: user.userId,
-        orgId: user.orgId,
-        ...query,
+        orgId: user.orgId ?? '',
+        workSessionId: query.workSessionId,
+        date: query.date,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Get('sessions')
-  @ApiOperation({ summary: 'Get sessions (paginated, supports multiple sessions per day)' })
+  @ApiOperation({
+    summary: 'Get sessions (paginated, supports multiple sessions per day)',
+  })
   @ApiResponse({ status: 200, description: 'Sessions list with meta' })
   async getSessions(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { startDate?: string; endDate?: string; userId?: string; page?: string; limit?: string },
+    @Query()
+    query: {
+      startDate?: string;
+      endDate?: string;
+      userId?: string;
+      page?: string;
+      limit?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
+    const canQueryOtherUsers = [UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN].includes(user.role);
+    const requestedUserId = query.userId?.trim();
+    const targetUserId = canQueryOtherUsers ? (requestedUserId || user.userId) : user.userId;
     const payload: Record<string, unknown> = {
-      userId: query.userId ?? user.userId,
+      userId: targetUserId,
       orgId: user.orgId,
       from: query.startDate || undefined,
       to: query.endDate || undefined,
@@ -468,7 +529,7 @@ export class TimeController {
     };
     const result = await firstValueFrom(
       this.timeClient.send(NATS_PATTERNS.TIME.GET_SESSIONS, payload),
-    ) as { data: unknown[]; total: number; page: number; limit: number };
+    );
     const meta: IPaginationMeta = {
       total: result.total,
       page: result.page,

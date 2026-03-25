@@ -35,7 +35,10 @@ export class ClassifierService {
     const rule = await this.classificationRepo
       .createQueryBuilder('c')
       .where('c.app_name = :appName', { appName })
-      .andWhere('(c.organization_id = :orgId OR (c.organization_id IS NULL AND c.is_global = true))', { orgId })
+      .andWhere(
+        '(c.organization_id = :orgId OR (c.organization_id IS NULL AND c.is_global = true))',
+        { orgId },
+      )
       .orderBy('c.is_global', 'ASC') // org-level first (false before true)
       .limit(1)
       .getOne();

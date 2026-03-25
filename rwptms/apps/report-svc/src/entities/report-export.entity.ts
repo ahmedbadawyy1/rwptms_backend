@@ -8,7 +8,13 @@ import {
 export const REPORT_EXPORT_FORMAT = ['pdf', 'csv'] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMAT)[number];
 
-export const REPORT_EXPORT_STATUS = ['pending', 'generating', 'ready', 'failed', 'deleted'] as const;
+export const REPORT_EXPORT_STATUS = [
+  'pending',
+  'generating',
+  'ready',
+  'failed',
+  'deleted',
+] as const;
 export type ReportExportStatus = (typeof REPORT_EXPORT_STATUS)[number];
 
 @Entity('report_exports')

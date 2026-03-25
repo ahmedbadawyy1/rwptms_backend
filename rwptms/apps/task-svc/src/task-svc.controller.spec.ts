@@ -5,7 +5,13 @@ import { TaskSvcController } from './task-svc.controller';
 import { TaskSvcService } from './task-svc.service';
 import { TaskService } from './services/task.service';
 import { TaskStateMachineService } from './services/task-state-machine.service';
-import { Task, TaskComment, TaskDependency, TaskHistory, TaskAttachment } from './entities';
+import {
+  Task,
+  TaskComment,
+  TaskDependency,
+  TaskHistory,
+  TaskAttachment,
+} from './entities';
 
 describe('TaskSvcController', () => {
   let controller: TaskSvcController;
@@ -48,7 +54,10 @@ describe('TaskSvcController', () => {
         { provide: getRepositoryToken(TaskDependency), useValue: mockRepo },
         { provide: getRepositoryToken(TaskHistory), useValue: mockRepo },
         { provide: getRepositoryToken(TaskAttachment), useValue: mockRepo },
-        { provide: 'PROJECT_SERVICE', useValue: { send: () => of({ columns: [] }) } },
+        {
+          provide: 'PROJECT_SERVICE',
+          useValue: { send: () => of({ columns: [] }) },
+        },
         { provide: 'EVENT_CLIENT', useValue: { emit: jest.fn() } },
       ],
     }).compile();

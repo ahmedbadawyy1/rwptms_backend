@@ -1,5 +1,10 @@
 import { Controller, Inject } from '@nestjs/common';
-import { EventPattern, MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import {
+  EventPattern,
+  MessagePattern,
+  Payload,
+  RpcException,
+} from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -20,7 +25,8 @@ export class AdminSvcController {
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
-    @InjectRepository(AgentVersion) private readonly agentVersionRepo: Repository<AgentVersion>,
+    @InjectRepository(AgentVersion)
+    private readonly agentVersionRepo: Repository<AgentVersion>,
   ) {}
 
   @EventPattern('audit.log')
@@ -115,18 +121,28 @@ export class AdminSvcController {
         },
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Policy update failed';
+      const message =
+        err instanceof Error ? err.message : 'Policy update failed';
       throw new RpcException({ code: 'BAD_REQUEST', message });
     }
   }
 
   @MessagePattern(NATS_PATTERNS.ADMIN.LIST_POLICY_ACKNOWLEDGEMENTS)
   async listPolicyAcknowledgements(
-    @Payload() payload: { userId: string; orgId: string; page?: number; limit?: number },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number;
+      limit?: number;
+    },
   ) {
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
-    const result = await this.policyService.listAcknowledgements(payload.orgId, { page, limit });
+    const result = await this.policyService.listAcknowledgements(
+      payload.orgId,
+      { page, limit },
+    );
     return result;
   }
 
@@ -145,24 +161,50 @@ export class AdminSvcController {
       endDate?: string;
     },
   ) {
-    const { orgId, page, limit, filterUserId, action, resourceType, startDate, endDate } = payload;
+    const {
+      orgId,
+      page,
+      limit,
+      filterUserId,
+      action,
+      resourceType,
+      startDate,
+      endDate,
+    } = payload;
     return this.auditService.queryLogs(
-      { organizationId: orgId, userId: filterUserId, action, resourceType, startDate, endDate },
+      {
+        organizationId: orgId,
+        userId: filterUserId,
+        action,
+        resourceType,
+        startDate,
+        endDate,
+      },
       { page, limit },
     );
   }
 
   @MessagePattern(NATS_PATTERNS.ADMIN.GET_AUDIT_LOG)
-  async getAuditLog(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async getAuditLog(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     const log = await this.auditService.getById(payload.id, payload.orgId);
-    if (!log) throw new RpcException({ code: 'NOT_FOUND', message: 'Audit log not found' });
+    if (!log)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Audit log not found',
+      });
     return log;
   }
 
   @MessagePattern(NATS_PATTERNS.ADMIN.LIST_AGENT_INSTALLATIONS)
-  async listAgentInstallations(@Payload() payload: { userId: string; orgId: string }) {
+  async listAgentInstallations(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
     return firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_INSTALLATIONS_FOR_ORG, { orgId: payload.orgId }),
+      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_INSTALLATIONS_FOR_ORG, {
+        orgId: payload.orgId,
+      }),
     );
   }
 
@@ -180,13 +222,23 @@ export class AdminSvcController {
 
   private assertSuperAdmin(role: string | undefined): void {
     if (role !== SUPER_ADMIN) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Super admin role required' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Super admin role required',
+      });
     }
   }
 
   @MessagePattern(NATS_PATTERNS.ADMIN.LIST_ORGS)
   async listOrgs(
-    @Payload() payload: { userId: string; orgId: string; role?: string; page?: number; limit?: number },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      role?: string;
+      page?: number;
+      limit?: number;
+    },
   ) {
     this.assertSuperAdmin(payload.role);
     return firstValueFrom(
@@ -220,7 +272,9 @@ export class AdminSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.ADMIN.SYSTEM_STATS)
-  async systemStats(@Payload() payload: { userId: string; orgId: string; role?: string }) {
+  async systemStats(
+    @Payload() payload: { userId: string; orgId: string; role?: string },
+  ) {
     this.assertSuperAdmin(payload.role);
     let totalOrgs = 0;
     let totalUsers = 0;
@@ -259,7 +313,10 @@ export class AdminSvcController {
     this.assertSuperAdmin(payload.role);
     const platform = payload.platform ?? 'all';
     if (!['windows', 'macos', 'linux', 'all'].includes(platform)) {
-      throw new RpcException({ code: 'BAD_REQUEST', message: 'Invalid platform' });
+      throw new RpcException({
+        code: 'BAD_REQUEST',
+        message: 'Invalid platform',
+      });
     }
     const record = this.agentVersionRepo.create({
       version: payload.version,

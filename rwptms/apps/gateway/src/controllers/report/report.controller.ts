@@ -11,7 +11,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -212,7 +217,12 @@ export class ReportController {
     @Query() query: ReportQueryDto & { userIds?: string },
     @Req() req: { requestId?: string },
   ) {
-    const userIds = query.userIds ? query.userIds.split(',').map((id) => id.trim()).filter(Boolean) : [];
+    const userIds = query.userIds
+      ? query.userIds
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      : [];
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.GET_COMPARISON, {
         userId: user.userId,

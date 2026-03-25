@@ -17,8 +17,13 @@ export class MultipartSkipValidationInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const req = context.switchToHttp().getRequest<Request>();
     const contentType = req.headers['content-type'] ?? '';
-    if (typeof contentType === 'string' && contentType.includes('multipart/form-data')) {
-      (req as Request & { _skipStrictBodyValidation?: boolean })._skipStrictBodyValidation = true;
+    if (
+      typeof contentType === 'string' &&
+      contentType.includes('multipart/form-data')
+    ) {
+      (
+        req as Request & { _skipStrictBodyValidation?: boolean }
+      )._skipStrictBodyValidation = true;
     }
     return next.handle();
   }

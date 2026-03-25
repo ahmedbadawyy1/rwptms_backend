@@ -26,11 +26,18 @@ export class MailService {
     return this.transporter !== null;
   }
 
-  async sendMfaOtpEmail(to: string, code: string, expiresInMinutes = 5): Promise<void> {
+  async sendMfaOtpEmail(
+    to: string,
+    code: string,
+    expiresInMinutes = 5,
+  ): Promise<void> {
     if (!this.transporter) {
       return;
     }
-    const from = this.config.get<string>('SMTP_FROM') ?? this.config.get<string>('SMTP_USER') ?? 'noreply@rwptms.local';
+    const from =
+      this.config.get<string>('SMTP_FROM') ??
+      this.config.get<string>('SMTP_USER') ??
+      'noreply@rwptms.local';
     await this.transporter.sendMail({
       from: `"RWPTMS" <${from}>`,
       to,
@@ -40,11 +47,18 @@ export class MailService {
     });
   }
 
-  async sendForgotPasswordEmail(to: string, resetLink: string, expiresInMinutes = 60): Promise<void> {
+  async sendForgotPasswordEmail(
+    to: string,
+    resetLink: string,
+    expiresInMinutes = 60,
+  ): Promise<void> {
     if (!this.transporter) {
       return;
     }
-    const from = this.config.get<string>('SMTP_FROM') ?? this.config.get<string>('SMTP_USER') ?? 'noreply@rwptms.local';
+    const from =
+      this.config.get<string>('SMTP_FROM') ??
+      this.config.get<string>('SMTP_USER') ??
+      'noreply@rwptms.local';
     await this.transporter.sendMail({
       from: `"RWPTMS" <${from}>`,
       to,

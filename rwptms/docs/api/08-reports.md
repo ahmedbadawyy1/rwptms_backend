@@ -84,9 +84,11 @@ Full-day activity timeline for a user. **:userId** — target user UUID.
 
 ## GET /v1/reports/manager-dashboard
 
-**Query:** `startDate?`, `endDate?`. **Roles:** manager or org_admin.
+**Query:** `startDate?`, `endDate?`, `teamId?`, `period?`, `userId?`. **Roles:** manager or org_admin.
 
-**Response:** `IApiResponse<ManagerDashboard>` — dashboard data.
+Used by the **Live Team Dashboard**; see [Live Team Dashboard](./12-live-team-dashboard.md) for the full frontend contract (including portal path alias `/dashboard/manager`).
+
+**Response:** `IApiResponse<ManagerDashboard>` — dashboard data (target shape includes `employees`, KPI `alerts`, aggregates, `topPerformers`; evolve report-svc to match).
 
 ---
 

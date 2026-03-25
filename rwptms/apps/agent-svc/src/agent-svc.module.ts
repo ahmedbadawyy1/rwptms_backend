@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import Redis from 'ioredis';
 import { AgentSvcController } from './agent-svc.controller';
@@ -8,6 +9,8 @@ import { AgentSvcService } from './agent-svc.service';
 import { ActivityLog, AppClassification, AgentInstallation } from './entities';
 import { ClassifierService } from './services/classifier.service';
 import { ActivityService } from './services/activity.service';
+import { RecordValidatorService } from './services/record-validator.service';
+import { HeartbeatGuardService } from './services/heartbeat-guard.service';
 
 @Module({
   imports: [
@@ -25,13 +28,20 @@ import { ActivityService } from './services/activity.service';
       }),
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([ActivityLog, AppClassification, AgentInstallation]),
+    TypeOrmModule.forFeature([
+      ActivityLog,
+      AppClassification,
+      AgentInstallation,
+    ]),
+    ScheduleModule.forRoot(),
   ],
   controllers: [AgentSvcController],
   providers: [
     AgentSvcService,
     ClassifierService,
     ActivityService,
+    RecordValidatorService,
+    HeartbeatGuardService,
     {
       provide: 'REDIS',
       useFactory: (config: ConfigService) => {
@@ -45,7 +55,11 @@ import { ActivityService } from './services/activity.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -54,7 +68,11 @@ import { ActivityService } from './services/activity.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -63,7 +81,11 @@ import { ActivityService } from './services/activity.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

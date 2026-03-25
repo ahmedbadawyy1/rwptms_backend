@@ -10,8 +10,10 @@ import type { KpiAlertSeverity } from '../entities/kpi-alert.entity';
 @Injectable()
 export class KpiEvaluatorService {
   constructor(
-    @InjectRepository(KpiThreshold) private readonly thresholdRepo: Repository<KpiThreshold>,
-    @InjectRepository(KpiAlert) private readonly alertRepo: Repository<KpiAlert>,
+    @InjectRepository(KpiThreshold)
+    private readonly thresholdRepo: Repository<KpiThreshold>,
+    @InjectRepository(KpiAlert)
+    private readonly alertRepo: Repository<KpiAlert>,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
 
@@ -34,14 +36,21 @@ export class KpiEvaluatorService {
       productivity_pct: parseFloat(String(report.productivityPct ?? 0)) || 0,
       idle_pct: (report.idleSecs / totalWorkSecs) * 100,
       task_overdue_count: report.tasksOverdue ?? 0,
-      distracting_app_pct: parseFloat(String(report.distractingAppPct ?? 0)) || 0,
+      distracting_app_pct:
+        parseFloat(String(report.distractingAppPct ?? 0)) || 0,
     };
 
     for (const th of thresholds) {
       const value = metricValues[th.metricName];
       if (value === undefined) continue;
-      const critical = th.criticalThreshold != null ? parseFloat(String(th.criticalThreshold)) : null;
-      const warning = th.warningThreshold != null ? parseFloat(String(th.warningThreshold)) : null;
+      const critical =
+        th.criticalThreshold != null
+          ? parseFloat(String(th.criticalThreshold))
+          : null;
+      const warning =
+        th.warningThreshold != null
+          ? parseFloat(String(th.warningThreshold))
+          : null;
       let severity: KpiAlertSeverity | null = null;
       if (critical != null && value >= critical) severity = 'critical';
       else if (warning != null && value >= warning) severity = 'warning';

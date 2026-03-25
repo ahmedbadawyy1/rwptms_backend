@@ -7,7 +7,11 @@ import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { CacheModule } from '@nestjs/cache-manager';
 import { GatewayModule } from './gateway.module';
 import { GlobalExceptionFilter } from '@rwptms/shared';
-import { RequestIdInterceptor, TimeoutInterceptor, AuditInterceptor } from '@rwptms/shared';
+import {
+  RequestIdInterceptor,
+  TimeoutInterceptor,
+  AuditInterceptor,
+} from '@rwptms/shared';
 import { JwtStrategy } from './auth/jwt.strategy';
 import { MultipartSkipValidationInterceptor } from './common/interceptors/multipart-skip-validation.interceptor';
 import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-validation.pipe';
@@ -16,9 +20,7 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     CacheModule.register({ isGlobal: true }),
-    ThrottlerModule.forRoot([
-      { name: 'global', ttl: 900 * 1000, limit: 100 },
-    ]),
+    ThrottlerModule.forRoot([{ name: 'global', ttl: 900 * 1000, limit: 100 }]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       useFactory: (config: ConfigService) => {
@@ -37,7 +39,11 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
     JwtStrategy,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
-    { provide: APP_PIPE, useClass: MultipartAwareValidationPipe, scope: Scope.REQUEST },
+    {
+      provide: APP_PIPE,
+      useClass: MultipartAwareValidationPipe,
+      scope: Scope.REQUEST,
+    },
     { provide: APP_INTERCEPTOR, useClass: MultipartSkipValidationInterceptor },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },

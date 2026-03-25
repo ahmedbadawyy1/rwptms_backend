@@ -67,7 +67,10 @@ export class MfaService {
     return { plain, hashes };
   }
 
-  async generateMfaSecret(userId: string, email: string): Promise<{
+  async generateMfaSecret(
+    userId: string,
+    email: string,
+  ): Promise<{
     encryptedSecret: string;
     otpauthUri: string;
     qrCodeBase64: string;
@@ -76,7 +79,9 @@ export class MfaService {
     const secret = generateSecret();
     const encryptedSecret = this.encrypt(secret);
     const otpauthUri = generateURI({ issuer: 'RWPTMS', label: email, secret });
-    const qrCodeBase64 = await QRCode.toDataURL(otpauthUri, { type: 'image/png' });
+    const qrCodeBase64 = await QRCode.toDataURL(otpauthUri, {
+      type: 'image/png',
+    });
     const { plain: backupCodes, hashes } = this.generateBackupCodes();
 
     await this.mfaSecretRepo.upsert(

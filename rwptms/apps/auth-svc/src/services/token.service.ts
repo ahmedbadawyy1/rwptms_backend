@@ -52,18 +52,33 @@ export class TokenService {
   ) {
     const secretPath = this.config.get<string>('JWT_ACCESS_SECRET');
     const publicPath = this.config.get<string>('JWT_PUBLIC_KEY');
-    const loadKey = (value: string | undefined, envPem: string | undefined): string => {
+    const loadKey = (
+      value: string | undefined,
+      envPem: string | undefined,
+    ): string => {
       if (!value) return envPem ?? '';
       if (value.includes('-----BEGIN')) return value;
       let filePath = value.startsWith('/') ? value : join(process.cwd(), value);
       if (!existsSync(filePath) && value.startsWith('/')) {
-        const fallback = join(process.cwd(), 'secrets', value.split('/').pop() ?? '');
+        const fallback = join(
+          process.cwd(),
+          'secrets',
+          value.split('/').pop() ?? '',
+        );
         if (existsSync(fallback)) filePath = fallback;
       }
-      return existsSync(filePath) ? readFileSync(filePath, 'utf8') : (envPem ?? '');
+      return existsSync(filePath)
+        ? readFileSync(filePath, 'utf8')
+        : (envPem ?? '');
     };
-    this.privateKey = loadKey(secretPath, this.config.get<string>('JWT_PRIVATE_KEY'));
-    this.publicKey = loadKey(publicPath, this.config.get<string>('JWT_PUBLIC_KEY_PEM'));
+    this.privateKey = loadKey(
+      secretPath,
+      this.config.get<string>('JWT_PRIVATE_KEY'),
+    );
+    this.publicKey = loadKey(
+      publicPath,
+      this.config.get<string>('JWT_PUBLIC_KEY_PEM'),
+    );
     if (!this.privateKey || !this.publicKey) {
       throw new Error(
         'JWT keys not loaded. Set JWT_ACCESS_SECRET and JWT_PUBLIC_KEY in .env to PEM file paths (e.g. secrets/jwt-access-private.pem). Run from project root (rwptms).',
@@ -98,11 +113,10 @@ export class TokenService {
       jti: refreshId,
       type: 'refresh',
     };
-    const refreshToken = jwt.sign(
-      refreshPayload,
-      this.privateKey,
-      { algorithm: 'RS256', expiresIn: REFRESH_TTL_SEC },
-    );
+    const refreshToken = jwt.sign(refreshPayload, this.privateKey, {
+      algorithm: 'RS256',
+      expiresIn: REFRESH_TTL_SEC,
+    });
 
     const tokenHash = await bcrypt.hash(refreshToken, 10);
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SEC * 1000);
@@ -132,7 +146,10 @@ export class TokenService {
     return decoded;
   }
 
-  async blacklistJti(jti: string, ttlSeconds: number = ACCESS_TTL_SEC): Promise<void> {
+  async blacklistJti(
+    jti: string,
+    ttlSeconds: number = ACCESS_TTL_SEC,
+  ): Promise<void> {
     await this.redis.set(`${BLACKLIST_PREFIX}${jti}`, '1', ttlSeconds);
   }
 
@@ -188,10 +205,7 @@ export class TokenService {
       await this.blacklistJti(jti, ACCESS_TTL_SEC);
     }
     await this.redis.del(USER_JTIS_KEY(userId));
-    await this.refreshTokenRepo.update(
-      { userId },
-      { revokedAt: new Date() },
-    );
+    await this.refreshTokenRepo.update({ userId }, { revokedAt: new Date() });
   }
 
   async revokeRefreshTokenAndBlacklistAccess(
@@ -212,7 +226,7 @@ export class TokenService {
     if (rt) {
       await this.refreshTokenRepo.update(
         { id: rt.id },
-        { revokedAt: new Date() }
+        { revokedAt: new Date() },
       );
     }
     await this.blacklistJti(accessJti, ACCESS_TTL_SEC);

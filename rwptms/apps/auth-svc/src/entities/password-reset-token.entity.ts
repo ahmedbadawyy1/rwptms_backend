@@ -16,7 +16,9 @@ export class PasswordResetToken {
   @Column({ name: 'user_id' })
   userId!: string;
 
-  @ManyToOne(() => AuthUser, (u) => u.passwordResetTokens, { onDelete: 'CASCADE' })
+  @ManyToOne(() => AuthUser, (u) => u.passwordResetTokens, {
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({ name: 'user_id' })
   user!: AuthUser;
 

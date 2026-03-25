@@ -36,7 +36,13 @@ export class Project {
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt!: Date | null;
 
-  @Column({ name: 'estimated_hours', type: 'decimal', precision: 10, scale: 2, nullable: true })
+  @Column({
+    name: 'estimated_hours',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+  })
   estimatedHours!: string | null;
 
   @Column({ type: 'varchar', length: 20, nullable: true })

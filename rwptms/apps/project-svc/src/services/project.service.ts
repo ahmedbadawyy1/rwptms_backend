@@ -19,7 +19,11 @@ export class ProjectService {
     private readonly columnRepo: Repository<KanbanColumn>,
   ) {}
 
-  async assertMembership(userId: string, projectId: string, orgId?: string): Promise<void> {
+  async assertMembership(
+    userId: string,
+    projectId: string,
+    orgId?: string,
+  ): Promise<void> {
     const qb = this.projectMemberRepo
       .createQueryBuilder('pm')
       .innerJoin(Project, 'p', 'p.id = pm.project_id')
@@ -33,7 +37,10 @@ export class ProjectService {
     const member = await qb.getOne();
 
     if (!member) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Not a project member' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Not a project member',
+      });
     }
   }
 
@@ -49,13 +56,10 @@ export class ProjectService {
   }> {
     try {
       const stats = await firstValueFrom(
-        taskClient.send(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS, { projectId }),
-      ) as {
-        todoCount?: number;
-        inProgressCount?: number;
-        reviewCount?: number;
-        doneCount?: number;
-      };
+        taskClient.send(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS, {
+          projectId,
+        }),
+      );
       const todoCount = stats.todoCount ?? 0;
       const inProgressCount = stats.inProgressCount ?? 0;
       const reviewCount = stats.reviewCount ?? 0;
@@ -93,7 +97,7 @@ export class ProjectService {
     try {
       const result = await firstValueFrom(
         taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, { projectId }),
-      ) as Array<Record<string, unknown>>;
+      );
       tasks = Array.isArray(result) ? result : [];
     } catch {
       tasks = [];
@@ -107,7 +111,7 @@ export class ProjectService {
       if (ids.length > 0) {
         const active = await firstValueFrom(
           timeClient.send('time.active_timers_for_tasks', { taskIds: ids }),
-        ) as string[];
+        );
         activeTaskIds = new Set(active ?? []);
       }
     } catch {
@@ -118,7 +122,7 @@ export class ProjectService {
     const mapped = columns.map((column) => {
       const columnTasks = tasks
         .filter((task) => task.columnId === column.id)
-        .sort((a, b) => (Number(a.position ?? 0) - Number(b.position ?? 0)))
+        .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
         .map((task) => {
           const dueDate = task.dueDate ? new Date(String(task.dueDate)) : null;
           const status = String(task.status ?? '');
@@ -133,7 +137,8 @@ export class ProjectService {
             actualHours: task.actualHours ?? null,
             status: task.status,
             isOverdue,
-            hasActiveTimer: typeof task.id === 'string' && activeTaskIds.has(task.id),
+            hasActiveTimer:
+              typeof task.id === 'string' && activeTaskIds.has(task.id),
           };
         });
 

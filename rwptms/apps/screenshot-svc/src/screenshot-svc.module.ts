@@ -38,7 +38,11 @@ import { StorageService } from './services/storage.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -47,7 +51,11 @@ import { StorageService } from './services/storage.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -56,7 +64,24 @@ import { StorageService } from './services/storage.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'USER_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

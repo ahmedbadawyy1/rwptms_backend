@@ -36,7 +36,13 @@ export class ProductivityReport {
   @Column({ name: 'idle_secs', type: 'int', default: 0 })
   idleSecs!: number;
 
-  @Column({ name: 'productivity_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'productivity_pct',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   productivityPct!: string | null;
 
   @Column({ name: 'tasks_started', type: 'int', default: 0 })
@@ -48,22 +54,52 @@ export class ProductivityReport {
   @Column({ name: 'tasks_overdue', type: 'int', default: 0 })
   tasksOverdue!: number;
 
-  @Column({ name: 'estimated_hours', type: 'decimal', precision: 10, scale: 2, default: 0 })
+  @Column({
+    name: 'estimated_hours',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+  })
   estimatedHours!: string;
 
-  @Column({ name: 'actual_hours', type: 'decimal', precision: 10, scale: 2, default: 0 })
+  @Column({
+    name: 'actual_hours',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+  })
   actualHours!: string;
 
-  @Column({ name: 'efficiency_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'efficiency_pct',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   efficiencyPct!: string | null;
 
   @Column({ name: 'top_app', type: 'varchar', length: 255, nullable: true })
   topApp!: string | null;
 
-  @Column({ name: 'productive_app_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'productive_app_pct',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   productiveAppPct!: string | null;
 
-  @Column({ name: 'distracting_app_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({
+    name: 'distracting_app_pct',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+  })
   distractingAppPct!: string | null;
 
   @Column({ name: 'generated_at', type: 'timestamptz' })

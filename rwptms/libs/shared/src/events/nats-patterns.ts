@@ -100,6 +100,7 @@ export const NATS_PATTERNS = {
     CORRECT_SESSION: 'time.correct_session',
     GET_TIMELINE: 'time.get_timeline',
     GET_SESSIONS: 'time.get_sessions',
+    GET_ACTIVE_WORK_SESSION_TODAY: 'time.get_active_work_session_today',
     SUMMARY_TODAY: 'time.summary_today',
     GET_BREAKS: 'time.get_breaks',
   },
@@ -128,6 +129,7 @@ export const NATS_PATTERNS = {
     LIST: 'screenshot.list',
     THUMBNAIL: 'screenshot.thumbnail',
     DELETE: 'screenshot.delete',
+    RECONCILE_FROM_STORAGE: 'screenshot.reconcile_from_storage',
   },
   REPORT: {
     GET_MY_REPORT: 'report.get_my_report',

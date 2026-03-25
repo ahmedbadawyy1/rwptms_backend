@@ -32,7 +32,10 @@ export class UserService {
       where: { id: userId, organizationId: orgId },
     });
     if (!user) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'User does not belong to organization' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'User does not belong to organization',
+      });
     }
   }
 
@@ -40,7 +43,10 @@ export class UserService {
     orgId: string,
     filters: ListUsersFilters,
     pagination: PaginationOptions,
-  ): Promise<{ data: User[]; meta: { total: number; page: number; limit: number; totalPages: number } }> {
+  ): Promise<{
+    data: User[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
     const page = Math.max(1, pagination.page ?? 1);
     const limit = Math.min(100, Math.max(1, pagination.limit ?? 20));
     const skip = (page - 1) * limit;
@@ -63,9 +69,14 @@ export class UserService {
       );
     }
     if (filters.teamId) {
-      qb.innerJoin('team_members', 'tm', 'tm.user_id = user.id AND tm.team_id = :teamId', {
-        teamId: filters.teamId,
-      });
+      qb.innerJoin(
+        'team_members',
+        'tm',
+        'tm.user_id = user.id AND tm.team_id = :teamId',
+        {
+          teamId: filters.teamId,
+        },
+      );
     }
 
     const [data, total] = await qb
@@ -97,7 +108,20 @@ export class UserService {
 
   async updateUser(
     id: string,
-    dto: Partial<Pick<User, 'firstName' | 'lastName' | 'avatarUrl' | 'department' | 'jobTitle' | 'phone' | 'timezone' | 'role' | 'status'>>,
+    dto: Partial<
+      Pick<
+        User,
+        | 'firstName'
+        | 'lastName'
+        | 'avatarUrl'
+        | 'department'
+        | 'jobTitle'
+        | 'phone'
+        | 'timezone'
+        | 'role'
+        | 'status'
+      >
+    >,
     requestOrgId: string,
   ): Promise<User> {
     const user = await this.getUser(id, requestOrgId);

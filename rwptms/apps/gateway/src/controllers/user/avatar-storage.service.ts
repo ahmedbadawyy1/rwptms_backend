@@ -21,26 +21,44 @@ export class AvatarStorageService {
   private readonly logger = new Logger(AvatarStorageService.name);
 
   constructor(private config: ConfigService) {
-    const endpoint = this.config.get<string>('S3_ENDPOINT') ?? this.config.get<string>('MINIO_ENDPOINT');
+    const endpoint =
+      this.config.get<string>('S3_ENDPOINT') ??
+      this.config.get<string>('MINIO_ENDPOINT');
     const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region = this.config.get<string>('AWS_REGION') ?? this.config.get<string>('S3_REGION') ?? 'us-east-1';
+    const region =
+      this.config.get<string>('AWS_REGION') ??
+      this.config.get<string>('S3_REGION') ??
+      'us-east-1';
     const accessKey =
-      this.config.get<string>('AWS_ACCESS_KEY_ID') ?? this.config.get<string>('MINIO_ACCESS_KEY') ?? '';
+      this.config.get<string>('AWS_ACCESS_KEY_ID') ??
+      this.config.get<string>('MINIO_ACCESS_KEY') ??
+      '';
     const secretKey =
-      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ?? this.config.get<string>('MINIO_SECRET_KEY') ?? '';
+      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ??
+      this.config.get<string>('MINIO_SECRET_KEY') ??
+      '';
     this.bucket =
-      this.config.get<string>('S3_BUCKET') ?? this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
+      this.config.get<string>('S3_BUCKET') ??
+      this.config.get<string>('MINIO_BUCKET') ??
+      'rwptms-screenshots';
 
     const s3Config: ConstructorParameters<typeof S3Client>[0] = {
       region,
-      credentials: accessKey && secretKey ? { accessKeyId: accessKey, secretAccessKey: secretKey } : undefined,
+      credentials:
+        accessKey && secretKey
+          ? { accessKeyId: accessKey, secretAccessKey: secretKey }
+          : undefined,
     };
     if (endpoint) {
       s3Config.endpoint = `http://${endpoint}:${port}`;
       s3Config.forcePathStyle = true;
-      this.logger.log(`Avatar MinIO: ${s3Config.endpoint} bucket=${this.bucket}`);
+      this.logger.log(
+        `Avatar MinIO: ${s3Config.endpoint} bucket=${this.bucket}`,
+      );
     } else {
-      this.logger.warn('MINIO_ENDPOINT not set - avatar uploads may use default S3');
+      this.logger.warn(
+        'MINIO_ENDPOINT not set - avatar uploads may use default S3',
+      );
     }
     this.s3 = new S3Client(s3Config);
   }
@@ -52,7 +70,9 @@ export class AvatarStorageService {
 
   /** True if avatarUrl is a MinIO path we store (avatars/...). */
   static isAvatarPath(storagePath: string | null | undefined): boolean {
-    return typeof storagePath === 'string' && storagePath.startsWith(AVATAR_PREFIX);
+    return (
+      typeof storagePath === 'string' && storagePath.startsWith(AVATAR_PREFIX)
+    );
   }
 
   /** Build storage key: avatars/{orgId}/{userId}/avatar.webp (fixed per user, overwrites on upload). */
@@ -91,7 +111,9 @@ export class AvatarStorageService {
 
   async getStream(key: string): Promise<Readable | null> {
     try {
-      const out = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const out = await this.s3.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
       return (out.Body as Readable) ?? null;
     } catch {
       return null;
@@ -99,6 +121,8 @@ export class AvatarStorageService {
   }
 
   async delete(key: string): Promise<void> {
-    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    await this.s3.send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
   }
 }

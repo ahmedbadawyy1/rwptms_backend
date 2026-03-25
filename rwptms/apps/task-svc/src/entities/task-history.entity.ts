@@ -28,7 +28,11 @@ export class TaskHistory {
   @Column({ name: 'new_value', type: 'text', nullable: true })
   newValue!: string | null;
 
-  @Column({ name: 'changed_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+  @Column({
+    name: 'changed_at',
+    type: 'timestamptz',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
   changedAt!: Date;
 
   @ManyToOne(() => Task, (t) => t.history, { onDelete: 'CASCADE' })

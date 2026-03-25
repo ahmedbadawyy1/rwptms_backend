@@ -26,7 +26,11 @@ export class ProjectMember {
   @Column({ name: 'user_id' })
   userId!: string;
 
-  @Column({ type: 'varchar', length: 30, default: ProjectMemberRole.Contributor })
+  @Column({
+    type: 'varchar',
+    length: 30,
+    default: ProjectMemberRole.Contributor,
+  })
   role!: ProjectMemberRole | string;
 
   @CreateDateColumn({ name: 'joined_at' })

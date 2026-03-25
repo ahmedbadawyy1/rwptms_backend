@@ -23,7 +23,9 @@ import { MailService } from './services/mail.service';
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        url: config.get<string>('AUTH_DB_URL') ?? 'postgresql://rwptms:rwptms_secret@localhost:5433/rwptms_auth',
+        url:
+          config.get<string>('AUTH_DB_URL') ??
+          'postgresql://rwptms:rwptms_secret@localhost:5433/rwptms_auth',
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: process.env.NODE_ENV !== 'production',
       }),
@@ -50,7 +52,9 @@ import { MailService } from './services/mail.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],
@@ -61,7 +65,9 @@ import { MailService } from './services/mail.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],

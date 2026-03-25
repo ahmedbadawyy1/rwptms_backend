@@ -19,7 +19,14 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadedFile } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { ConfigService } from '@nestjs/config';
@@ -59,7 +66,9 @@ export class TaskController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List tasks (filter: project, assignee, status, priority)' })
+  @ApiOperation({
+    summary: 'List tasks (filter: project, assignee, status, priority)',
+  })
   @ApiResponse({ status: 200, description: 'Paginated task list' })
   async list(
     @CurrentUser() user: IAuthUser,
@@ -83,7 +92,10 @@ export class TaskController {
         limit: limit != null ? Number(limit) : undefined,
       }),
     );
-    const result = data as { data: unknown[]; meta: { total: number; page: number; limit: number; totalPages: number } };
+    const result = data as {
+      data: unknown[];
+      meta: { total: number; page: number; limit: number; totalPages: number };
+    };
     const meta: IPaginationMeta | undefined = result.meta
       ? {
           ...result.meta,
@@ -309,7 +321,11 @@ export class TaskController {
     schema: {
       type: 'object',
       properties: {
-        file: { type: 'string', format: 'binary', description: 'File to upload' },
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'File to upload',
+        },
       },
       required: ['file'],
     },
@@ -319,13 +335,24 @@ export class TaskController {
   async uploadAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number },
+    @UploadedFile()
+    file: {
+      buffer?: Buffer;
+      originalname?: string;
+      mimetype?: string;
+      size?: number;
+    },
     @Req() req: { requestId?: string },
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException('File is required. Use multipart/form-data with key "file".');
+      throw new BadRequestException(
+        'File is required. Use multipart/form-data with key "file".',
+      );
     }
-    const safeName = (file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeName = (file.originalname || 'file').replace(
+      /[^a-zA-Z0-9._-]/g,
+      '_',
+    );
     const filename = `${uuidv4()}-${safeName}`;
     const storagePath = `uploads/task-attachments/${id}/${filename}`;
 
@@ -366,25 +393,38 @@ export class TaskController {
         taskId: id,
         attachId,
       }),
-    ) as { id: string; fileName: string; storagePath: string };
+    );
     const raw = String(attachment.fileName ?? 'download').trim();
-    const safeAscii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/^\.+/, '') || 'download';
+    const safeAscii =
+      raw
+        .replace(/[^\x20-\x7e]/g, '_')
+        .replace(/["\\]/g, '_')
+        .replace(/^\.+/, '') || 'download';
     res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"`);
 
     if (TaskAttachmentStorageService.isMinioPath(attachment.storagePath)) {
-      const stream = await this.attachmentStorage.getStream(attachment.storagePath);
+      const stream = await this.attachmentStorage.getStream(
+        attachment.storagePath,
+      );
       if (!stream) {
-        res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found in storage' } });
+        res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'File not found in storage' },
+        });
         return;
       }
       stream.pipe(res);
       return;
     }
 
-    const uploadDir = this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
+    const uploadDir =
+      this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
     const absolutePath = join(uploadDir, attachment.storagePath);
     if (!existsSync(absolutePath)) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found on server' } });
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'File not found on server' },
+      });
       return;
     }
     createReadStream(absolutePath).pipe(res);
@@ -406,8 +446,11 @@ export class TaskController {
         taskId: id,
         attachId,
       }),
-    ) as { id: string; storagePath: string } | null;
-    if (attachment?.storagePath && TaskAttachmentStorageService.isMinioPath(attachment.storagePath)) {
+    );
+    if (
+      attachment?.storagePath &&
+      TaskAttachmentStorageService.isMinioPath(attachment.storagePath)
+    ) {
       await this.attachmentStorage.delete(attachment.storagePath);
     }
     const data = await firstValueFrom(

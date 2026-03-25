@@ -6,7 +6,11 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
-export const SCREENSHOT_STATUS_VALUES = ['pending', 'uploaded', 'deleted'] as const;
+export const SCREENSHOT_STATUS_VALUES = [
+  'pending',
+  'uploaded',
+  'deleted',
+] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUS_VALUES)[number];
 
 @Entity('screenshots')
@@ -28,13 +32,23 @@ export class Screenshot {
   @Column({ type: 'varchar', length: 20, default: 'pending' })
   status!: ScreenshotStatus;
 
-  @Column({ name: 'storage_path', type: 'varchar', length: 512, nullable: true })
+  @Column({
+    name: 'storage_path',
+    type: 'varchar',
+    length: 512,
+    nullable: true,
+  })
   storagePath!: string | null;
 
   @Column({ name: 'file_size', type: 'bigint', nullable: true })
   fileSize!: string | null;
 
-  @Column({ name: 'thumbnail_path', type: 'varchar', length: 512, nullable: true })
+  @Column({
+    name: 'thumbnail_path',
+    type: 'varchar',
+    length: 512,
+    nullable: true,
+  })
   thumbnailPath!: string | null;
 
   @Column({ name: 'checksum', type: 'varchar', length: 64, nullable: true })

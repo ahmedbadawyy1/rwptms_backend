@@ -1,0 +1,53 @@
+import { Controller, Get, Inject, Req, UseGuards } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { firstValueFrom } from 'rxjs';
+import { ClientProxy } from '@nestjs/microservices';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { UserRole } from '@rwptms/shared';
+import type { IAuthUser } from '@rwptms/shared';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { wrapResponse } from '../../common/helpers/response.helper';
+
+/**
+ * Alias routes expected by some frontends (e.g. GET /v1/monitoring/policy/me).
+ * Mirrors {@link AdminController#getPolicy}.
+ */
+@ApiTags('Monitoring')
+@ApiBearerAuth('access-token')
+@Controller({ path: 'monitoring', version: '1' })
+@UseGuards(JwtAuthGuard)
+export class MonitoringController {
+  constructor(
+    @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
+  ) {}
+
+  private reqId(req: { requestId?: string }) {
+    return req?.requestId;
+  }
+
+  @Get('policy/me')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({
+    summary: 'Get org monitoring policy (alias for /v1/admin/policy)',
+  })
+  @ApiResponse({ status: 200, description: 'Policy' })
+  async getPolicyMe(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.GET_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+}

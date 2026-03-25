@@ -10,7 +10,12 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
-export const TASK_PRIORITY_VALUES = ['critical', 'high', 'medium', 'low'] as const;
+export const TASK_PRIORITY_VALUES = [
+  'critical',
+  'high',
+  'medium',
+  'low',
+] as const;
 export type TaskPriority = (typeof TASK_PRIORITY_VALUES)[number];
 
 export class CreateTaskDto {

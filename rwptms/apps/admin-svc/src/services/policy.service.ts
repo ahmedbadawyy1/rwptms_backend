@@ -17,8 +17,10 @@ export type UpdatePolicyDto = {
 @Injectable()
 export class PolicyService {
   constructor(
-    @InjectRepository(MonitoringPolicy) private readonly policyRepo: Repository<MonitoringPolicy>,
-    @InjectRepository(PolicyAcknowledgement) private readonly ackRepo: Repository<PolicyAcknowledgement>,
+    @InjectRepository(MonitoringPolicy)
+    private readonly policyRepo: Repository<MonitoringPolicy>,
+    @InjectRepository(PolicyAcknowledgement)
+    private readonly ackRepo: Repository<PolicyAcknowledgement>,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     private readonly auditService: AuditService,
   ) {}
@@ -26,7 +28,12 @@ export class PolicyService {
   async listAcknowledgements(
     orgId: string,
     pagination: { page: number; limit: number },
-  ): Promise<{ data: PolicyAcknowledgement[]; total: number; page: number; limit: number }> {
+  ): Promise<{
+    data: PolicyAcknowledgement[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
     const page = Math.max(1, pagination.page);
     const limit = Math.max(1, Math.min(pagination.limit, 100));
     const skip = (page - 1) * limit;
@@ -40,7 +47,9 @@ export class PolicyService {
   }
 
   async getPolicy(orgId: string): Promise<MonitoringPolicy> {
-    let policy = await this.policyRepo.findOne({ where: { organizationId: orgId } });
+    let policy = await this.policyRepo.findOne({
+      where: { organizationId: orgId },
+    });
     if (!policy) {
       policy = this.policyRepo.create({
         organizationId: orgId,
@@ -61,7 +70,11 @@ export class PolicyService {
     orgId: string,
     dto: UpdatePolicyDto,
     userId: string,
-    options?: { ipAddress?: string; userAgent?: string; planSupportsScreenshots?: boolean },
+    options?: {
+      ipAddress?: string;
+      userAgent?: string;
+      planSupportsScreenshots?: boolean;
+    },
   ): Promise<MonitoringPolicy> {
     const intervalMins = dto.screenshotIntervalMins;
     const retentionDays = dto.screenshotRetentionDays;
@@ -78,7 +91,10 @@ export class PolicyService {
     }
 
     const current = await this.getPolicy(orgId);
-    if (dto.screenshotsEnabled === true && current.screenshotsEnabled !== true) {
+    if (
+      dto.screenshotsEnabled === true &&
+      current.screenshotsEnabled !== true
+    ) {
       if (options?.planSupportsScreenshots === false) {
         throw new Error('Org plan does not support screenshots');
       }
@@ -86,12 +102,18 @@ export class PolicyService {
 
     const oldPolicy = { ...current };
     const updates: Partial<MonitoringPolicy> = {};
-    if (dto.screenshotsEnabled !== undefined) updates.screenshotsEnabled = dto.screenshotsEnabled;
-    if (dto.screenshotIntervalMins !== undefined) updates.screenshotIntervalMins = dto.screenshotIntervalMins;
-    if (dto.screenshotRetentionDays !== undefined) updates.screenshotRetentionDays = dto.screenshotRetentionDays;
-    if (dto.idleThresholdMins !== undefined) updates.idleThresholdMins = dto.idleThresholdMins;
-    if (dto.trackWindowTitles !== undefined) updates.trackWindowTitles = dto.trackWindowTitles;
-    if (dto.employeesCanViewOwn !== undefined) updates.employeesCanViewOwn = dto.employeesCanViewOwn;
+    if (dto.screenshotsEnabled !== undefined)
+      updates.screenshotsEnabled = dto.screenshotsEnabled;
+    if (dto.screenshotIntervalMins !== undefined)
+      updates.screenshotIntervalMins = dto.screenshotIntervalMins;
+    if (dto.screenshotRetentionDays !== undefined)
+      updates.screenshotRetentionDays = dto.screenshotRetentionDays;
+    if (dto.idleThresholdMins !== undefined)
+      updates.idleThresholdMins = dto.idleThresholdMins;
+    if (dto.trackWindowTitles !== undefined)
+      updates.trackWindowTitles = dto.trackWindowTitles;
+    if (dto.employeesCanViewOwn !== undefined)
+      updates.employeesCanViewOwn = dto.employeesCanViewOwn;
 
     if (Object.keys(updates).length === 0) return current;
 
@@ -99,7 +121,9 @@ export class PolicyService {
     updates.policyAcknowledgedAt = null;
     await this.policyRepo.update(current.id, updates);
 
-    const newPolicy = await this.policyRepo.findOne({ where: { id: current.id } });
+    const newPolicy = await this.policyRepo.findOne({
+      where: { id: current.id },
+    });
     if (!newPolicy) throw new Error('Policy not found after update');
     this.eventClient.emit('policy.updated', {
       orgId,
@@ -115,8 +139,12 @@ export class PolicyService {
       action: 'config_change',
       resourceType: 'monitoring_policy',
       resourceId: current.id,
-      oldValues: this.auditService.redactSensitiveFields(oldPolicy as unknown as Record<string, unknown>),
-      newValues: this.auditService.redactSensitiveFields(newPolicy as unknown as Record<string, unknown>),
+      oldValues: this.auditService.redactSensitiveFields(
+        oldPolicy as unknown as Record<string, unknown>,
+      ),
+      newValues: this.auditService.redactSensitiveFields(
+        newPolicy as unknown as Record<string, unknown>,
+      ),
       ipAddress: options?.ipAddress ?? null,
       userAgent: options?.userAgent ?? null,
     });

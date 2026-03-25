@@ -10,6 +10,7 @@ import type { ActivityType, AppCategory } from './entities/activity-log.entity';
 import type { Platform } from './entities/agent-installation.entity';
 import { ClassifierService } from './services/classifier.service';
 import { ActivityService } from './services/activity.service';
+import { RecordValidatorService } from './services/record-validator.service';
 import { DateTime } from 'luxon';
 
 const POLICY_CACHE_TTL = 300; // 5 min
@@ -21,6 +22,7 @@ type RegisterPayload = {
   hostname?: string;
   agentVersion?: string;
   platform?: string;
+  signingKeyHash?: string;
 };
 
 type GetConfigPayload = { userId: string; orgId: string };
@@ -34,12 +36,15 @@ type ActivityRecord = {
   startedAt: string;
   endedAt?: string;
   durationSecs?: number;
+  sequenceNumber?: number;
+  signature?: string;
 };
 
 type ActivityBatchPayload = {
   userId: string;
   orgId: string;
   workSessionId: string;
+  agentTimestamp?: string;
   records: ActivityRecord[];
 };
 
@@ -48,6 +53,7 @@ type HeartbeatPayload = {
   orgId: string;
   currentApp: string;
   activityType: ActivityType;
+  workSessionId?: string;
 };
 
 type ListActivityPayload = {
@@ -62,7 +68,11 @@ type ListActivityPayload = {
   category?: string;
 };
 
-type GetTodayActivityPayload = { userId: string; orgId: string; targetUserId?: string };
+type GetTodayActivityPayload = {
+  userId: string;
+  orgId: string;
+  targetUserId?: string;
+};
 
 type GetAppUsagePayload = {
   userId: string;
@@ -81,19 +91,31 @@ type CreateClassificationPayload = {
 
 type UpdateClassificationPayload = CreateClassificationPayload & { id: string };
 
-type DeleteClassificationPayload = { userId: string; orgId: string; id: string };
+type DeleteClassificationPayload = {
+  userId: string;
+  orgId: string;
+  id: string;
+};
 
 @Controller()
 export class AgentSvcController {
   private readonly logger = new Logger(AgentSvcController.name);
 
   constructor(
-    @InjectRepository(ActivityLog) private readonly activityRepo: Repository<ActivityLog>,
-    @InjectRepository(AppClassification) private readonly classificationRepo: Repository<AppClassification>,
-    @InjectRepository(AgentInstallation) private readonly installationRepo: Repository<AgentInstallation>,
+    @InjectRepository(ActivityLog)
+    private readonly activityRepo: Repository<ActivityLog>,
+    @InjectRepository(AppClassification)
+    private readonly classificationRepo: Repository<AppClassification>,
+    @InjectRepository(AgentInstallation)
+    private readonly installationRepo: Repository<AgentInstallation>,
     private readonly classifier: ClassifierService,
     private readonly activityService: ActivityService,
-    @Inject('REDIS') private readonly redis: { get: (k: string) => Promise<string | null>; setex: (k: string, ttl: number, v: string) => Promise<'OK'> },
+    private readonly recordValidator: RecordValidatorService,
+    @Inject('REDIS')
+    private readonly redis: {
+      get: (k: string) => Promise<string | null>;
+      setex: (k: string, ttl: number, v: string) => Promise<'OK'>;
+    },
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
@@ -115,6 +137,8 @@ export class AgentSvcController {
       await this.installationRepo.update(existing.id, {
         agentVersion: payload.agentVersion ?? existing.agentVersion,
         platform,
+        signingKeyHash:
+          payload.signingKeyHash ?? existing.signingKeyHash ?? null,
         lastSeenAt: now,
         isActive: true,
       });
@@ -126,6 +150,7 @@ export class AgentSvcController {
         organizationId: payload.orgId,
         platform,
         agentVersion: payload.agentVersion ?? null,
+        signingKeyHash: payload.signingKeyHash ?? null,
         hostname,
         firstSeenAt: now,
         lastSeenAt: now,
@@ -148,13 +173,19 @@ export class AgentSvcController {
     }
     try {
       const config = await firstValueFrom(
-        this.adminClient.send(NATS_PATTERNS.ADMIN.GET_POLICY, { orgId: payload.orgId }).pipe(
-          timeout(5000),
-          catchError(() => of({})),
-        ),
+        this.adminClient
+          .send(NATS_PATTERNS.ADMIN.GET_POLICY, { orgId: payload.orgId })
+          .pipe(
+            timeout(5000),
+            catchError(() => of({})),
+          ),
       );
       const toCache = config && typeof config === 'object' ? config : {};
-      await this.redis.setex(cacheKey, POLICY_CACHE_TTL, JSON.stringify(toCache));
+      await this.redis.setex(
+        cacheKey,
+        POLICY_CACHE_TTL,
+        JSON.stringify(toCache),
+      );
       return toCache;
     } catch {
       return {};
@@ -167,7 +198,9 @@ export class AgentSvcController {
       .createQueryBuilder('a')
       .select('a.activity_type', 'type')
       .addSelect('COALESCE(SUM(a.duration_secs), 0)', 'total')
-      .where('a.work_session_id = :workSessionId', { workSessionId: payload.workSessionId })
+      .where('a.work_session_id = :workSessionId', {
+        workSessionId: payload.workSessionId,
+      })
       .groupBy('a.activity_type')
       .getRawMany<{ type: string; total: string }>();
 
@@ -184,7 +217,9 @@ export class AgentSvcController {
   @MessagePattern(NATS_PATTERNS.AGENT.SESSION_SYNC)
   async sessionSync(@Payload() payload: SessionSyncPayload) {
     const state = await firstValueFrom(
-      this.timeClient.send(NATS_PATTERNS.TIME.VALIDATE_SESSION, payload).pipe(timeout(5000)),
+      this.timeClient
+        .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, payload)
+        .pipe(timeout(5000)),
     );
     return state;
   }
@@ -192,10 +227,12 @@ export class AgentSvcController {
   @MessagePattern(NATS_PATTERNS.AGENT.ACTIVITY_BATCH)
   async activityBatch(@Payload() payload: ActivityBatchPayload) {
     const validation = await firstValueFrom(
-      this.timeClient.send(NATS_PATTERNS.TIME.VALIDATE_SESSION, {
-        userId: payload.userId,
-        orgId: payload.orgId,
-      }).pipe(timeout(5000)),
+      this.timeClient
+        .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+        })
+        .pipe(timeout(5000)),
     );
     if (!validation?.active) {
       throw new RpcException({
@@ -205,8 +242,16 @@ export class AgentSvcController {
     }
 
     const records = payload.records ?? [];
+    const validationResult = await this.recordValidator.validateBatch({
+      userId: payload.userId,
+      orgId: payload.orgId,
+      workSessionId: payload.workSessionId,
+      agentTimestamp: payload.agentTimestamp,
+      records,
+    });
+    const acceptedRecords = validationResult.validRecords;
     const valid: Array<ActivityRecord & { appCategory?: AppCategory }> = [];
-    for (const r of records) {
+    for (const r of acceptedRecords) {
       if (!r?.appName || !r?.activityType || !r?.startedAt) continue;
       const started = new Date(r.startedAt);
       if (isNaN(started.getTime())) continue;
@@ -214,7 +259,8 @@ export class AgentSvcController {
     }
 
     for (const r of valid) {
-      (r as { windowTitle?: string }).windowTitle = this.activityService.sanitizeWindowTitle(r.windowTitle) ?? undefined;
+      (r as { windowTitle?: string }).windowTitle =
+        this.activityService.sanitizeWindowTitle(r.windowTitle) ?? undefined;
     }
 
     await this.classifier.classifyBatch(valid, payload.orgId);
@@ -233,7 +279,8 @@ export class AgentSvcController {
         appName: r.appName,
         windowTitle: (r as { windowTitle?: string }).windowTitle ?? null,
         activityType: r.activityType,
-        appCategory: (r as { appCategory?: AppCategory }).appCategory ?? 'uncategorized',
+        appCategory:
+          (r as { appCategory?: AppCategory }).appCategory ?? 'uncategorized',
         startedAt: started,
         endedAt: ended,
         durationSecs,
@@ -253,7 +300,9 @@ export class AgentSvcController {
         .execute();
     }
 
-    const metrics = await this.getSessionMetrics({ workSessionId: payload.workSessionId });
+    const metrics = await this.getSessionMetrics({
+      workSessionId: payload.workSessionId,
+    });
     this.emit('session.metrics.update', {
       workSessionId: payload.workSessionId,
       userId: payload.userId,
@@ -261,7 +310,7 @@ export class AgentSvcController {
       ...metrics,
     });
 
-    return { accepted, rejected };
+    return { accepted, rejected, errors: validationResult.errors };
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.HEARTBEAT)
@@ -270,6 +319,7 @@ export class AgentSvcController {
       app: payload.currentApp,
       status: payload.activityType,
       ts: Date.now(),
+      workSessionId: payload.workSessionId ?? null,
     });
     await this.redis.setex(`heartbeat:${payload.userId}`, HEARTBEAT_TTL, data);
 
@@ -317,7 +367,9 @@ export class AgentSvcController {
     const today = DateTime.now().setZone(tz).toISODate();
     if (!today) return { byHour: {} };
 
-    const nextDay = DateTime.fromISO(today!, { zone: tz }).plus({ days: 1 }).toISODate();
+    const nextDay = DateTime.fromISO(today, { zone: tz })
+      .plus({ days: 1 })
+      .toISODate();
     const logs = await this.activityRepo
       .createQueryBuilder('a')
       .where('a.user_id = :userId', { userId: targetUserId })
@@ -365,7 +417,9 @@ export class AgentSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS)
-  async listClassifications(@Payload() payload: { userId: string; orgId: string }) {
+  async listClassifications(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
     const globals = await this.classificationRepo.find({
       where: { organizationId: IsNull(), isGlobal: true },
       order: { appName: 'ASC' },
@@ -385,7 +439,10 @@ export class AgentSvcController {
     const appName = payload.appName?.trim();
     const category = (payload.category ?? 'uncategorized') as AppCategory;
     if (!appName) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'appName required' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'appName required',
+      });
     }
     const existing = await this.classificationRepo.findOne({
       where: { organizationId: payload.orgId, appName },
@@ -410,12 +467,18 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.UPDATE_CLASSIFICATION)
   async updateClassification(@Payload() payload: UpdateClassificationPayload) {
-    const rule = await this.classificationRepo.findOne({ where: { id: payload.id } });
+    const rule = await this.classificationRepo.findOne({
+      where: { id: payload.id },
+    });
     if (!rule) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Classification not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Classification not found',
+      });
     }
     const updates: Partial<AppClassification> = {};
-    if (payload.category != null) updates.category = payload.category as AppCategory;
+    if (payload.category != null)
+      updates.category = payload.category as AppCategory;
     if (payload.appName != null) updates.appName = payload.appName;
     if (Object.keys(updates).length > 0) {
       await this.classificationRepo.update(payload.id, updates);
@@ -426,9 +489,14 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.DELETE_CLASSIFICATION)
   async deleteClassification(@Payload() payload: DeleteClassificationPayload) {
-    const rule = await this.classificationRepo.findOne({ where: { id: payload.id } });
+    const rule = await this.classificationRepo.findOne({
+      where: { id: payload.id },
+    });
     if (!rule) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Classification not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Classification not found',
+      });
     }
     await this.classificationRepo.delete(payload.id);
     await this.classifier.invalidateOrgCache(payload.orgId);
@@ -444,15 +512,24 @@ export class AgentSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.DEREGISTER_INSTALLATION)
-  async deregisterInstallation(@Payload() payload: { id: string; orgId: string }) {
+  async deregisterInstallation(
+    @Payload() payload: { id: string; orgId: string },
+  ) {
     const inst = await this.installationRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
     if (!inst) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Agent installation not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Agent installation not found',
+      });
     }
     await this.installationRepo.update(payload.id, { isActive: false });
-    this.eventClient.emit('agent.deregistered', { installationId: payload.id, orgId: payload.orgId, userId: inst.userId });
+    this.eventClient.emit('agent.deregistered', {
+      installationId: payload.id,
+      orgId: payload.orgId,
+      userId: inst.userId,
+    });
     return { success: true };
   }
 

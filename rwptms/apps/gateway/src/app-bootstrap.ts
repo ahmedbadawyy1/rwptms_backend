@@ -9,10 +9,14 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
-  const port = config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;
+  const port =
+    config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;
   const corsOriginsRaw = config.get<string>('CORS_ORIGINS');
   const corsOrigins = corsOriginsRaw
-    ? corsOriginsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    ? corsOriginsRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
     : [];
 
   app.use(helmet());
@@ -21,9 +25,13 @@ async function bootstrap() {
     origin:
       corsOrigins.length > 0
         ? corsOrigins
-        : (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
+        : (
+            origin: string | undefined,
+            cb: (err: Error | null, allow?: boolean) => void,
+          ) => {
             if (!origin) return cb(null, true);
-            if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+            if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin))
+              return cb(null, true);
             cb(null, false);
           },
     credentials: true,
@@ -37,12 +45,17 @@ async function bootstrap() {
     .setTitle('RWPTMS API — NestJS Microservices')
     .setDescription(
       'Remote Workforce Productivity & Task Management System v3.0\n\n' +
-      'Single API Gateway in front of 11 microservices. Authenticate with **POST /v1/auth/login**, then use the returned **access_token** in the Authorize button or as `Authorization: Bearer <token>`.\n\n' +
-      '**Base URL:** `http://localhost:3000` (or your gateway URL). All routes are versioned under `/v1`.',
+        'Single API Gateway in front of 11 microservices. Authenticate with **POST /v1/auth/login**, then use the returned **access_token** in the Authorize button or as `Authorization: Bearer <token>`.\n\n' +
+        '**Base URL:** `http://localhost:3000` (or your gateway URL). All routes are versioned under `/v1`.',
     )
     .setVersion('3.0.0')
     .addBearerAuth(
-      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'RS256 JWT access token from login or refresh' },
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'RS256 JWT access token from login or refresh',
+      },
       'access-token',
     )
     .addTag('Auth', 'Login, registration, MFA, token lifecycle')
@@ -73,10 +86,19 @@ async function bootstrap() {
   // Expose OpenAPI JSON for frontend codegen (e.g. openapi-generator, or fetch from app)
   const httpAdapter = app.getHttpAdapter();
   if (typeof httpAdapter.get === 'function') {
-    httpAdapter.get('/api/docs-json', (_req: unknown, res: { setHeader: (a: string, b: string) => void; json: (body: unknown) => void }) => {
-      res.setHeader('Content-Type', 'application/json');
-      res.json(document);
-    });
+    httpAdapter.get(
+      '/api/docs-json',
+      (
+        _req: unknown,
+        res: {
+          setHeader: (a: string, b: string) => void;
+          json: (body: unknown) => void;
+        },
+      ) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.json(document);
+      },
+    );
   }
 
   await app.listen(port);

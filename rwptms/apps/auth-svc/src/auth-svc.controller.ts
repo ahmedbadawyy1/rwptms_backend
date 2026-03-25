@@ -116,9 +116,14 @@ export class AuthSvcController {
   @MessagePattern(NATS_PATTERNS.AUTH.REGISTER)
   async register(@Payload() payload: RegisterPayload) {
     const { email, password, orgName, firstName, lastName, timezone } = payload;
-    const existing = await this.authUserRepo.findOne({ where: { email: email.toLowerCase() } });
+    const existing = await this.authUserRepo.findOne({
+      where: { email: email.toLowerCase() },
+    });
     if (existing) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Email already registered' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Email already registered',
+      });
     }
     const passwordHash = await this.passwordService.hashPassword(password);
     const user = await this.authUserRepo.save({
@@ -171,20 +176,29 @@ export class AuthSvcController {
         where: { email: email.toLowerCase() },
       });
       if (!user) {
-        throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+        throw new RpcException({
+          code: 'UNAUTHORIZED',
+          message: 'Invalid credentials',
+        });
       }
 
       const failedKey = FAILED_ATTEMPTS_KEY(user.id);
       let attempts = parseInt((await this.redis.get(failedKey)) ?? '0', 10);
       if (attempts >= PROGRESSIVE_DELAY_AFTER_ATTEMPTS) {
-        const delay = PROGRESSIVE_DELAY_BASE_MS * (attempts - PROGRESSIVE_DELAY_AFTER_ATTEMPTS + 1);
+        const delay =
+          PROGRESSIVE_DELAY_BASE_MS *
+          (attempts - PROGRESSIVE_DELAY_AFTER_ATTEMPTS + 1);
         await new Promise((r) => setTimeout(r, Math.min(delay, 5000)));
       }
 
-      const valid = await this.passwordService.verifyPassword(password, user.passwordHash);
+      const valid = await this.passwordService.verifyPassword(
+        password,
+        user.passwordHash,
+      );
       if (!valid) {
         attempts = await this.redis.incr(failedKey);
-        if (attempts === 1) await this.redis.expire(failedKey, FAILED_ATTEMPTS_TTL);
+        if (attempts === 1)
+          await this.redis.expire(failedKey, FAILED_ATTEMPTS_TTL);
         if (attempts >= MAX_FAILED_ATTEMPTS) {
           await this.authUserRepo.update(
             { id: user.id },
@@ -193,17 +207,29 @@ export class AuthSvcController {
               failedLoginAttempts: user.failedLoginAttempts + attempts,
             },
           );
-          throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+          throw new RpcException({
+            code: 'UNAUTHORIZED',
+            message: 'Invalid credentials',
+          });
         }
-        throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+        throw new RpcException({
+          code: 'UNAUTHORIZED',
+          message: 'Invalid credentials',
+        });
       }
 
       if (user.lockedUntil && user.lockedUntil > new Date()) {
-        throw new RpcException({ code: 'UNAUTHORIZED', message: 'Account temporarily locked' });
+        throw new RpcException({
+          code: 'UNAUTHORIZED',
+          message: 'Account temporarily locked',
+        });
       }
 
       if (user.status !== AuthUserStatus.ACTIVE) {
-        throw new RpcException({ code: 'ACCOUNT_SUSPENDED', message: 'Account is not active' });
+        throw new RpcException({
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Account is not active',
+        });
       }
 
       await this.redis.del(failedKey);
@@ -221,10 +247,13 @@ export class AuthSvcController {
       }
 
       let orgId = (payload as unknown as { orgId?: string }).orgId ?? '';
-      let role = ((payload as unknown as { role?: UserRole }).role ?? 'employee') as UserRole;
+      let role = ((payload as unknown as { role?: UserRole }).role ??
+        'employee') as UserRole;
       if (!orgId) {
         const res = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.id }),
+          this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+            userId: user.id,
+          }),
         ).catch(() => ({ orgId: null }));
         if (res?.orgId) {
           orgId = res.orgId;
@@ -243,7 +272,13 @@ export class AuthSvcController {
           }
         }
       }
-      const pair = await this.tokenService.generateTokenPair(user.id, orgId, role, ipAddress, userAgent);
+      const pair = await this.tokenService.generateTokenPair(
+        user.id,
+        orgId,
+        role,
+        ipAddress,
+        userAgent,
+      );
       this.eventClient.emit('audit.log', {
         action: 'login',
         userId: user.id,
@@ -265,9 +300,14 @@ export class AuthSvcController {
   @MessagePattern(NATS_PATTERNS.AUTH.REFRESH)
   async refresh(@Payload() payload: RefreshPayload) {
     try {
-      const refreshToken = payload.refreshToken ?? (payload as unknown as { refresh_token?: string }).refresh_token;
+      const refreshToken =
+        payload.refreshToken ??
+        (payload as unknown as { refresh_token?: string }).refresh_token;
       if (!refreshToken) {
-        throw new RpcException({ code: 'VALIDATION_ERROR', message: 'refresh_token is required' });
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'refresh_token is required',
+        });
       }
       const pair = await this.tokenService.rotateRefreshToken(
         refreshToken,
@@ -275,7 +315,10 @@ export class AuthSvcController {
         payload.userAgent,
       );
       if (!pair) {
-        throw new RpcException({ code: 'REFRESH_TOKEN_INVALID', message: 'Invalid or reused refresh token' });
+        throw new RpcException({
+          code: 'REFRESH_TOKEN_INVALID',
+          message: 'Invalid or reused refresh token',
+        });
       }
       return pair;
     } catch (e) {
@@ -291,12 +334,18 @@ export class AuthSvcController {
       const decoded = this.tokenService.verifyAccessToken(payload.accessToken);
       const blacklisted = await this.redis.get(`blacklist:${decoded.jti}`);
       if (blacklisted) {
-        throw new RpcException({ code: 'TOKEN_REVOKED', message: 'Token revoked' });
+        throw new RpcException({
+          code: 'TOKEN_REVOKED',
+          message: 'Token revoked',
+        });
       }
       return { userId: decoded.sub, orgId: decoded.org, role: decoded.role };
     } catch (e) {
       if (e instanceof RpcException) throw e;
-      throw new RpcException({ code: 'TOKEN_EXPIRED', message: 'Invalid or expired token' });
+      throw new RpcException({
+        code: 'TOKEN_EXPIRED',
+        message: 'Invalid or expired token',
+      });
     }
   }
 
@@ -313,7 +362,9 @@ export class AuthSvcController {
       let accessJti: string | undefined;
       try {
         if (payload.accessToken) {
-          const decoded = this.tokenService.verifyAccessToken(payload.accessToken);
+          const decoded = this.tokenService.verifyAccessToken(
+            payload.accessToken,
+          );
           accessJti = decoded.jti;
         }
       } catch {
@@ -341,7 +392,9 @@ export class AuthSvcController {
   async mfaSetup(@Payload() payload: { userId: string; email?: string }) {
     let email = payload.email;
     if (!email) {
-      const user = await this.authUserRepo.findOne({ where: { id: payload.userId } });
+      const user = await this.authUserRepo.findOne({
+        where: { id: payload.userId },
+      });
       email = user?.email ?? payload.userId;
     }
     return this.mfaService.generateMfaSecret(payload.userId, email);
@@ -349,15 +402,23 @@ export class AuthSvcController {
 
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_STATUS)
   async mfaStatus(@Payload() payload: { userId: string }) {
-    const user = await this.authUserRepo.findOne({ where: { id: payload.userId } });
+    const user = await this.authUserRepo.findOne({
+      where: { id: payload.userId },
+    });
     return { mfaEnabled: !!user?.mfaEnabled };
   }
 
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_VERIFY)
   async mfaVerify(@Payload() payload: MfaVerifyPayload) {
-    const ok = await this.mfaService.verifyTotpCode(payload.userId, payload.code);
+    const ok = await this.mfaService.verifyTotpCode(
+      payload.userId,
+      payload.code,
+    );
     if (!ok) {
-      throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid MFA code' });
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid MFA code',
+      });
     }
     await this.mfaService.setMfaEnabled(payload.userId, true);
     return { success: true };
@@ -365,17 +426,28 @@ export class AuthSvcController {
 
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_CHALLENGE)
   async mfaChallenge(@Payload() payload: MfaChallengePayload) {
-    const mfaToken = payload.mfaToken ?? (payload as unknown as { mfa_token?: string }).mfa_token;
+    const mfaToken =
+      payload.mfaToken ??
+      (payload as unknown as { mfa_token?: string }).mfa_token;
     if (!mfaToken) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'mfa_token is required' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'mfa_token is required',
+      });
     }
     let payloadDecoded: { sub: string };
     try {
       payloadDecoded = this.tokenService.verifyMfaToken(mfaToken);
     } catch {
-      throw new RpcException({ code: 'TOKEN_EXPIRED', message: 'MFA challenge expired' });
+      throw new RpcException({
+        code: 'TOKEN_EXPIRED',
+        message: 'MFA challenge expired',
+      });
     }
-    let ok = await this.mfaService.verifyTotpCode(payloadDecoded.sub, payload.code);
+    let ok = await this.mfaService.verifyTotpCode(
+      payloadDecoded.sub,
+      payload.code,
+    );
     if (!ok) {
       const emailOtpKey = `mfa_otp:${payloadDecoded.sub}`;
       const storedCode = await this.redis.get(emailOtpKey);
@@ -385,12 +457,19 @@ export class AuthSvcController {
       }
     }
     if (!ok) {
-      throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid MFA code' });
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid MFA code',
+      });
     }
-    const user = await this.authUserRepo.findOne({ where: { id: payloadDecoded.sub } });
-    if (!user) throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
+    const user = await this.authUserRepo.findOne({
+      where: { id: payloadDecoded.sub },
+    });
+    if (!user)
+      throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
     const orgId = (payload as unknown as { orgId?: string }).orgId ?? '';
-    const role = ((payload as unknown as { role?: UserRole }).role ?? 'employee') as UserRole;
+    const role = ((payload as unknown as { role?: UserRole }).role ??
+      'employee') as UserRole;
     return this.tokenService.generateTokenPair(
       user.id,
       orgId,
@@ -403,19 +482,30 @@ export class AuthSvcController {
   private static readonly MFA_OTP_TTL_SEC = 5 * 60; // 5 minutes
 
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_SEND_OTP)
-  async mfaSendOtp(@Payload() payload: { mfaToken?: string; mfa_token?: string }) {
+  async mfaSendOtp(
+    @Payload() payload: { mfaToken?: string; mfa_token?: string },
+  ) {
     const mfaToken = payload.mfaToken ?? payload.mfa_token;
     if (!mfaToken) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'mfa_token is required' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'mfa_token is required',
+      });
     }
     let payloadDecoded: { sub: string };
     try {
       payloadDecoded = this.tokenService.verifyMfaToken(mfaToken);
     } catch {
-      throw new RpcException({ code: 'TOKEN_EXPIRED', message: 'MFA challenge expired' });
+      throw new RpcException({
+        code: 'TOKEN_EXPIRED',
+        message: 'MFA challenge expired',
+      });
     }
-    const user = await this.authUserRepo.findOne({ where: { id: payloadDecoded.sub } });
-    if (!user) throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
+    const user = await this.authUserRepo.findOne({
+      where: { id: payloadDecoded.sub },
+    });
+    if (!user)
+      throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
     const code = String(Math.floor(100_000 + Math.random() * 900_000)); // 6 digits
     const emailOtpKey = `mfa_otp:${user.id}`;
     await this.redis.set(emailOtpKey, code, AuthSvcController.MFA_OTP_TTL_SEC);
@@ -443,7 +533,8 @@ export class AuthSvcController {
       ipAddress: payload.ipAddress ?? null,
     });
     const resetBaseUrl =
-      (payload as ForgotPasswordPayload & { resetBaseUrl?: string }).resetBaseUrl ??
+      (payload as ForgotPasswordPayload & { resetBaseUrl?: string })
+        .resetBaseUrl ??
       this.config.get<string>('RESET_PASSWORD_BASE_URL') ??
       'http://localhost:5173';
     const resetLink = `${resetBaseUrl.replace(/\/$/, '')}/reset?token=${rawToken}`;
@@ -466,7 +557,10 @@ export class AuthSvcController {
       relations: ['user'],
     });
     if (!row || row.usedAt || row.expiresAt < new Date()) {
-      throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid or expired reset token' });
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid or expired reset token',
+      });
     }
     const hash = await this.passwordService.hashPassword(payload.newPassword);
     await this.authUserRepo.update({ id: row.userId }, { passwordHash: hash });
@@ -477,18 +571,37 @@ export class AuthSvcController {
 
   @MessagePattern(NATS_PATTERNS.AUTH.CHANGE_PASSWORD)
   async changePassword(
-    @Payload() payload: { userId: string; currentPassword: string; newPassword: string },
+    @Payload()
+    payload: {
+      userId: string;
+      currentPassword: string;
+      newPassword: string;
+    },
   ) {
-    const user = await this.authUserRepo.findOne({ where: { id: payload.userId } });
+    const user = await this.authUserRepo.findOne({
+      where: { id: payload.userId },
+    });
     if (!user) {
-      throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid credentials',
+      });
     }
-    const valid = await this.passwordService.verifyPassword(payload.currentPassword, user.passwordHash);
+    const valid = await this.passwordService.verifyPassword(
+      payload.currentPassword,
+      user.passwordHash,
+    );
     if (!valid) {
-      throw new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid credentials',
+      });
     }
     const hash = await this.passwordService.hashPassword(payload.newPassword);
-    await this.authUserRepo.update({ id: payload.userId }, { passwordHash: hash });
+    await this.authUserRepo.update(
+      { id: payload.userId },
+      { passwordHash: hash },
+    );
     return { success: true };
   }
 
@@ -530,12 +643,18 @@ export class AuthSvcController {
         email: inv.email,
       }),
     ).catch(() => ({ user: null }));
-    const invitedUser = (invitedLookup as { user?: { id: string } | null }).user;
+    const invitedUser = (invitedLookup as { user?: { id: string } | null })
+      .user;
     if (!invitedUser) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Invited user not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Invited user not found',
+      });
     }
 
-    const passwordHash = await this.passwordService.hashPassword(payload.password);
+    const passwordHash = await this.passwordService.hashPassword(
+      payload.password,
+    );
     const existingAuthUser = await this.authUserRepo.findOne({
       where: { email: inv.email.toLowerCase() },
     });

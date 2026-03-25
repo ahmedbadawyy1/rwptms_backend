@@ -1,9 +1,4 @@
-import {
-  Check,
-  Column,
-  Entity,
-  PrimaryGeneratedColumn,
-} from 'typeorm';
+import { Check, Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('agent_versions')
 @Check(`"platform" IN ('windows', 'macos', 'linux', 'all')`)
@@ -20,7 +15,12 @@ export class AgentVersion {
   @Column({ name: 'release_notes', type: 'text', nullable: true })
   releaseNotes!: string | null;
 
-  @Column({ name: 'download_url', type: 'varchar', length: 512, nullable: true })
+  @Column({
+    name: 'download_url',
+    type: 'varchar',
+    length: 512,
+    nullable: true,
+  })
   downloadUrl!: string | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })

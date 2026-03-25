@@ -1,5 +1,12 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsEmail, IsOptional, IsString, IsUrl, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsEmail,
+  IsOptional,
+  IsString,
+  IsUrl,
+  ValidateNested,
+} from 'class-validator';
 
 export class InviteUserDto {
   @IsEmail()

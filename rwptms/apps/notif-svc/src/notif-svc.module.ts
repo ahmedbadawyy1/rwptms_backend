@@ -28,12 +28,22 @@ const QUEUE_NAME = 'webhook-deliveries';
         url:
           config.get<string>('NOTIF_DB_URL') ??
           'postgresql://rwptms:rwptms_secret@localhost:5441/rwptms_notif',
-        entities: [Notification, NotificationPreference, Webhook, WebhookDelivery],
+        entities: [
+          Notification,
+          NotificationPreference,
+          Webhook,
+          WebhookDelivery,
+        ],
         synchronize: process.env.NODE_ENV !== 'production',
       }),
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Notification, NotificationPreference, Webhook, WebhookDelivery]),
+    TypeOrmModule.forFeature([
+      Notification,
+      NotificationPreference,
+      Webhook,
+      WebhookDelivery,
+    ]),
   ],
   controllers: [NotifSvcController],
   providers: [
@@ -55,7 +65,10 @@ const QUEUE_NAME = 'webhook-deliveries';
         const url = config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
         const u = new URL(url);
         return new Queue(QUEUE_NAME, {
-          connection: { host: u.hostname || 'localhost', port: parseInt(u.port || '6379', 10) },
+          connection: {
+            host: u.hostname || 'localhost',
+            port: parseInt(u.port || '6379', 10),
+          },
         });
       },
       inject: [ConfigService],
@@ -69,9 +82,19 @@ const QUEUE_NAME = 'webhook-deliveries';
           QUEUE_NAME,
           async (job) => {
             const { webhookId, event, payload, attemptCount } = job.data;
-            await webhookService.deliverWebhook(webhookId, event, payload, attemptCount);
+            await webhookService.deliverWebhook(
+              webhookId,
+              event,
+              payload,
+              attemptCount,
+            );
           },
-          { connection: { host: u.hostname || 'localhost', port: parseInt(u.port || '6379', 10) } },
+          {
+            connection: {
+              host: u.hostname || 'localhost',
+              port: parseInt(u.port || '6379', 10),
+            },
+          },
         );
         return worker;
       },
@@ -82,7 +105,11 @@ const QUEUE_NAME = 'webhook-deliveries';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -91,7 +118,11 @@ const QUEUE_NAME = 'webhook-deliveries';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

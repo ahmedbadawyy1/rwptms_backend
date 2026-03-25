@@ -10,8 +10,10 @@ import type { ReportPeriod } from '../entities/productivity-report.entity';
 @Injectable()
 export class ReportGeneratorService {
   constructor(
-    @InjectRepository(ProductivityReport) private readonly reportRepo: Repository<ProductivityReport>,
-    @InjectRepository(AppUsageSummary) private readonly usageRepo: Repository<AppUsageSummary>,
+    @InjectRepository(ProductivityReport)
+    private readonly reportRepo: Repository<ProductivityReport>,
+    @InjectRepository(AppUsageSummary)
+    private readonly usageRepo: Repository<AppUsageSummary>,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
@@ -23,7 +25,10 @@ export class ReportGeneratorService {
     return (activeSecs / total) * 100;
   }
 
-  computeTaskEfficiency(estimatedHours: number, actualHours: number): number | null {
+  computeTaskEfficiency(
+    estimatedHours: number,
+    actualHours: number,
+  ): number | null {
     if (actualHours <= 0) return null;
     return (estimatedHours / actualHours) * 100;
   }
@@ -36,45 +41,83 @@ export class ReportGeneratorService {
     const from = date;
     const to = date;
 
-    const [sessionsRes, appUsage, taskStats, classifications] = await Promise.all([
-      firstValueFrom(
-        this.timeClient.send(NATS_PATTERNS.TIME.GET_SESSIONS, { userId, orgId, from, to, limit: 50 }).pipe(
-          timeout(10000),
-          catchError(() => of({ data: [] })),
+    const [sessionsRes, appUsage, taskStats, classifications] =
+      await Promise.all([
+        firstValueFrom(
+          this.timeClient
+            .send(NATS_PATTERNS.TIME.GET_SESSIONS, {
+              userId,
+              orgId,
+              from,
+              to,
+              limit: 50,
+            })
+            .pipe(
+              timeout(10000),
+              catchError(() => of({ data: [] })),
+            ),
         ),
-      ),
-      firstValueFrom(
-        this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
-          userId,
-          orgId,
-          startDate: `${date}T00:00:00.000Z`,
-          endDate: `${date}T23:59:59.999Z`,
-        }).pipe(
-          timeout(10000),
-          catchError(() => of([])),
-        ),
-      ) as Promise<{ appName: string; totalSecs: number }[]>,
-      firstValueFrom(
-        this.taskClient.send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, { userId, orgId, startDate: date, endDate: date }).pipe(
-          timeout(10000),
-          catchError(() => of({ tasksStarted: 0, tasksCompleted: 0, tasksOverdue: 0, estimatedHours: 0, actualHours: 0 })),
-        ),
-      ) as Promise<{
-        tasksStarted: number;
-        tasksCompleted: number;
-        tasksOverdue: number;
-        estimatedHours: number;
-        actualHours: number;
-      }>,
-      firstValueFrom(
-        this.agentClient.send(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS, { userId, orgId }).pipe(
-          timeout(5000),
-          catchError(() => of([])),
-        ),
-      ) as Promise<{ appName: string; category: string }[]>,
-    ]);
+        firstValueFrom(
+          this.agentClient
+            .send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
+              userId,
+              orgId,
+              startDate: `${date}T00:00:00.000Z`,
+              endDate: `${date}T23:59:59.999Z`,
+            })
+            .pipe(
+              timeout(10000),
+              catchError(() => of([])),
+            ),
+        ) as Promise<{ appName: string; totalSecs: number }[]>,
+        firstValueFrom(
+          this.taskClient
+            .send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, {
+              userId,
+              orgId,
+              startDate: date,
+              endDate: date,
+            })
+            .pipe(
+              timeout(10000),
+              catchError(() =>
+                of({
+                  tasksStarted: 0,
+                  tasksCompleted: 0,
+                  tasksOverdue: 0,
+                  estimatedHours: 0,
+                  actualHours: 0,
+                }),
+              ),
+            ),
+        ) as Promise<{
+          tasksStarted: number;
+          tasksCompleted: number;
+          tasksOverdue: number;
+          estimatedHours: number;
+          actualHours: number;
+        }>,
+        firstValueFrom(
+          this.agentClient
+            .send(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS, { userId, orgId })
+            .pipe(
+              timeout(5000),
+              catchError(() => of([])),
+            ),
+        ) as Promise<{ appName: string; category: string }[]>,
+      ]);
 
-    const sessions = (sessionsRes as { data?: Array<{ totalSecs?: number; activeSecs?: number; idleSecs?: number; productivityPct?: string }> }).data ?? [];
+    const sessions =
+      (
+        sessionsRes as {
+          data?: Array<{
+            totalSecs?: number;
+            activeSecs?: number;
+            idleSecs?: number;
+            productivityPct?: string;
+          }>;
+        }
+      ).data ?? [];
     let totalWorkSecs = 0;
     let activeSecs = 0;
     let idleSecs = 0;
@@ -86,7 +129,8 @@ export class ReportGeneratorService {
       totalWorkSecs += ts;
       activeSecs += as;
       idleSecs += is_;
-      if (s.productivityPct != null) productivityPct = String(s.productivityPct);
+      if (s.productivityPct != null)
+        productivityPct = String(s.productivityPct);
     }
     if (productivityPct == null) {
       const pct = this.computeProductivityPct(activeSecs, idleSecs);
@@ -113,8 +157,10 @@ export class ReportGeneratorService {
       if (distractingCategories.has(cat)) distractingSecs += u.totalSecs;
     }
     const totalAppSecs = appUsage.reduce((sum, u) => sum + u.totalSecs, 0);
-    const productiveAppPct = totalAppSecs > 0 ? (productiveSecs / totalAppSecs) * 100 : null;
-    const distractingAppPct = totalAppSecs > 0 ? (distractingSecs / totalAppSecs) * 100 : null;
+    const productiveAppPct =
+      totalAppSecs > 0 ? (productiveSecs / totalAppSecs) * 100 : null;
+    const distractingAppPct =
+      totalAppSecs > 0 ? (distractingSecs / totalAppSecs) * 100 : null;
 
     const estHours = taskStats.estimatedHours ?? 0;
     const actHours = taskStats.actualHours ?? 0;
@@ -138,15 +184,20 @@ export class ReportGeneratorService {
         actualHours: String(actHours),
         efficiencyPct: efficiencyPct != null ? String(efficiencyPct) : null,
         topApp,
-        productiveAppPct: productiveAppPct != null ? String(productiveAppPct) : null,
-        distractingAppPct: distractingAppPct != null ? String(distractingAppPct) : null,
+        productiveAppPct:
+          productiveAppPct != null ? String(productiveAppPct) : null,
+        distractingAppPct:
+          distractingAppPct != null ? String(distractingAppPct) : null,
         generatedAt,
       }),
     );
 
     const daySecs = 24 * 3600;
     for (const u of appUsage) {
-      const pctOfDay = totalWorkSecs > 0 ? (u.totalSecs / totalWorkSecs) * 100 : (u.totalSecs / daySecs) * 100;
+      const pctOfDay =
+        totalWorkSecs > 0
+          ? (u.totalSecs / totalWorkSecs) * 100
+          : (u.totalSecs / daySecs) * 100;
       await this.usageRepo.save(
         this.usageRepo.create({
           userId,

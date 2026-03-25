@@ -23,7 +23,7 @@ Base path: **`/v1/agent`**. **Auth:** Bearer (same JWT as user; agent identifies
 
 ## POST /v1/agent/register
 
-**Request body:** `{ hostname?: string; agentVersion?: string }`
+**Request body:** `{ hostname?: string; agentVersion?: string; signingKeyHash?: string }`
 
 **Response:** `IApiResponse<{ installationId: string; config?: object }>`
 
@@ -33,6 +33,14 @@ Base path: **`/v1/agent`**. **Auth:** Bearer (same JWT as user; agent identifies
 
 **Response:** `IApiResponse<AgentConfig>`  
 e.g. `{ screenshotIntervalMins, idleThresholdMins, trackWindowTitles, ... }`
+
+---
+
+## Screenshots (capture upload)
+
+After taking a screenshot, upload it with **`POST /v1/screenshots/upload`** (multipart field **`screenshot`**). Requires an **active check-in** and org screenshots enabled. Full flow, errors, and portal display are documented in **[Screenshots — Agent & portal](./13-screenshots-agent-and-portal.md)**.
+
+**After login (Flutter agent):** before showing “Check in”, derive whether the user already has an **active work session** and switch the UI to “Check out” when needed. See **[Flutter agent session startup](./15-agent-flutter-session-startup.md)**.
 
 ---
 
@@ -50,18 +58,55 @@ e.g. `{ screenshotIntervalMins, idleThresholdMins, trackWindowTitles, ... }`
 
 ```ts
 {
-  sessionId: string;
-  activities: Array<{
-    timestamp: string;
+  workSessionId: string;
+  agentTimestamp?: string; // ISO datetime from agent clock
+  records: Array<{
     appName: string;
+    activityType: 'active' | 'idle';
+    startedAt: string;      // ISO datetime
+    endedAt?: string;       // ISO datetime
     windowTitle?: string;
-    category?: string;
-    durationSeconds?: number;
+    durationSecs?: number;
+    sequenceNumber?: number;
+    signature?: string;     // HMAC sha256 hex
   }>;
 }
 ```
 
-**Response:** `IApiResponse<{ received: number }>`
+**Response:** `IApiResponse<{ accepted: number; rejected: number; errors?: string[] }>`
+
+### Flutter signed payload example
+
+```json
+{
+  "workSessionId": "9a27bdb4-7062-49db-9274-b9097b18c643",
+  "agentTimestamp": "2026-03-14T21:18:05.000Z",
+  "records": [
+    {
+      "appName": "Visual Studio Code",
+      "windowTitle": "rwptms - agent-svc.controller.ts",
+      "activityType": "active",
+      "startedAt": "2026-03-14T21:17:55.000Z",
+      "endedAt": "2026-03-14T21:18:00.000Z",
+      "durationSecs": 5,
+      "sequenceNumber": 101,
+      "signature": "f3b8b7f10f8ad8a3b7c9a1d7f4f2e8d3f9a4b6c7d8e9f0a1b2c3d4e5f6071829"
+    },
+    {
+      "appName": "Slack",
+      "activityType": "idle",
+      "startedAt": "2026-03-14T21:18:00.000Z",
+      "endedAt": "2026-03-14T21:18:05.000Z",
+      "durationSecs": 5,
+      "sequenceNumber": 102,
+      "signature": "3d1f9a7be5c0d42d9fa87fce1e44be4d6aef03be80f24c9f8b5db4f3f42ab7d0"
+    }
+  ]
+}
+```
+
+The signature must match the canonical payload:
+`userId|workSessionId|appName|activityType|startedAt|endedAtOrNull|durationOrNull|sequenceNumber`
 
 ---
 
@@ -71,10 +116,10 @@ e.g. `{ screenshotIntervalMins, idleThresholdMins, trackWindowTitles, ... }`
 
 ```ts
 {
-  sessionId: string;
-  status?: string;
-  currentApp?: string;
-  windowTitle?: string;
+  currentApp: string;
+  activityType: 'active' | 'idle';
+  orgId: string;
+  workSessionId?: string;
 }
 ```
 

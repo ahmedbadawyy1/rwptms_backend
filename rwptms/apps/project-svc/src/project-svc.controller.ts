@@ -1,5 +1,11 @@
 import { Controller, Inject, Logger } from '@nestjs/common';
-import { EventPattern, MessagePattern, Payload, ClientProxy, RpcException } from '@nestjs/microservices';
+import {
+  EventPattern,
+  MessagePattern,
+  Payload,
+  ClientProxy,
+  RpcException,
+} from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -49,7 +55,11 @@ export class ProjectSvcController {
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
 
-  private async isOwnerOrOrgAdmin(userId: string, role: string | undefined, projectId: string): Promise<boolean> {
+  private async isOwnerOrOrgAdmin(
+    userId: string,
+    role: string | undefined,
+    projectId: string,
+  ): Promise<boolean> {
     if (role === ORG_ADMIN_ROLE || role === SUPER_ADMIN_ROLE) {
       return true;
     }
@@ -96,16 +106,40 @@ export class ProjectSvcController {
         ownerId: payload.userId,
         startDate: payload.startDate ?? null,
         targetDate: payload.targetDate ?? null,
-        estimatedHours: payload.estimatedHours != null ? String(payload.estimatedHours) : null,
+        estimatedHours:
+          payload.estimatedHours != null
+            ? String(payload.estimatedHours)
+            : null,
         color: payload.color ?? null,
       }),
     );
 
     const columns = await this.columnRepo.save([
-      this.columnRepo.create({ projectId: project.id, name: 'To Do', position: 1, color: '#6B7280' }),
-      this.columnRepo.create({ projectId: project.id, name: 'In Progress', position: 2, color: '#2563EB' }),
-      this.columnRepo.create({ projectId: project.id, name: 'Review', position: 3, color: '#F59E0B' }),
-      this.columnRepo.create({ projectId: project.id, name: 'Done', position: 4, color: '#10B981', isDoneCol: true }),
+      this.columnRepo.create({
+        projectId: project.id,
+        name: 'To Do',
+        position: 1,
+        color: '#6B7280',
+      }),
+      this.columnRepo.create({
+        projectId: project.id,
+        name: 'In Progress',
+        position: 2,
+        color: '#2563EB',
+      }),
+      this.columnRepo.create({
+        projectId: project.id,
+        name: 'Review',
+        position: 3,
+        color: '#F59E0B',
+      }),
+      this.columnRepo.create({
+        projectId: project.id,
+        name: 'Done',
+        position: 4,
+        color: '#10B981',
+        isDoneCol: true,
+      }),
     ]);
 
     await this.projectMemberRepo.save(
@@ -146,13 +180,17 @@ export class ProjectSvcController {
     // Employee (and any non-admin role): only those projects. Org_admin / super_admin / manager: all org projects.
     const roleLower = (payload.role ?? '').toLowerCase();
     const seeAllOrg =
-      roleLower === ORG_ADMIN_ROLE || roleLower === SUPER_ADMIN_ROLE || roleLower === MANAGER_ROLE;
+      roleLower === ORG_ADMIN_ROLE ||
+      roleLower === SUPER_ADMIN_ROLE ||
+      roleLower === MANAGER_ROLE;
 
     let qb = this.projectRepo.createQueryBuilder('p');
 
     if (!seeAllOrg) {
       if (!requestUserId) {
-        this.logger.warn('LIST_PROJECTS: no userId/user_id/sub in payload, returning empty');
+        this.logger.warn(
+          'LIST_PROJECTS: no userId/user_id/sub in payload, returning empty',
+        );
         return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
       }
       const memberRows = await this.projectMemberRepo.find({
@@ -183,7 +221,9 @@ export class ProjectSvcController {
 
     if (payload.search && payload.search.trim()) {
       const term = `%${payload.search.trim().replace(/%/g, '\\%')}%`;
-      qb.andWhere('(p.name ILIKE :term OR p.description ILIKE :term)', { term });
+      qb.andWhere('(p.name ILIKE :term OR p.description ILIKE :term)', {
+        term,
+      });
     }
 
     qb.orderBy('p.created_at', 'DESC').skip(skip).take(limit);
@@ -192,7 +232,10 @@ export class ProjectSvcController {
     const withProgress = await Promise.all(
       projects.map(async (project) => ({
         ...project,
-        progress: await this.projectService.computeProgress(project.id, this.taskClient),
+        progress: await this.projectService.computeProgress(
+          project.id,
+          this.taskClient,
+        ),
       })),
     );
 
@@ -208,8 +251,14 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.GET_BY_ID)
-  async getById(@Payload() payload: { userId: string; orgId?: string; id: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.id, payload.orgId);
+  async getById(
+    @Payload() payload: { userId: string; orgId?: string; id: string },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.id,
+      payload.orgId,
+    );
 
     const where: { id: string; organizationId?: string } = { id: payload.id };
     if (payload.orgId && payload.orgId.trim()) {
@@ -217,13 +266,19 @@ export class ProjectSvcController {
     }
     const project = await this.projectRepo.findOne({ where });
     if (!project) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
     }
 
     const [members, teams, columns, progress] = await Promise.all([
       this.projectMemberRepo.find({ where: { projectId: project.id } }),
       this.projectTeamRepo.find({ where: { projectId: project.id } }),
-      this.columnRepo.find({ where: { projectId: project.id }, order: { position: 'ASC' } }),
+      this.columnRepo.find({
+        where: { projectId: project.id },
+        order: { position: 'ASC' },
+      }),
       this.projectService.computeProgress(project.id, this.taskClient),
     ]);
 
@@ -237,15 +292,26 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.LIST_MEMBERS)
-  async listMembers(@Payload() payload: { userId: string; orgId?: string; projectId: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
-    const where: { id: string; organizationId?: string } = { id: payload.projectId };
+  async listMembers(
+    @Payload() payload: { userId: string; orgId?: string; projectId: string },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
+    const where: { id: string; organizationId?: string } = {
+      id: payload.projectId,
+    };
     if (payload.orgId && payload.orgId.trim()) {
       where.organizationId = payload.orgId;
     }
     const project = await this.projectRepo.findOne({ where });
     if (!project) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
     }
     return this.projectMemberRepo.find({
       where: { projectId: payload.projectId },
@@ -256,18 +322,33 @@ export class ProjectSvcController {
   @MessagePattern(PROJECT_PATTERNS.UPDATE)
   async updateProject(
     @Payload()
-    payload: { userId: string; orgId: string; id: string; role?: string } & Record<string, unknown>,
+    payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      role?: string;
+    } & Record<string, unknown>,
   ) {
-    const allowed = await this.isOwnerOrOrgAdmin(payload.userId, payload.role, payload.id);
+    const allowed = await this.isOwnerOrOrgAdmin(
+      payload.userId,
+      payload.role,
+      payload.id,
+    );
     if (!allowed) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Insufficient permissions' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient permissions',
+      });
     }
 
     const project = await this.projectRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
     if (!project) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
     }
 
     if (typeof payload.name === 'string' && payload.name.trim().length > 0) {
@@ -306,10 +387,16 @@ export class ProjectSvcController {
     }
 
     // Keep status and isArchived in sync
-    if (payload.status === ProjectStatus.Archived || payload.isArchived === true) {
+    if (
+      payload.status === ProjectStatus.Archived ||
+      payload.isArchived === true
+    ) {
       project.status = ProjectStatus.Archived;
       project.isArchived = true;
-    } else if (payload.status === ProjectStatus.Active || payload.isArchived === false) {
+    } else if (
+      payload.status === ProjectStatus.Active ||
+      payload.isArchived === false
+    ) {
       project.status = ProjectStatus.Active;
       project.isArchived = false;
     } else if (payload.status === ProjectStatus.Completed) {
@@ -323,16 +410,34 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.ARCHIVE)
-  async archiveProject(@Payload() payload: { userId: string; orgId: string; id: string; role?: string }) {
-    const allowed = await this.isOwnerOrOrgAdmin(payload.userId, payload.role, payload.id);
+  async archiveProject(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      role?: string;
+    },
+  ) {
+    const allowed = await this.isOwnerOrOrgAdmin(
+      payload.userId,
+      payload.role,
+      payload.id,
+    );
     if (!allowed) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Insufficient permissions' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient permissions',
+      });
     }
     const project = await this.projectRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
     if (!project) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
     }
     project.isArchived = true;
     project.status = ProjectStatus.Archived;
@@ -346,27 +451,60 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.GET_KANBAN)
-  async getKanban(@Payload() payload: { userId: string; orgId: string; projectId: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
-    return this.projectService.getKanbanBoard(payload.projectId, this.taskClient, this.timeClient);
+  async getKanban(
+    @Payload() payload: { userId: string; orgId: string; projectId: string },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
+    return this.projectService.getKanbanBoard(
+      payload.projectId,
+      this.taskClient,
+      this.timeClient,
+    );
   }
 
   @MessagePattern(PROJECT_PATTERNS.REORDER_COLUMNS)
   async reorderColumns(
     @Payload()
-    payload: { userId: string; orgId: string; projectId: string; columnIds: string[] },
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      columnIds: string[];
+    },
   ) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
-    const columns = await this.columnService.reorderColumns(payload.projectId, payload.columnIds);
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
+    const columns = await this.columnService.reorderColumns(
+      payload.projectId,
+      payload.columnIds,
+    );
     return { columns };
   }
 
   @MessagePattern(PROJECT_PATTERNS.ADD_COLUMN)
   async addColumn(
     @Payload()
-    payload: { userId: string; orgId: string; projectId: string; name: string; color?: string; isDoneCol?: boolean },
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      name: string;
+      color?: string;
+      isDoneCol?: boolean;
+    },
   ) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
     const maxPositionRow = await this.columnRepo
       .createQueryBuilder('c')
       .select('MAX(c.position)', 'max')
@@ -398,12 +536,19 @@ export class ProjectSvcController {
       isDoneCol?: boolean;
     },
   ) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
     const column = await this.columnRepo.findOne({
       where: { id: payload.columnId, projectId: payload.projectId },
     });
     if (!column) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Column not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Column not found',
+      });
     }
 
     if (payload.name !== undefined) column.name = payload.name;
@@ -414,26 +559,46 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.DELETE_COLUMN)
-  async deleteColumn(@Payload() payload: { userId: string; orgId: string; projectId: string; columnId: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
+  async deleteColumn(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      columnId: string;
+    },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
     const column = await this.columnRepo.findOne({
       where: { id: payload.columnId, projectId: payload.projectId },
     });
     if (!column) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Column not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Column not found',
+      });
     }
 
     let taskCount = 0;
     try {
       const result = await firstValueFrom(
-        this.taskClient.send(NATS_PATTERNS.TASK.COUNT_BY_COLUMN, { columnId: payload.columnId }),
-      ) as { count?: number };
+        this.taskClient.send(NATS_PATTERNS.TASK.COUNT_BY_COLUMN, {
+          columnId: payload.columnId,
+        }),
+      );
       taskCount = Number(result?.count ?? 0);
     } catch {
       taskCount = 0;
     }
     if (taskCount > 0) {
-      throw new RpcException({ code: 'INVALID_STATE_TRANSITION', message: 'Column has tasks' });
+      throw new RpcException({
+        code: 'INVALID_STATE_TRANSITION',
+        message: 'Column has tasks',
+      });
     }
 
     await this.columnRepo.remove(column);
@@ -441,8 +606,21 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.ADD_MEMBER)
-  async addMember(@Payload() payload: { userId: string; orgId: string; projectId: string; memberUserId: string; role?: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
+  async addMember(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      memberUserId: string;
+      role?: string;
+    },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
     const existing = await this.projectMemberRepo.findOne({
       where: { projectId: payload.projectId, userId: payload.memberUserId },
     });
@@ -459,14 +637,31 @@ export class ProjectSvcController {
   }
 
   @MessagePattern(PROJECT_PATTERNS.REMOVE_MEMBER)
-  async removeMember(@Payload() payload: { userId: string; orgId: string; projectId: string; memberUserId: string }) {
-    await this.projectService.assertMembership(payload.userId, payload.projectId, payload.orgId);
-    await this.projectMemberRepo.delete({ projectId: payload.projectId, userId: payload.memberUserId });
+  async removeMember(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      memberUserId: string;
+    },
+  ) {
+    await this.projectService.assertMembership(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+    );
+    await this.projectMemberRepo.delete({
+      projectId: payload.projectId,
+      userId: payload.memberUserId,
+    });
     return { success: true };
   }
 
   @EventPattern('team.member_added')
-  async syncTeamMembership(@Payload() payload: { teamId: string; userId: string; orgId: string }) {
+  async syncTeamMembership(
+    @Payload() payload: { teamId: string; userId: string; orgId: string },
+  ) {
     const projectTeams = await this.projectTeamRepo
       .createQueryBuilder('pt')
       .innerJoin(Project, 'p', 'p.id = pt.project_id')

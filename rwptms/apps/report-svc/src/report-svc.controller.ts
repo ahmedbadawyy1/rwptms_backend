@@ -1,5 +1,10 @@
 import { Controller, Inject } from '@nestjs/common';
-import { MessagePattern, Payload, RpcException, EventPattern } from '@nestjs/microservices';
+import {
+  MessagePattern,
+  Payload,
+  RpcException,
+  EventPattern,
+} from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, In } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
@@ -31,11 +36,16 @@ type ReportQuery = {
 @Controller()
 export class ReportSvcController {
   constructor(
-    @InjectRepository(ProductivityReport) private readonly reportRepo: Repository<ProductivityReport>,
-    @InjectRepository(AppUsageSummary) private readonly usageRepo: Repository<AppUsageSummary>,
-    @InjectRepository(KpiThreshold) private readonly thresholdRepo: Repository<KpiThreshold>,
-    @InjectRepository(KpiAlert) private readonly alertRepo: Repository<KpiAlert>,
-    @InjectRepository(ReportExport) private readonly exportRepo: Repository<ReportExport>,
+    @InjectRepository(ProductivityReport)
+    private readonly reportRepo: Repository<ProductivityReport>,
+    @InjectRepository(AppUsageSummary)
+    private readonly usageRepo: Repository<AppUsageSummary>,
+    @InjectRepository(KpiThreshold)
+    private readonly thresholdRepo: Repository<KpiThreshold>,
+    @InjectRepository(KpiAlert)
+    private readonly alertRepo: Repository<KpiAlert>,
+    @InjectRepository(ReportExport)
+    private readonly exportRepo: Repository<ReportExport>,
     private readonly reportGenerator: ReportGeneratorService,
     private readonly kpiEvaluator: KpiEvaluatorService,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
@@ -58,10 +68,13 @@ export class ReportSvcController {
     await this.exportProcessor.handleExportJob(payload);
   }
 
-  private parseDateRange(startDate?: string, endDate?: string): { start: string; end: string } {
+  private parseDateRange(
+    startDate?: string,
+    endDate?: string,
+  ): { start: string; end: string } {
     const today = new Date().toISOString().slice(0, 10);
-    const start = (startDate && startDate.trim()) ? startDate.trim() : today;
-    const end = (endDate && endDate.trim()) ? endDate.trim() : start;
+    const start = startDate && startDate.trim() ? startDate.trim() : today;
+    const end = endDate && endDate.trim() ? endDate.trim() : start;
     return { start, end };
   }
 
@@ -69,7 +82,10 @@ export class ReportSvcController {
   async getMyReport(@Payload() payload: ReportQuery) {
     const userId = payload.userId;
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
     const reports = await this.reportRepo.find({
       where: { userId, organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC' },
@@ -85,9 +101,16 @@ export class ReportSvcController {
   async getUserReport(@Payload() payload: ReportQuery) {
     const targetUserId = payload.targetUserId ?? payload.userId;
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
     const reports = await this.reportRepo.find({
-      where: { userId: targetUserId, organizationId: orgId, reportDate: Between(start, end) },
+      where: {
+        userId: targetUserId,
+        organizationId: orgId,
+        reportDate: Between(start, end),
+      },
       order: { reportDate: 'DESC' },
     });
     const summaries = await this.usageRepo.find({
@@ -101,14 +124,22 @@ export class ReportSvcController {
   async getTeamReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
     const teamId = payload.teamId;
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
     const usersRes = await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
-        userId: payload.userId,
-        orgId,
-        teamId,
-        limit: 500,
-      }).pipe(timeout(10000), catchError(() => of({ data: [] as { id: string }[] }))),
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_USERS, {
+          userId: payload.userId,
+          orgId,
+          teamId,
+          limit: 500,
+        })
+        .pipe(
+          timeout(10000),
+          catchError(() => of({ data: [] as { id: string }[] })),
+        ),
     );
     const users = (usersRes as { data?: { id: string }[] }).data ?? [];
     const userIds = users.map((u) => u.id);
@@ -134,13 +165,20 @@ export class ReportSvcController {
       reports: reports.filter((r) => r.userId === uid),
       summaries: summaries.filter((s) => s.userId === uid),
     }));
-    return { productivityReports: reports, appUsageSummaries: summaries, breakdown };
+    return {
+      productivityReports: reports,
+      appUsageSummaries: summaries,
+      breakdown,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_ORG_REPORT)
   async getOrgReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
     const reports = await this.reportRepo.find({
       where: { organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC', userId: 'ASC' },
@@ -154,9 +192,16 @@ export class ReportSvcController {
             .where('u.report_date BETWEEN :start AND :end', { start, end })
             .andWhere('u.user_id IN (:...userIds)', { userIds })
             .getMany();
-    const byDate = new Map<string, { totalWorkSecs: number; totalActive: number; tasksCompleted: number }>();
+    const byDate = new Map<
+      string,
+      { totalWorkSecs: number; totalActive: number; tasksCompleted: number }
+    >();
     for (const r of reports) {
-      const cur = byDate.get(r.reportDate) ?? { totalWorkSecs: 0, totalActive: 0, tasksCompleted: 0 };
+      const cur = byDate.get(r.reportDate) ?? {
+        totalWorkSecs: 0,
+        totalActive: 0,
+        tasksCompleted: 0,
+      };
       cur.totalWorkSecs += r.totalWorkSecs;
       cur.totalActive += r.activeSecs;
       cur.tasksCompleted += r.tasksCompleted;
@@ -171,19 +216,34 @@ export class ReportSvcController {
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_APP_USAGE_BREAKDOWN)
   async getAppUsageBreakdown(
-    @Payload() payload: { userId: string; orgId: string; targetUserId: string; startDate?: string; endDate?: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      targetUserId: string;
+      startDate?: string;
+      endDate?: string;
+    },
   ) {
     const targetUserId = payload.targetUserId;
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
-    const appUsage = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
-        userId: payload.userId,
-        orgId: payload.orgId,
-        targetUserId,
-        startDate: `${start}T00:00:00.000Z`,
-        endDate: `${end}T23:59:59.999Z`,
-      }).pipe(timeout(10000), catchError(() => of([]))),
-    ) as { appName: string; totalSecs: number }[];
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
+    const appUsage = (await firstValueFrom(
+      this.agentClient
+        .send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          targetUserId,
+          startDate: `${start}T00:00:00.000Z`,
+          endDate: `${end}T23:59:59.999Z`,
+        })
+        .pipe(
+          timeout(10000),
+          catchError(() => of([])),
+        ),
+    )) as { appName: string; totalSecs: number }[];
     const summaries = await this.usageRepo.find({
       where: { userId: targetUserId, reportDate: Between(start, end) },
       order: { totalSecs: 'DESC' },
@@ -193,29 +253,48 @@ export class ReportSvcController {
       appName: u.appName,
       totalSecs: u.totalSecs,
       pctOfDay: totalSecs > 0 ? (u.totalSecs / totalSecs) * 100 : 0,
-      category: summaries.find((s) => s.appName === u.appName)?.appCategory ?? null,
+      category:
+        summaries.find((s) => s.appName === u.appName)?.appCategory ?? null,
     }));
     return { userId: targetUserId, startDate: start, endDate: end, breakdown };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_ACTIVITY_TIMELINE)
   async getActivityTimeline(
-    @Payload() payload: { userId: string; orgId: string; targetUserId: string; date?: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      targetUserId: string;
+      date?: string;
+    },
   ) {
     const targetUserId = payload.targetUserId;
     const date = payload.date ?? new Date().toISOString().slice(0, 10);
     const start = `${date}T00:00:00.000Z`;
     const end = `${date}T23:59:59.999Z`;
-    const listRes = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_ACTIVITY, {
-        userId: payload.userId,
-        orgId: payload.orgId,
-        targetUserId,
-        startDate: start,
-        endDate: end,
-        limit: 500,
-      }).pipe(timeout(10000), catchError(() => of({ data: [] }))),
-    ) as { data: Array<{ startedAt?: string; appName?: string; durationSecs?: number; appCategory?: string }> };
+    const listRes = (await firstValueFrom(
+      this.agentClient
+        .send(NATS_PATTERNS.AGENT.LIST_ACTIVITY, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          targetUserId,
+          startDate: start,
+          endDate: end,
+          limit: 500,
+        })
+        .pipe(
+          timeout(10000),
+          catchError(() => of({ data: [] })),
+        ),
+    )) as {
+      data: Array<{
+        startedAt?: string;
+        appName?: string;
+        durationSecs?: number;
+        appCategory?: string;
+      }>;
+    };
     const activities = listRes.data ?? [];
     const byHour: Record<string, typeof activities> = {};
     for (const a of activities) {
@@ -236,15 +315,29 @@ export class ReportSvcController {
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_COMPARISON)
   async getComparison(
-    @Payload() payload: { userId: string; orgId: string; userIds: string[]; startDate?: string; endDate?: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      userIds: string[];
+      startDate?: string;
+      endDate?: string;
+    },
   ) {
     const userIds = Array.isArray(payload.userIds) ? payload.userIds : [];
-    const { start, end } = this.parseDateRange(payload.startDate, payload.endDate);
+    const { start, end } = this.parseDateRange(
+      payload.startDate,
+      payload.endDate,
+    );
     if (userIds.length === 0) {
       return { comparison: [] };
     }
     const reports = await this.reportRepo.find({
-      where: { organizationId: payload.orgId, reportDate: Between(start, end), userId: In(userIds) },
+      where: {
+        organizationId: payload.orgId,
+        reportDate: Between(start, end),
+        userId: In(userIds),
+      },
       order: { userId: 'ASC', reportDate: 'DESC' },
     });
     const summaries = await this.usageRepo.find({
@@ -263,14 +356,29 @@ export class ReportSvcController {
   async managerDashboard(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
     const usersRes = await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
-        userId: payload.userId,
-        orgId,
-        page: 1,
-        limit: 200,
-      }).pipe(timeout(10000), catchError(() => of({ data: [] }))),
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_USERS, {
+          userId: payload.userId,
+          orgId,
+          page: 1,
+          limit: 200,
+        })
+        .pipe(
+          timeout(10000),
+          catchError(() => of({ data: [] })),
+        ),
     );
-    const users = (usersRes as { data?: Array<{ id: string; firstName?: string; lastName?: string; avatar?: string }> }).data ?? [];
+    const users =
+      (
+        usersRes as {
+          data?: Array<{
+            id: string;
+            firstName?: string;
+            lastName?: string;
+            avatar?: string;
+          }>;
+        }
+      ).data ?? [];
     const today = new Date().toISOString().slice(0, 10);
     const result = await Promise.all(
       users.map(async (u) => {
@@ -279,25 +387,50 @@ export class ReportSvcController {
         let currentApp: string | null = null;
         if (heartbeatRaw) {
           try {
-            const h = JSON.parse(heartbeatRaw) as { status?: string; app?: string };
+            const h = JSON.parse(heartbeatRaw) as {
+              status?: string;
+              app?: string;
+            };
             status = h.status ?? 'active';
             currentApp = h.app ?? null;
           } catch {
             status = 'active';
           }
         }
+        let activeSession: {
+          status: string;
+          checkedInAt: Date;
+        } | null = null;
+        if (status === 'offline') {
+          activeSession = await firstValueFrom(
+            this.timeClient
+              .send(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY, {
+                userId: u.id,
+              })
+              .pipe(
+                timeout(5000),
+                catchError(() => of(null)),
+              ),
+          );
+          if (activeSession) {
+            status =
+              activeSession.status === 'on_break' ? 'on_break' : 'active';
+          }
+        }
         const report = await this.reportRepo.findOne({
           where: { userId: u.id, organizationId: orgId, reportDate: today },
         });
+        const checkinFromSession = activeSession?.checkedInAt ?? null;
         return {
           userId: u.id,
-          name: [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Unknown',
+          name:
+            [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Unknown',
           avatar: u.avatar ?? null,
           status,
           currentApp,
           productivityPctToday: report?.productivityPct ?? null,
           tasksCompletedToday: report?.tasksCompleted ?? 0,
-          checkinTime: report ? report.generatedAt : null,
+          checkinTime: report?.generatedAt ?? checkinFromSession,
         };
       }),
     );
@@ -316,7 +449,10 @@ export class ReportSvcController {
       endDate?: string;
     },
   ) {
-    const format = (payload.format === 'pdf' || payload.format === 'csv' ? payload.format : 'pdf') as 'pdf' | 'csv';
+    const format =
+      payload.format === 'pdf' || payload.format === 'csv'
+        ? payload.format
+        : 'pdf';
     const rec = await this.exportRepo.save(
       this.exportRepo.create({
         requestedBy: payload.userId,
@@ -347,17 +483,27 @@ export class ReportSvcController {
     const rec = await this.exportRepo.findOne({
       where: { id: payload.exportId, requestedBy: payload.userId },
     });
-    if (!rec) throw new RpcException({ code: 'NOT_FOUND', message: 'Export not found' });
+    if (!rec)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Export not found',
+      });
     const out: Record<string, unknown> = { ...rec };
     if (rec.status === 'ready' && rec.filePath) {
-      (out as Record<string, unknown>).downloadUrl = `/v1/reports/export/${rec.id}/download`;
+      out.downloadUrl = `/v1/reports/export/${rec.id}/download`;
     }
     return out;
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.LIST_ALERTS)
   async listAlerts(
-    @Payload() payload: { userId: string; orgId: string; page?: number; limit?: number },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number;
+      limit?: number;
+    },
   ) {
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
@@ -367,7 +513,10 @@ export class ReportSvcController {
       skip: (page - 1) * limit,
       take: limit,
     });
-    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    return {
+      data,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.CREATE_THRESHOLD)
@@ -387,8 +536,14 @@ export class ReportSvcController {
       this.thresholdRepo.create({
         organizationId: payload.orgId,
         metricName: payload.metricName,
-        warningThreshold: payload.warningThreshold != null ? String(payload.warningThreshold) : null,
-        criticalThreshold: payload.criticalThreshold != null ? String(payload.criticalThreshold) : null,
+        warningThreshold:
+          payload.warningThreshold != null
+            ? String(payload.warningThreshold)
+            : null,
+        criticalThreshold:
+          payload.criticalThreshold != null
+            ? String(payload.criticalThreshold)
+            : null,
         alertManager: payload.alertManager ?? true,
         alertEmployee: payload.alertEmployee ?? false,
         isActive: true,
@@ -399,28 +554,54 @@ export class ReportSvcController {
 
   @MessagePattern(NATS_PATTERNS.REPORT.UPDATE_THRESHOLD)
   async updateThreshold(
-    @Payload() payload: { userId: string; orgId: string; id: string } & Record<string, unknown>,
+    @Payload()
+    payload: { userId: string; orgId: string; id: string } & Record<
+      string,
+      unknown
+    >,
   ) {
     const existing = await this.thresholdRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
-    if (!existing) throw new RpcException({ code: 'NOT_FOUND', message: 'Threshold not found' });
-    if (payload.metricName != null) existing.metricName = String(payload.metricName);
-    if (payload.warningThreshold !== undefined) existing.warningThreshold = payload.warningThreshold != null ? String(payload.warningThreshold) : null;
-    if (payload.criticalThreshold !== undefined) existing.criticalThreshold = payload.criticalThreshold != null ? String(payload.criticalThreshold) : null;
-    if (payload.alertManager !== undefined) existing.alertManager = Boolean(payload.alertManager);
-    if (payload.alertEmployee !== undefined) existing.alertEmployee = Boolean(payload.alertEmployee);
-    if (payload.isActive !== undefined) existing.isActive = Boolean(payload.isActive);
+    if (!existing)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Threshold not found',
+      });
+    if (payload.metricName != null)
+      existing.metricName = String(payload.metricName);
+    if (payload.warningThreshold !== undefined)
+      existing.warningThreshold =
+        payload.warningThreshold != null
+          ? String(payload.warningThreshold)
+          : null;
+    if (payload.criticalThreshold !== undefined)
+      existing.criticalThreshold =
+        payload.criticalThreshold != null
+          ? String(payload.criticalThreshold)
+          : null;
+    if (payload.alertManager !== undefined)
+      existing.alertManager = Boolean(payload.alertManager);
+    if (payload.alertEmployee !== undefined)
+      existing.alertEmployee = Boolean(payload.alertEmployee);
+    if (payload.isActive !== undefined)
+      existing.isActive = Boolean(payload.isActive);
     await this.thresholdRepo.save(existing);
     return existing;
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.DELETE_THRESHOLD)
-  async deleteThreshold(@Payload() payload: { userId: string; orgId: string; id: string }) {
+  async deleteThreshold(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
     const existing = await this.thresholdRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
-    if (!existing) throw new RpcException({ code: 'NOT_FOUND', message: 'Threshold not found' });
+    if (!existing)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Threshold not found',
+      });
     await this.thresholdRepo.remove(existing);
     return { success: true };
   }

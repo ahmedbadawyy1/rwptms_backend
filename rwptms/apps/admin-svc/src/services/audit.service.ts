@@ -15,18 +15,28 @@ const SENSITIVE_KEYS = [
 @Injectable()
 export class AuditService {
   constructor(
-    @InjectRepository(AuditLog) private readonly auditRepo: Repository<AuditLog>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
   ) {}
 
-  redactSensitiveFields(obj: Record<string, unknown> | null): Record<string, unknown> | null {
+  redactSensitiveFields(
+    obj: Record<string, unknown> | null,
+  ): Record<string, unknown> | null {
     if (obj == null || typeof obj !== 'object') return obj;
     const out = { ...obj };
     for (const key of SENSITIVE_KEYS) {
       if (key in out) (out as Record<string, unknown>)[key] = '[REDACTED]';
     }
     for (const [k, v] of Object.entries(out)) {
-      if (v != null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
-        (out as Record<string, unknown>)[k] = this.redactSensitiveFields(v as Record<string, unknown>);
+      if (
+        v != null &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        !(v instanceof Date)
+      ) {
+        (out as Record<string, unknown>)[k] = this.redactSensitiveFields(
+          v as Record<string, unknown>,
+        );
       }
     }
     return out;
@@ -74,16 +84,31 @@ export class AuditService {
 
     const qb = this.auditRepo
       .createQueryBuilder('a')
-      .where('a.organization_id = :organizationId', { organizationId: filters.organizationId });
+      .where('a.organization_id = :organizationId', {
+        organizationId: filters.organizationId,
+      });
 
-    if (filters.userId) qb.andWhere('a.user_id = :userId', { userId: filters.userId });
-    if (filters.action) qb.andWhere('a.action = :action', { action: filters.action });
-    if (filters.resourceType) qb.andWhere('a.resource_type = :resourceType', { resourceType: filters.resourceType });
-    if (filters.startDate) qb.andWhere('a.performed_at >= :startDate', { startDate: filters.startDate });
-    if (filters.endDate) qb.andWhere('a.performed_at <= :endDate', { endDate: filters.endDate });
+    if (filters.userId)
+      qb.andWhere('a.user_id = :userId', { userId: filters.userId });
+    if (filters.action)
+      qb.andWhere('a.action = :action', { action: filters.action });
+    if (filters.resourceType)
+      qb.andWhere('a.resource_type = :resourceType', {
+        resourceType: filters.resourceType,
+      });
+    if (filters.startDate)
+      qb.andWhere('a.performed_at >= :startDate', {
+        startDate: filters.startDate,
+      });
+    if (filters.endDate)
+      qb.andWhere('a.performed_at <= :endDate', { endDate: filters.endDate });
 
     const total = await qb.getCount();
-    const rows = await qb.orderBy('a.performed_at', 'DESC').skip(skip).take(limit).getMany();
+    const rows = await qb
+      .orderBy('a.performed_at', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getMany();
 
     return {
       data: rows.map((r) => ({

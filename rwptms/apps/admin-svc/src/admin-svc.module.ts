@@ -21,7 +21,9 @@ import { PolicyService } from './services/policy.service';
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        url: config.get<string>('ADMIN_DB_URL') ?? 'postgresql://rwptms:rwptms_secret@localhost:5442/rwptms_admin',
+        url:
+          config.get<string>('ADMIN_DB_URL') ??
+          'postgresql://rwptms:rwptms_secret@localhost:5442/rwptms_admin',
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: process.env.NODE_ENV !== 'production',
       }),
@@ -46,7 +48,9 @@ import { PolicyService } from './services/policy.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],
@@ -57,7 +61,9 @@ import { PolicyService } from './services/policy.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],
@@ -68,7 +74,9 @@ import { PolicyService } from './services/policy.service';
         ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
-            servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'],
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
           },
         }),
       inject: [ConfigService],

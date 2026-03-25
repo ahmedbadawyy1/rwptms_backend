@@ -35,7 +35,12 @@ export class Organization {
   @Column({ name: 'work_end_time', type: 'time', default: '17:00' })
   workEndTime!: string;
 
-  @Column({ name: 'work_days', type: 'varchar', default: '1,2,3,4,5', length: 50 })
+  @Column({
+    name: 'work_days',
+    type: 'varchar',
+    default: '1,2,3,4,5',
+    length: 50,
+  })
   workDays!: string;
 
   @Column({ name: 'is_active', default: true })

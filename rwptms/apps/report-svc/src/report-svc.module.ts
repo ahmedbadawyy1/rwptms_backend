@@ -69,7 +69,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -78,7 +82,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -87,7 +95,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -96,7 +108,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -105,7 +121,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -114,7 +134,11 @@ import { ReportSvcCron } from './report-svc.cron';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

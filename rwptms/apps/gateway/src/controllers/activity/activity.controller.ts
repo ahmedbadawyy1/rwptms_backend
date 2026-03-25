@@ -1,5 +1,18 @@
-import { Controller, Get, Inject, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Inject,
+  Param,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -27,7 +40,16 @@ export class ActivityController {
   @ApiResponse({ status: 200, description: 'Paginated activity' })
   async listActivity(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { page?: number; limit?: number; userId?: string; startDate?: string; endDate?: string; appName?: string; category?: string },
+    @Query()
+    query: {
+      page?: number;
+      limit?: number;
+      userId?: string;
+      startDate?: string;
+      endDate?: string;
+      appName?: string;
+      category?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(

@@ -39,7 +39,11 @@ export class MonitoringPolicy {
   @Column({ name: 'policy_version', type: 'int', default: 1 })
   policyVersion!: number;
 
-  @Column({ name: 'policy_acknowledged_at', type: 'timestamptz', nullable: true })
+  @Column({
+    name: 'policy_acknowledged_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
   policyAcknowledgedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })

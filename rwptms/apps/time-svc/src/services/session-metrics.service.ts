@@ -7,8 +7,10 @@ import { TaskSession } from '../entities/task-session.entity.js';
 @Injectable()
 export class SessionMetricsService {
   constructor(
-    @InjectRepository(WorkSessionBreak) private readonly breakRepo: Repository<WorkSessionBreak>,
-    @InjectRepository(TaskSession) private readonly taskSessionRepo: Repository<TaskSession>,
+    @InjectRepository(WorkSessionBreak)
+    private readonly breakRepo: Repository<WorkSessionBreak>,
+    @InjectRepository(TaskSession)
+    private readonly taskSessionRepo: Repository<TaskSession>,
   ) {}
 
   /**
@@ -47,14 +49,23 @@ export class SessionMetricsService {
       return session.durationSecs;
     }
     const end = session.endedAt ?? now ?? new Date();
-    const endTime = end instanceof Date ? end.getTime() : new Date(end).getTime();
+    const endTime =
+      end instanceof Date ? end.getTime() : new Date(end).getTime();
     let currentSegment = 0;
     if (session.status === 'active' && session.startedAt) {
-      currentSegment = Math.floor((endTime - new Date(session.startedAt).getTime()) / 1000);
-      currentSegment = Math.max(0, currentSegment);
-    } else if (session.status === 'paused' && session.pausedAt && session.startedAt) {
       currentSegment = Math.floor(
-        (new Date(session.pausedAt).getTime() - new Date(session.startedAt).getTime()) / 1000,
+        (endTime - new Date(session.startedAt).getTime()) / 1000,
+      );
+      currentSegment = Math.max(0, currentSegment);
+    } else if (
+      session.status === 'paused' &&
+      session.pausedAt &&
+      session.startedAt
+    ) {
+      currentSegment = Math.floor(
+        (new Date(session.pausedAt).getTime() -
+          new Date(session.startedAt).getTime()) /
+          1000,
       );
       currentSegment = Math.max(0, currentSegment);
     }

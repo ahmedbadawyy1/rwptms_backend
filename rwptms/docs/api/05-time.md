@@ -2,6 +2,8 @@
 
 Base path: **`/v1/time`**. **Auth:** Bearer required.
 
+**Portal (Work Session page):** see [Work Session portal](./14-work-session-portal.md) for how the UI uses these endpoints together.
+
 ---
 
 ## POST /v1/time/checkin
@@ -53,7 +55,7 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 
 **Request body:** none.
 
-**Response:** `IApiResponse<WorkSessionBreak>`
+**Response:** `IApiResponse<{ session: WorkSession; break: WorkSessionBreak }>` — updated work session and the ended break.
 
 ---
 
@@ -126,11 +128,26 @@ Each break includes `date` (work session date).
 
 ---
 
+## GET /v1/time/session/validate
+
+Lightweight “am I checked in?” endpoint for the current user.
+
+**Response:** `IApiResponse<{ active: boolean; sessionId: string | null; userId: string; orgId?: string }>`
+
+If `active` is `true`, the user currently has an open session (server uses “today” internally).
+
+---
+
 ## GET /v1/time/timeline
 
-**Query:** `workSessionId` (required), or `date` (YYYY-MM-DD) + `userId?`
+**Query:** provide **one** of:
 
-**Response:** `IApiResponse<{ workSession; items: Array<{ type; start; end?; data }> }>` — timeline items (work_session, break, task_session) for a specific work session.
+| Param | Description |
+|-------|-------------|
+| `workSessionId` | UUID of the work session. |
+| `date` | `YYYY-MM-DD` — uses the **most recent** work session for that calendar date for the current user (same `date` column as sessions). |
+
+**Response:** `IApiResponse<{ workSession; items: Array<{ type: 'work_session' \| 'break' \| 'task_session'; start; end?; data }> }>` — sorted by `start`. Portal types may map this to `sessions` / `breaks` / `taskSessions` by splitting `items` on `type`.
 
 ---
 

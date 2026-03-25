@@ -44,7 +44,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof RpcException) {
       const err = exception.getError();
-      const body = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : { message: String(err) };
+      const body =
+        typeof err === 'object' && err !== null
+          ? (err as Record<string, unknown>)
+          : { message: String(err) };
       code = (body.code as string) ?? 'INTERNAL_ERROR';
       message = (body.message as string) ?? message;
       details = body.details as Record<string, unknown> | undefined;
@@ -55,18 +58,30 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       if (typeof res === 'object' && res !== null) {
         const o = res as Record<string, unknown>;
         message = (o.message as string) ?? exception.message;
-        code = (typeof o.code === 'string' ? o.code : null) ?? (status === HttpStatus.BAD_REQUEST ? 'VALIDATION_ERROR' : 'HTTP_ERROR');
-        details = o.message && Array.isArray(o.message) ? { errors: o.message } : undefined;
+        code =
+          (typeof o.code === 'string' ? o.code : null) ??
+          (status === HttpStatus.BAD_REQUEST
+            ? 'VALIDATION_ERROR'
+            : 'HTTP_ERROR');
+        details =
+          o.message && Array.isArray(o.message)
+            ? { errors: o.message }
+            : undefined;
       } else {
         message = exception.message;
       }
     } else if (exception instanceof Error) {
       message = exception.message;
       // RPC errors from microservices: check response, error, or parse message as JSON
-      const errObj = exception as Error & { response?: unknown; error?: unknown; data?: unknown };
+      const errObj = exception as Error & {
+        response?: unknown;
+        error?: unknown;
+        data?: unknown;
+      };
       let payload: unknown = errObj.response ?? errObj.error ?? errObj.data;
       if (typeof payload !== 'object' || payload === null) {
-        const msg = typeof exception.message === 'string' ? exception.message.trim() : '';
+        const msg =
+          typeof exception.message === 'string' ? exception.message.trim() : '';
         if (msg.startsWith('{') && msg.endsWith('}')) {
           try {
             payload = JSON.parse(msg) as Record<string, unknown>;
@@ -75,14 +90,24 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           }
         }
       }
-      const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
-      if (body && typeof body.code === 'string' && typeof body.message === 'string') {
+      const body =
+        typeof payload === 'object' && payload !== null
+          ? (payload as Record<string, unknown>)
+          : null;
+      if (
+        body &&
+        typeof body.code === 'string' &&
+        typeof body.message === 'string'
+      ) {
         code = body.code;
         message = body.message;
         details = body.details as Record<string, unknown> | undefined;
         status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
       } else {
-        this.logger.error(`INTERNAL_ERROR: ${exception.message}`, exception.stack);
+        this.logger.error(
+          `INTERNAL_ERROR: ${exception.message}`,
+          exception.stack,
+        );
       }
     }
 

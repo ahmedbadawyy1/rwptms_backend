@@ -15,8 +15,13 @@ export class ImageService {
       throw new Error('INVALID_FILE_TYPE');
     }
     const ok =
-      (buffer[0] === PNG_SIG[0] && buffer[1] === PNG_SIG[1] && buffer[2] === PNG_SIG[2] && buffer[3] === PNG_SIG[3]) ||
-      (buffer[0] === JPEG_SIG[0] && buffer[1] === JPEG_SIG[1] && buffer[2] === JPEG_SIG[2]);
+      (buffer[0] === PNG_SIG[0] &&
+        buffer[1] === PNG_SIG[1] &&
+        buffer[2] === PNG_SIG[2] &&
+        buffer[3] === PNG_SIG[3]) ||
+      (buffer[0] === JPEG_SIG[0] &&
+        buffer[1] === JPEG_SIG[1] &&
+        buffer[2] === JPEG_SIG[2]);
     if (!ok) {
       throw new Error('INVALID_FILE_TYPE');
     }
@@ -33,6 +38,9 @@ export class ImageService {
    * Generate 320x180 thumbnail WebP.
    */
   async generateThumbnail(buffer: Buffer, quality = 50): Promise<Buffer> {
-    return sharp(buffer).resize(320, 180, { fit: 'cover' }).webp({ quality }).toBuffer();
+    return sharp(buffer)
+      .resize(320, 180, { fit: 'cover' })
+      .webp({ quality })
+      .toBuffer();
   }
 }

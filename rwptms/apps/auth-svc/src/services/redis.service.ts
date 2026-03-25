@@ -10,7 +10,8 @@ export class RedisService implements OnModuleDestroy {
 
   private getClient(): Redis {
     if (!this.client) {
-      const url = this.config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+      const url =
+        this.config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
       this.client = new Redis(url);
     }
     return this.client;

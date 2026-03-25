@@ -18,7 +18,14 @@ import {
   UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiBody,
+} from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { RpcException } from '@nestjs/microservices';
@@ -66,7 +73,10 @@ export class UserController {
   @ApiOperation({ summary: 'Get current user profile' })
   @ApiResponse({ status: 200, description: 'User and org data' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  async getMe(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+  async getMe(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
     try {
       let orgId = user.orgId;
       if (!orgId) {
@@ -79,7 +89,8 @@ export class UserController {
         if (!orgId) {
           throw new RpcException({
             code: 'NOT_FOUND',
-            message: 'User profile is not initialized. Please register again to create organization profile.',
+            message:
+              'User profile is not initialized. Please register again to create organization profile.',
           });
         }
       }
@@ -89,11 +100,11 @@ export class UserController {
           orgId,
         }),
       );
-      const mfa = await firstValueFrom(
+      const mfa = (await firstValueFrom(
         this.authClient.send(NATS_PATTERNS.AUTH.MFA_STATUS, {
           userId: user.userId,
         }),
-      ).catch(() => ({ mfaEnabled: false })) as { mfaEnabled?: boolean };
+      ).catch(() => ({ mfaEnabled: false }))) as { mfaEnabled?: boolean };
       const enriched =
         data && typeof data === 'object'
           ? {
@@ -109,9 +120,16 @@ export class UserController {
       if (err instanceof RpcException) {
         throw err;
       }
-      const payload = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code = (payload.code as string) ?? (payload.response as Record<string, unknown>)?.code ?? 'INTERNAL_ERROR';
-      const message = (payload.message as string) ?? (payload.response as Record<string, unknown>)?.message ?? (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.response as Record<string, unknown>)?.code ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (payload.response as Record<string, unknown>)?.message ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
       throw new RpcException({ code, message });
     }
   }
@@ -139,7 +157,13 @@ export class UserController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('avatar'))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { avatar: { type: 'string', format: 'binary' } }, required: ['avatar'] } })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { avatar: { type: 'string', format: 'binary' } },
+      required: ['avatar'],
+    },
+  })
   @ApiOperation({ summary: 'Upload profile image (MinIO, PNG/JPEG → WebP)' })
   @ApiResponse({ status: 200, description: 'Avatar updated' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
@@ -149,29 +173,52 @@ export class UserController {
     @Req() req: { requestId?: string },
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException({ code: 'MISSING_FILE', message: 'No file uploaded' });
+      throw new BadRequestException({
+        code: 'MISSING_FILE',
+        message: 'No file uploaded',
+      });
     }
     if (file.buffer.length > MAX_AVATAR_BYTES) {
-      throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Avatar must be at most 5MB' });
+      throw new BadRequestException({
+        code: 'FILE_TOO_LARGE',
+        message: 'Avatar must be at most 5MB',
+      });
     }
     if (!file.buffer.length || file.buffer.length < 4) {
-      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+      throw new BadRequestException({
+        code: 'INVALID_FILE_TYPE',
+        message: 'File must be PNG or JPEG',
+      });
     }
     const isPng =
-      file.buffer[0] === PNG_SIG[0] && file.buffer[1] === PNG_SIG[1] && file.buffer[2] === PNG_SIG[2] && file.buffer[3] === PNG_SIG[3];
-    const isJpeg = file.buffer[0] === JPEG_SIG[0] && file.buffer[1] === JPEG_SIG[1] && file.buffer[2] === JPEG_SIG[2];
+      file.buffer[0] === PNG_SIG[0] &&
+      file.buffer[1] === PNG_SIG[1] &&
+      file.buffer[2] === PNG_SIG[2] &&
+      file.buffer[3] === PNG_SIG[3];
+    const isJpeg =
+      file.buffer[0] === JPEG_SIG[0] &&
+      file.buffer[1] === JPEG_SIG[1] &&
+      file.buffer[2] === JPEG_SIG[2];
     if (!isPng && !isJpeg) {
-      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+      throw new BadRequestException({
+        code: 'INVALID_FILE_TYPE',
+        message: 'File must be PNG or JPEG',
+      });
     }
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
     if (!orgId) {
-      throw new BadRequestException({ code: 'NOT_FOUND', message: 'Organization not found' });
+      throw new BadRequestException({
+        code: 'NOT_FOUND',
+        message: 'Organization not found',
+      });
     }
     const webp = await sharp(file.buffer).webp({ quality: 85 }).toBuffer();
     const key = this.avatarStorage.buildKey(orgId, user.userId);
@@ -194,24 +241,35 @@ export class UserController {
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
-    const me = (await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
-    )) as { user?: { avatarUrl?: string | null } } | { avatarUrl?: string | null };
+    const me = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_ME, {
+        userId: user.userId,
+        orgId,
+      }),
+    );
     const avatarUrl =
       (me as { user?: { avatarUrl?: string | null } })?.user?.avatarUrl ??
       (me as { avatarUrl?: string | null })?.avatarUrl ??
       null;
     if (!AvatarStorageService.isAvatarPath(avatarUrl)) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No avatar set' } });
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'No avatar set' },
+      });
       return;
     }
     const stream = await this.avatarStorage.getStream(avatarUrl!);
     if (!stream) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Avatar file not found' } });
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Avatar file not found' },
+      });
       return;
     }
     res.setHeader('Content-Type', 'image/webp');
@@ -221,17 +279,25 @@ export class UserController {
   @Delete('auth/me/avatar')
   @ApiOperation({ summary: 'Remove profile image' })
   @ApiResponse({ status: 200, description: 'Avatar removed' })
-  async deleteMyAvatar(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+  async deleteMyAvatar(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
-    const me = (await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.GET_ME, { userId: user.userId, orgId }),
-    )) as { user?: { avatarUrl?: string | null } } | { avatarUrl?: string | null };
+    const me = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_ME, {
+        userId: user.userId,
+        orgId,
+      }),
+    );
     const avatarUrl =
       (me as { user?: { avatarUrl?: string | null } })?.user?.avatarUrl ??
       (me as { avatarUrl?: string | null })?.avatarUrl ??
@@ -252,7 +318,10 @@ export class UserController {
   @Post('auth/change-password')
   @ApiOperation({ summary: 'Change password (authenticated)' })
   @ApiResponse({ status: 200, description: 'Password changed' })
-  @ApiResponse({ status: 400, description: 'Validation or wrong current password' })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation or wrong current password',
+  })
   async changePassword(
     @CurrentUser() user: IAuthUser,
     @Body() dto: ChangePasswordDto,
@@ -271,7 +340,10 @@ export class UserController {
   @Get('organizations/me')
   @ApiOperation({ summary: 'Get current organization' })
   @ApiResponse({ status: 200, description: 'Organization' })
-  async getOrg(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+  async getOrg(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_ORG, {
         userId: user.userId,
@@ -302,7 +374,10 @@ export class UserController {
   @Get('organizations/me/stats')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
-  async getOrgStats(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
+  async getOrgStats(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.userClient.send(NATS_PATTERNS.USER.GET_ORG_STATS, {
         userId: user.userId,
@@ -317,7 +392,8 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async listUsers(
     @CurrentUser() user: IAuthUser,
-    @Query() query: PaginationDto & { search?: string; role?: string; status?: string },
+    @Query()
+    query: PaginationDto & { search?: string; role?: string; status?: string },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -332,7 +408,7 @@ export class UserController {
       }),
     );
     return wrapResponse(
-      Array.isArray(data) ? data : (data as { data?: unknown }).data ?? data,
+      Array.isArray(data) ? data : ((data as { data?: unknown }).data ?? data),
       (data as { meta?: IPaginationMeta }).meta,
       this.reqId(req),
     );
@@ -386,7 +462,9 @@ export class UserController {
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
@@ -412,20 +490,32 @@ export class UserController {
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
     const target = await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: user.userId, orgId, id }),
-    ) as { avatarUrl?: string | null };
+      this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+        userId: user.userId,
+        orgId,
+        id,
+      }),
+    );
     if (!AvatarStorageService.isAvatarPath(target?.avatarUrl)) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No avatar set' } });
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'No avatar set' },
+      });
       return;
     }
-    const stream = await this.avatarStorage.getStream(target.avatarUrl!);
+    const stream = await this.avatarStorage.getStream(target.avatarUrl);
     if (!stream) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Avatar file not found' } });
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Avatar file not found' },
+      });
       return;
     }
     res.setHeader('Content-Type', 'image/webp');
@@ -438,7 +528,13 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @UseInterceptors(FileInterceptor('avatar'))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { avatar: { type: 'string', format: 'binary' } }, required: ['avatar'] } })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { avatar: { type: 'string', format: 'binary' } },
+      required: ['avatar'],
+    },
+  })
   @ApiOperation({ summary: 'Upload profile image for a user (admin, MinIO)' })
   @ApiResponse({ status: 200, description: 'User with updated avatarUrl' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
@@ -450,33 +546,60 @@ export class UserController {
     @Req() req: { requestId?: string },
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException({ code: 'MISSING_FILE', message: 'No file uploaded' });
+      throw new BadRequestException({
+        code: 'MISSING_FILE',
+        message: 'No file uploaded',
+      });
     }
     if (file.buffer.length > MAX_AVATAR_BYTES) {
-      throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Avatar must be at most 5MB' });
+      throw new BadRequestException({
+        code: 'FILE_TOO_LARGE',
+        message: 'Avatar must be at most 5MB',
+      });
     }
     if (!file.buffer.length || file.buffer.length < 4) {
-      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+      throw new BadRequestException({
+        code: 'INVALID_FILE_TYPE',
+        message: 'File must be PNG or JPEG',
+      });
     }
     const isPng =
-      file.buffer[0] === PNG_SIG[0] && file.buffer[1] === PNG_SIG[1] && file.buffer[2] === PNG_SIG[2] && file.buffer[3] === PNG_SIG[3];
-    const isJpeg = file.buffer[0] === JPEG_SIG[0] && file.buffer[1] === JPEG_SIG[1] && file.buffer[2] === JPEG_SIG[2];
+      file.buffer[0] === PNG_SIG[0] &&
+      file.buffer[1] === PNG_SIG[1] &&
+      file.buffer[2] === PNG_SIG[2] &&
+      file.buffer[3] === PNG_SIG[3];
+    const isJpeg =
+      file.buffer[0] === JPEG_SIG[0] &&
+      file.buffer[1] === JPEG_SIG[1] &&
+      file.buffer[2] === JPEG_SIG[2];
     if (!isPng && !isJpeg) {
-      throw new BadRequestException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG' });
+      throw new BadRequestException({
+        code: 'INVALID_FILE_TYPE',
+        message: 'File must be PNG or JPEG',
+      });
     }
     let orgId = user.orgId;
     if (!orgId) {
       const orgResult = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, { userId: user.userId }),
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
       );
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
     if (!orgId) {
-      throw new BadRequestException({ code: 'NOT_FOUND', message: 'Organization not found' });
+      throw new BadRequestException({
+        code: 'NOT_FOUND',
+        message: 'Organization not found',
+      });
     }
     // Ensure target user exists and is in same org (GET_USER throws if not)
     await firstValueFrom(
-      this.userClient.send(NATS_PATTERNS.USER.GET_USER, { userId: user.userId, orgId, id }),
+      this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+        userId: user.userId,
+        orgId,
+        id,
+      }),
     );
     const webp = await sharp(file.buffer).webp({ quality: 85 }).toBuffer();
     const key = this.avatarStorage.buildKey(orgId, id);
@@ -583,7 +706,7 @@ export class UserController {
       }),
     );
     return wrapResponse(
-      Array.isArray(data) ? data : (data as { data?: unknown }).data ?? data,
+      Array.isArray(data) ? data : ((data as { data?: unknown }).data ?? data),
       (data as { meta?: IPaginationMeta }).meta,
       this.reqId(req),
     );

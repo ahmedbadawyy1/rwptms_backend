@@ -46,7 +46,12 @@ export class Notification {
   @Column({ type: 'text', nullable: true })
   body!: string | null;
 
-  @Column({ name: 'reference_type', type: 'varchar', length: 100, nullable: true })
+  @Column({
+    name: 'reference_type',
+    type: 'varchar',
+    length: 100,
+    nullable: true,
+  })
   referenceType!: string | null;
 
   @Column({ name: 'reference_id', type: 'uuid', nullable: true })

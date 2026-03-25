@@ -23,7 +23,12 @@ import { ColumnService } from './services/column.service';
       }),
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Project, ProjectMember, ProjectTeam, KanbanColumn]),
+    TypeOrmModule.forFeature([
+      Project,
+      ProjectMember,
+      ProjectTeam,
+      KanbanColumn,
+    ]),
   ],
   controllers: [ProjectSvcController],
   providers: [
@@ -34,7 +39,11 @@ import { ColumnService } from './services/column.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -43,7 +52,11 @@ import { ColumnService } from './services/column.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },
@@ -52,7 +65,11 @@ import { ColumnService } from './services/column.service';
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,
-          options: { servers: [config.get<string>('NATS_URL') ?? 'nats://localhost:4222'] },
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
         }),
       inject: [ConfigService],
     },

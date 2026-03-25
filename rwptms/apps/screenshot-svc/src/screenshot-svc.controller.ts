@@ -2,7 +2,7 @@ import { Controller, Inject, Logger } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan } from 'typeorm';
+import { Brackets, Repository, LessThan } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { createHash } from 'crypto';
@@ -17,21 +17,36 @@ type UploadPayload = {
   userId: string;
   orgId: string;
   workSessionId?: string | null;
-  file?: { buffer?: Buffer | string | { type: string; data: number[] }; originalname?: string; mimetype?: string };
+  file?: {
+    buffer?: Buffer | string | { type: string; data: number[] };
+    originalname?: string;
+    mimetype?: string;
+  };
   capturedAt?: string;
   windowTitle?: string;
   checksum?: string;
 };
 
-type GetPayload = { userId: string; orgId: string; id: string; role?: string };
-
-type ListPayload = {
+type GetPayload = {
   userId: string;
   orgId: string;
+  id: string;
+  role?: string;
+  requesterUserId?: string;
+};
+
+type ListPayload = {
+  orgId: string;
+  /** When set, restrict to this user. When omitted, all users in the org (gateway only sends this for managers/admins). */
+  filterUserId?: string;
+  /** JWT subject; used with user-svc to include legacy rows where organization_id was stored empty. */
+  requesterUserId?: string;
   page?: number;
   limit?: number;
   startDate?: string;
   endDate?: string;
+  /** When set, only rows with this status (`pending` | `uploaded`). Deleted rows are never returned. */
+  status?: string;
 };
 
 type DeletePayload = { userId: string; orgId: string; id: string };
@@ -53,7 +68,8 @@ function toBuffer(data: UploadPayload['file']): Buffer | null {
   const b = data.buffer;
   if (Buffer.isBuffer(b)) return b;
   if (typeof b === 'string') return Buffer.from(b, 'base64');
-  if (typeof b === 'object' && Array.isArray((b as { data?: number[] }).data)) return Buffer.from((b as { data: number[] }).data);
+  if (typeof b === 'object' && Array.isArray((b as { data?: number[] }).data))
+    return Buffer.from((b as { data: number[] }).data);
   return null;
 }
 
@@ -62,43 +78,91 @@ export class ScreenshotSvcController {
   private readonly logger = new Logger(ScreenshotSvcController.name);
 
   constructor(
-    @InjectRepository(Screenshot) private readonly screenshotRepo: Repository<Screenshot>,
+    @InjectRepository(Screenshot)
+    private readonly screenshotRepo: Repository<Screenshot>,
     private readonly imageService: ImageService,
     private readonly storageService: StorageService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
   }
 
+  private async orgMemberUserIds(
+    requesterUserId: string,
+    orgId: string,
+  ): Promise<string[]> {
+    if (!requesterUserId?.trim() || !orgId?.trim()) return [];
+    try {
+      const res = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.LIST_USERS, {
+            userId: requesterUserId,
+            orgId,
+            page: 1,
+            limit: 500,
+          })
+          .pipe(
+            timeout(15000),
+            catchError(() => of({ data: [] })),
+          ),
+      );
+      return ((res as { data?: Array<{ id: string }> }).data ?? []).map(
+        (u) => u.id,
+      );
+    } catch {
+      return [];
+    }
+  }
+
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.UPLOAD)
   async upload(@Payload() payload: UploadPayload) {
     // 1. Validate session
     const session = await firstValueFrom(
-      this.timeClient.send(NATS_PATTERNS.TIME.VALIDATE_SESSION, { userId: payload.userId, orgId: payload.orgId }).pipe(
-        timeout(5000),
-        catchError(() => of(null)),
-      ),
+      this.timeClient
+        .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+        })
+        .pipe(
+          timeout(5000),
+          catchError(() => of(null)),
+        ),
     );
     if (!session?.active) {
-      throw new RpcException({ code: 'SESSION_NOT_ACTIVE', message: 'No active work session. Check in first.' });
+      throw new RpcException({
+        code: 'SESSION_NOT_ACTIVE',
+        message: 'No active work session. Check in first.',
+      });
     }
 
     // 2. Check policy
     const config = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.GET_CONFIG, { userId: payload.userId, orgId: payload.orgId }).pipe(
-        timeout(5000),
-        catchError(() => of({})),
-      ),
+      this.agentClient
+        .send(NATS_PATTERNS.AGENT.GET_CONFIG, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+        })
+        .pipe(
+          timeout(5000),
+          catchError(() => of({})),
+        ),
     );
-    const screenshotsEnabled = (config as Record<string, unknown>)?.screenshotsEnabled ?? true;
+    const screenshotsEnabled =
+      (config as Record<string, unknown>)?.screenshotsEnabled ?? true;
     if (!screenshotsEnabled) {
-      throw new RpcException({ code: 'SCREENSHOTS_DISABLED', message: 'Screenshots are disabled for this organization.' });
+      throw new RpcException({
+        code: 'SCREENSHOTS_DISABLED',
+        message: 'Screenshots are disabled for this organization.',
+      });
     }
-    const intervalMinutes = ((config as Record<string, unknown>)?.screenshotIntervalMinutes as number) ?? 5;
+    const intervalMinutes =
+      ((config as Record<string, unknown>)
+        ?.screenshotIntervalMinutes as number) ?? 5;
 
     // 3. Check interval
     const last = await this.screenshotRepo.findOne({
@@ -106,7 +170,9 @@ export class ScreenshotSvcController {
       order: { capturedAt: 'DESC' },
     });
     if (last?.capturedAt) {
-      const nextAllowed = DateTime.fromJSDate(new Date(last.capturedAt)).plus({ minutes: intervalMinutes });
+      const nextAllowed = DateTime.fromJSDate(new Date(last.capturedAt)).plus({
+        minutes: intervalMinutes,
+      });
       if (DateTime.now() < nextAllowed) {
         throw new RpcException({
           code: 'SCREENSHOT_INTERVAL',
@@ -117,25 +183,39 @@ export class ScreenshotSvcController {
 
     const buffer = toBuffer(payload.file);
     if (!buffer || buffer.length === 0) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'No file buffer provided.' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'No file buffer provided.',
+      });
     }
 
     // 4. Validate magic bytes
     try {
       this.imageService.validateMagicBytes(buffer);
     } catch {
-      throw new RpcException({ code: 'INVALID_FILE_TYPE', message: 'File must be PNG or JPEG.' });
+      throw new RpcException({
+        code: 'INVALID_FILE_TYPE',
+        message: 'File must be PNG or JPEG.',
+      });
     }
 
     // 5. Checksum
     const computedChecksum = createHash('sha256').update(buffer).digest('hex');
     const clientChecksum = payload.checksum;
     if (clientChecksum && clientChecksum !== computedChecksum) {
-      throw new RpcException({ code: 'INVALID_CHECKSUM', message: 'File checksum mismatch.' });
+      throw new RpcException({
+        code: 'INVALID_CHECKSUM',
+        message: 'File checksum mismatch.',
+      });
     }
 
-    const capturedAt = payload.capturedAt ? new Date(payload.capturedAt) : new Date();
-    const dateStr = DateTime.fromJSDate(capturedAt).toISODate() ?? DateTime.now().toISODate() ?? 'unknown';
+    const capturedAt = payload.capturedAt
+      ? new Date(payload.capturedAt)
+      : new Date();
+    const dateStr =
+      DateTime.fromJSDate(capturedAt).toISODate() ??
+      DateTime.now().toISODate() ??
+      'unknown';
     const fileId = uuidv4();
     const fullPath = `screenshots/${payload.orgId}/${payload.userId}/${dateStr}/${fileId}.webp`;
     const thumbPath = `screenshots/${payload.orgId}/${payload.userId}/${dateStr}/${fileId}-thumb.webp`;
@@ -150,22 +230,29 @@ export class ScreenshotSvcController {
       await this.storageService.uploadToS3(webpBuffer, fullPath);
       await this.storageService.uploadToS3(thumbBuffer, thumbPath);
     } catch (err) {
-      this.logger.error(`S3 upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(
+        `S3 upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw new RpcException({
         code: 'SERVICE_UNAVAILABLE',
         message: 'Failed to upload to storage. Check S3/MinIO configuration.',
       });
     }
 
-    const retentionDays = ((config as Record<string, unknown>)?.screenshotRetentionDays as number) ?? 30;
-    const expiresAt = DateTime.fromJSDate(capturedAt).plus({ days: retentionDays }).toJSDate();
+    const retentionDays =
+      ((config as Record<string, unknown>)
+        ?.screenshotRetentionDays as number) ?? 30;
+    const expiresAt = DateTime.fromJSDate(capturedAt)
+      .plus({ days: retentionDays })
+      .toJSDate();
     const uploadedAt = new Date();
 
     // 9. Insert record
     const screenshot = await this.screenshotRepo.save(
       this.screenshotRepo.create({
         userId: payload.userId,
-        workSessionId: payload.workSessionId ?? (session.sessionId as string) ?? null,
+        workSessionId:
+          payload.workSessionId ?? (session.sessionId as string) ?? null,
         organizationId: payload.orgId,
         status: 'uploaded',
         storagePath: fullPath,
@@ -179,7 +266,11 @@ export class ScreenshotSvcController {
       }),
     );
 
-    this.emit('screenshot.uploaded', { screenshotId: screenshot.id, userId: payload.userId, orgId: payload.orgId });
+    this.emit('screenshot.uploaded', {
+      screenshotId: screenshot.id,
+      userId: payload.userId,
+      orgId: payload.orgId,
+    });
     return screenshot;
   }
 
@@ -188,27 +279,46 @@ export class ScreenshotSvcController {
   async uploadMetadata(@Payload() payload: UploadMetadataPayload) {
     // 1. Validate session
     const session = await firstValueFrom(
-      this.timeClient.send(NATS_PATTERNS.TIME.VALIDATE_SESSION, { userId: payload.userId, orgId: payload.orgId }).pipe(
-        timeout(5000),
-        catchError(() => of(null)),
-      ),
+      this.timeClient
+        .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+        })
+        .pipe(
+          timeout(5000),
+          catchError(() => of(null)),
+        ),
     );
     if (!session?.active) {
-      throw new RpcException({ code: 'SESSION_NOT_ACTIVE', message: 'No active work session. Check in first.' });
+      throw new RpcException({
+        code: 'SESSION_NOT_ACTIVE',
+        message: 'No active work session. Check in first.',
+      });
     }
 
     // 2. Check policy
     const config = await firstValueFrom(
-      this.agentClient.send(NATS_PATTERNS.AGENT.GET_CONFIG, { userId: payload.userId, orgId: payload.orgId }).pipe(
-        timeout(5000),
-        catchError(() => of({})),
-      ),
+      this.agentClient
+        .send(NATS_PATTERNS.AGENT.GET_CONFIG, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+        })
+        .pipe(
+          timeout(5000),
+          catchError(() => of({})),
+        ),
     );
-    const screenshotsEnabled = (config as Record<string, unknown>)?.screenshotsEnabled ?? true;
+    const screenshotsEnabled =
+      (config as Record<string, unknown>)?.screenshotsEnabled ?? true;
     if (!screenshotsEnabled) {
-      throw new RpcException({ code: 'SCREENSHOTS_DISABLED', message: 'Screenshots are disabled for this organization.' });
+      throw new RpcException({
+        code: 'SCREENSHOTS_DISABLED',
+        message: 'Screenshots are disabled for this organization.',
+      });
     }
-    const intervalMinutes = ((config as Record<string, unknown>)?.screenshotIntervalMinutes as number) ?? 5;
+    const intervalMinutes =
+      ((config as Record<string, unknown>)
+        ?.screenshotIntervalMinutes as number) ?? 5;
 
     // 3. Check interval
     const last = await this.screenshotRepo.findOne({
@@ -216,7 +326,9 @@ export class ScreenshotSvcController {
       order: { capturedAt: 'DESC' },
     });
     if (last?.capturedAt) {
-      const nextAllowed = DateTime.fromJSDate(new Date(last.capturedAt)).plus({ minutes: intervalMinutes });
+      const nextAllowed = DateTime.fromJSDate(new Date(last.capturedAt)).plus({
+        minutes: intervalMinutes,
+      });
       if (DateTime.now() < nextAllowed) {
         throw new RpcException({
           code: 'SCREENSHOT_INTERVAL',
@@ -226,14 +338,21 @@ export class ScreenshotSvcController {
     }
 
     const capturedAt = new Date(payload.capturedAt);
-    const retentionDays = payload.retentionDays ?? ((config as Record<string, unknown>)?.screenshotRetentionDays as number) ?? 30;
-    const expiresAt = DateTime.fromJSDate(capturedAt).plus({ days: retentionDays }).toJSDate();
+    const retentionDays =
+      payload.retentionDays ??
+      ((config as Record<string, unknown>)
+        ?.screenshotRetentionDays as number) ??
+      30;
+    const expiresAt = DateTime.fromJSDate(capturedAt)
+      .plus({ days: retentionDays })
+      .toJSDate();
     const uploadedAt = new Date();
 
     const screenshot = await this.screenshotRepo.save(
       this.screenshotRepo.create({
         userId: payload.userId,
-        workSessionId: payload.workSessionId ?? (session.sessionId as string) ?? null,
+        workSessionId:
+          payload.workSessionId ?? (session.sessionId as string) ?? null,
         organizationId: payload.orgId,
         status: 'uploaded',
         storagePath: payload.storagePath,
@@ -247,39 +366,111 @@ export class ScreenshotSvcController {
       }),
     );
 
-    this.emit('screenshot.uploaded', { screenshotId: screenshot.id, userId: payload.userId, orgId: payload.orgId });
+    this.emit('screenshot.uploaded', {
+      screenshotId: screenshot.id,
+      userId: payload.userId,
+      orgId: payload.orgId,
+    });
     return screenshot;
   }
 
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.GET)
   async get(@Payload() payload: GetPayload) {
-    const screenshot = await this.screenshotRepo.findOne({ where: { id: payload.id } });
+    const screenshot = await this.screenshotRepo.findOne({
+      where: { id: payload.id },
+    });
     if (!screenshot) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Screenshot not found.' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Screenshot not found.',
+      });
     }
     if (screenshot.organizationId !== payload.orgId) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
+      const legacyEmpty =
+        !screenshot.organizationId ||
+        (typeof screenshot.organizationId === 'string' &&
+          screenshot.organizationId.trim() === '');
+      if (!legacyEmpty) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Access denied.',
+        });
+      }
+      const members = await this.orgMemberUserIds(
+        payload.requesterUserId ?? payload.userId,
+        payload.orgId,
+      );
+      if (!members.includes(screenshot.userId)) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Access denied.',
+        });
+      }
     }
     const isOwner = screenshot.userId === payload.userId;
-    const isManager = ['manager', 'org_admin', 'super_admin'].includes((payload.role ?? '').toLowerCase());
+    const isManager = ['manager', 'org_admin', 'super_admin'].includes(
+      (payload.role ?? '').toLowerCase(),
+    );
     if (!isOwner && !isManager) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
     const signedUrl = screenshot.storagePath
-      ? this.storageService.generateSignedUrl(screenshot.storagePath, payload.userId, 300)
+      ? this.storageService.generateSignedUrl(
+          screenshot.storagePath,
+          payload.userId,
+          300,
+        )
       : null;
     return { ...screenshot, signedUrl };
   }
 
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.LIST)
   async list(@Payload() payload: ListPayload) {
-    const qb = this.screenshotRepo
-      .createQueryBuilder('s')
-      .where('s.organization_id = :orgId', { orgId: payload.orgId })
-      .andWhere('s.status != :status', { status: 'deleted' });
-    if (payload.userId) qb.andWhere('s.user_id = :userId', { userId: payload.userId });
-    if (payload.startDate) qb.andWhere('s.captured_at >= :start', { start: payload.startDate });
-    if (payload.endDate) qb.andWhere('s.captured_at <= :end', { end: payload.endDate });
+    const orgId = payload.orgId?.trim() ?? '';
+    if (!orgId) {
+      throw new RpcException({
+        code: 'BAD_REQUEST',
+        message: 'Organization context required.',
+      });
+    }
+
+    const memberIds = await this.orgMemberUserIds(
+      payload.requesterUserId ?? '',
+      orgId,
+    );
+
+    const qb = this.screenshotRepo.createQueryBuilder('s');
+    qb.where(
+      new Brackets((b) => {
+        b.where('s.organization_id = :orgId', { orgId });
+        if (memberIds.length > 0) {
+          // UUID column: never compare to '' — Postgres rejects `uuid = ''`. Legacy rows use NULL.
+          b.orWhere(
+            '( s.organization_id IS NULL AND s.user_id IN (:...memberIds) )',
+            { memberIds },
+          );
+        } else if (payload.filterUserId) {
+          // LIST_USERS failed or returned no rows; still surface NULL-org rows for the requested user.
+          b.orWhere(
+            '( s.organization_id IS NULL AND s.user_id = :nullOrgUserId )',
+            { nullOrgUserId: payload.filterUserId },
+          );
+        }
+      }),
+    ).andWhere('s.status != :delStatus', { delStatus: 'deleted' });
+
+    if (payload.filterUserId)
+      qb.andWhere('s.user_id = :filterUserId', {
+        filterUserId: payload.filterUserId,
+      });
+    const st = payload.status?.toLowerCase();
+    if (st === 'pending' || st === 'uploaded') {
+      qb.andWhere('s.status = :listStatus', { listStatus: st });
+    }
+    if (payload.startDate)
+      qb.andWhere('s.captured_at >= :start', { start: payload.startDate });
+    if (payload.endDate)
+      qb.andWhere('s.captured_at <= :end', { end: payload.endDate });
     qb.orderBy('s.captured_at', 'DESC');
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
@@ -290,41 +481,200 @@ export class ScreenshotSvcController {
 
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.THUMBNAIL)
   async thumbnail(@Payload() payload: GetPayload) {
-    const screenshot = await this.screenshotRepo.findOne({ where: { id: payload.id } });
+    const screenshot = await this.screenshotRepo.findOne({
+      where: { id: payload.id },
+    });
     if (!screenshot) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Screenshot not found.' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Screenshot not found.',
+      });
     }
     if (screenshot.organizationId !== payload.orgId) {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
+      const legacyEmpty =
+        !screenshot.organizationId ||
+        (typeof screenshot.organizationId === 'string' &&
+          screenshot.organizationId.trim() === '');
+      if (!legacyEmpty) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Access denied.',
+        });
+      }
+      const members = await this.orgMemberUserIds(
+        payload.requesterUserId ?? payload.userId,
+        payload.orgId,
+      );
+      if (!members.includes(screenshot.userId)) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Access denied.',
+        });
+      }
     }
     const isOwner = screenshot.userId === payload.userId;
-    const isManager = ['manager', 'org_admin', 'super_admin'].includes((payload.role ?? '').toLowerCase());
+    const isManager = ['manager', 'org_admin', 'super_admin'].includes(
+      (payload.role ?? '').toLowerCase(),
+    );
     if (!isOwner && !isManager) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
     const signedUrl = screenshot.thumbnailPath
-      ? this.storageService.generateSignedUrl(screenshot.thumbnailPath, payload.userId, 300)
+      ? this.storageService.generateSignedUrl(
+          screenshot.thumbnailPath,
+          payload.userId,
+          300,
+        )
       : null;
     return { signedUrl, thumbnailPath: screenshot.thumbnailPath };
   }
 
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.DELETE)
   async delete(@Payload() payload: DeletePayload) {
-    const screenshot = await this.screenshotRepo.findOne({ where: { id: payload.id } });
+    const screenshot = await this.screenshotRepo.findOne({
+      where: { id: payload.id },
+    });
     if (!screenshot) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Screenshot not found.' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Screenshot not found.',
+      });
     }
-    if (screenshot.organizationId !== payload.orgId || screenshot.userId !== payload.userId) {
+    if (
+      screenshot.organizationId !== payload.orgId ||
+      screenshot.userId !== payload.userId
+    ) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
     try {
-      if (screenshot.storagePath) await this.storageService.deleteFromS3(screenshot.storagePath);
-      if (screenshot.thumbnailPath) await this.storageService.deleteFromS3(screenshot.thumbnailPath);
+      if (screenshot.storagePath)
+        await this.storageService.deleteFromS3(screenshot.storagePath);
+      if (screenshot.thumbnailPath)
+        await this.storageService.deleteFromS3(screenshot.thumbnailPath);
     } catch (err) {
-      this.logger.warn(`S3 delete failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `S3 delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-    await this.screenshotRepo.update(payload.id, { status: 'deleted', storagePath: null, thumbnailPath: null });
+    await this.screenshotRepo.update(payload.id, {
+      status: 'deleted',
+      storagePath: null,
+      thumbnailPath: null,
+    });
     return { deleted: true };
+  }
+
+  /**
+   * Scan MinIO/S3 for keys under screenshots/{orgId}/… and insert DB rows for objects
+   * that match the normal layout but have no metadata row (API list reads Postgres only).
+   */
+  @MessagePattern(NATS_PATTERNS.SCREENSHOT.RECONCILE_FROM_STORAGE)
+  async reconcileFromStorage(
+    @Payload() payload: { orgId: string; requesterUserId: string },
+  ): Promise<{
+    scannedKeys: number;
+    inserted: number;
+    skippedExisting: number;
+    skippedNotMatched: number;
+    skippedNotMember: number;
+  }> {
+    const orgId = payload.orgId?.trim() ?? '';
+    if (!orgId) {
+      throw new RpcException({
+        code: 'BAD_REQUEST',
+        message: 'Organization context required.',
+      });
+    }
+    const memberIds = await this.orgMemberUserIds(
+      payload.requesterUserId ?? '',
+      orgId,
+    );
+    const memberSet = new Set(memberIds);
+
+    const prefix = `screenshots/${orgId}/`;
+    let keys: string[];
+    try {
+      keys = await this.storageService.listKeysWithPrefix(prefix);
+    } catch (err) {
+      this.logger.error(
+        `reconcile listObjects failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new RpcException({
+        code: 'STORAGE_UNAVAILABLE',
+        message:
+          'Could not list storage objects. Check MINIO_* / S3_* env for screenshot-svc.',
+      });
+    }
+
+    const pathRe =
+      /^screenshots\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/(\d{4}-\d{2}-\d{2})\/([0-9a-fA-F-]{36})\.webp$/;
+    const keySet = new Set(keys);
+    let inserted = 0;
+    let skippedExisting = 0;
+    let skippedNotMatched = 0;
+    let skippedNotMember = 0;
+
+    for (const key of keys) {
+      if (key.includes('-thumb.webp')) continue;
+      const m = key.match(pathRe);
+      if (!m) {
+        skippedNotMatched++;
+        continue;
+      }
+      const [, segOrg, userId, dateStr, fileId] = m;
+      if (segOrg !== orgId) {
+        skippedNotMatched++;
+        continue;
+      }
+      if (memberSet.size > 0 && !memberSet.has(userId)) {
+        skippedNotMember++;
+        continue;
+      }
+      const existing = await this.screenshotRepo.findOne({
+        where: { storagePath: key },
+      });
+      if (existing) {
+        skippedExisting++;
+        continue;
+      }
+      const thumbPath = `screenshots/${orgId}/${userId}/${dateStr}/${fileId}-thumb.webp`;
+      const capturedAt = new Date(`${dateStr}T12:00:00.000Z`);
+      const retentionDays = 30;
+      const expiresAt = DateTime.fromJSDate(capturedAt)
+        .plus({ days: retentionDays })
+        .toJSDate();
+      const uploadedAt = new Date();
+
+      await this.screenshotRepo.save(
+        this.screenshotRepo.create({
+          userId,
+          organizationId: orgId,
+          workSessionId: null,
+          status: 'uploaded',
+          storagePath: key,
+          thumbnailPath: keySet.has(thumbPath) ? thumbPath : null,
+          fileSize: null,
+          checksum: null,
+          capturedAt,
+          uploadedAt,
+          retentionDays,
+          expiresAt,
+        }),
+      );
+      inserted++;
+    }
+
+    this.logger.log(
+      `reconcile org=${orgId} scanned=${keys.length} inserted=${inserted} existing=${skippedExisting} notMatched=${skippedNotMatched} notMember=${skippedNotMember}`,
+    );
+
+    return {
+      scannedKeys: keys.length,
+      inserted,
+      skippedExisting,
+      skippedNotMatched,
+      skippedNotMember,
+    };
   }
 
   @Cron('0 2 * * *')
@@ -335,13 +685,24 @@ export class ScreenshotSvcController {
     });
     for (const s of expired) {
       try {
-        if (s.storagePath) await this.storageService.deleteFromS3(s.storagePath);
-        if (s.thumbnailPath) await this.storageService.deleteFromS3(s.thumbnailPath);
+        if (s.storagePath)
+          await this.storageService.deleteFromS3(s.storagePath);
+        if (s.thumbnailPath)
+          await this.storageService.deleteFromS3(s.thumbnailPath);
       } catch (err) {
-        this.logger.warn(`Retention delete failed for ${s.id}: ${err instanceof Error ? err.message : String(err)}`);
+        this.logger.warn(
+          `Retention delete failed for ${s.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-      await this.screenshotRepo.update(s.id, { status: 'deleted', storagePath: null, thumbnailPath: null });
+      await this.screenshotRepo.update(s.id, {
+        status: 'deleted',
+        storagePath: null,
+        thumbnailPath: null,
+      });
     }
-    if (expired.length > 0) this.logger.log(`Retention: deleted ${expired.length} expired screenshots`);
+    if (expired.length > 0)
+      this.logger.log(
+        `Retention: deleted ${expired.length} expired screenshots`,
+      );
   }
 }

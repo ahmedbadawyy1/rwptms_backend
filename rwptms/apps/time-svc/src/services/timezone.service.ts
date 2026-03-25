@@ -8,6 +8,8 @@ export class TimezoneService {
    */
   todayInTz(timezone: string): string {
     const zone = timezone && timezone.trim() ? timezone.trim() : 'UTC';
-    return DateTime.now().setZone(zone).toISODate() ?? DateTime.now().toISODate()!;
+    return (
+      DateTime.now().setZone(zone).toISODate() ?? DateTime.now().toISODate()
+    );
   }
 }

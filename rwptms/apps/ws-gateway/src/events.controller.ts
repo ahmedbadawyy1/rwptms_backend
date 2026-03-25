@@ -1,9 +1,4 @@
-import {
-  Body,
-  Controller,
-  Inject,
-  Post,
-} from '@nestjs/common';
+import { Body, Controller, Inject, Post } from '@nestjs/common';
 import { EventPattern, Payload } from '@nestjs/microservices';
 import Redis from 'ioredis';
 import { EventsGateway } from './events.gateway';
@@ -18,13 +13,17 @@ export class EventsController {
   @EventPattern('employee.checked_in')
   handleEmployeeCheckedIn(@Payload() event: { orgId: string }): void {
     if (!event?.orgId) return;
-    this.gateway.server.to(`org:${event.orgId}`).emit('employee:checkin', event);
+    this.gateway.server
+      .to(`org:${event.orgId}`)
+      .emit('employee:checkin', event);
   }
 
   @EventPattern('employee.checked_out')
   handleEmployeeCheckedOut(@Payload() event: { orgId: string }): void {
     if (!event?.orgId) return;
-    this.gateway.server.to(`org:${event.orgId}`).emit('employee:checkout', event);
+    this.gateway.server
+      .to(`org:${event.orgId}`)
+      .emit('employee:checkout', event);
   }
 
   @EventPattern('employee.status')
@@ -47,43 +46,43 @@ export class EventsController {
   }
 
   @EventPattern('task.status_changed')
-  handleTaskStatusChanged(
-    @Payload() event: { projectId: string },
-  ): void {
+  handleTaskStatusChanged(@Payload() event: { projectId: string }): void {
     if (!event?.projectId) return;
-    this.gateway.server.to(`project:${event.projectId}`).emit('task:status_changed', event);
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('task:status_changed', event);
   }
 
   @EventPattern('task.comment_added')
-  handleTaskCommentAdded(
-    @Payload() event: { projectId: string },
-  ): void {
+  handleTaskCommentAdded(@Payload() event: { projectId: string }): void {
     if (!event?.projectId) return;
-    this.gateway.server.to(`project:${event.projectId}`).emit('task:comment_added', event);
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('task:comment_added', event);
   }
 
   @EventPattern('task.assigned')
-  handleTaskAssigned(
-    @Payload() event: { assigneeId: string },
-  ): void {
+  handleTaskAssigned(@Payload() event: { assigneeId: string }): void {
     if (!event?.assigneeId) return;
-    this.gateway.server.to(`user:${event.assigneeId}`).emit('task:assigned', event);
+    this.gateway.server
+      .to(`user:${event.assigneeId}`)
+      .emit('task:assigned', event);
   }
 
   @EventPattern('kpi.alert_triggered')
-  handleKpiAlert(
-    @Payload() event: { managerId: string },
-  ): void {
+  handleKpiAlert(@Payload() event: { managerId: string }): void {
     if (!event?.managerId) return;
-    this.gateway.server.to(`manager:${event.managerId}`).emit('kpi:alert', event);
+    this.gateway.server
+      .to(`manager:${event.managerId}`)
+      .emit('kpi:alert', event);
   }
 
   @EventPattern('report.export_ready')
-  handleReportExportReady(
-    @Payload() event: { userId: string },
-  ): void {
+  handleReportExportReady(@Payload() event: { userId: string }): void {
     if (!event?.userId) return;
-    this.gateway.server.to(`user:${event.userId}`).emit('report:export_ready', event);
+    this.gateway.server
+      .to(`user:${event.userId}`)
+      .emit('report:export_ready', event);
   }
 
   @EventPattern('notification.created')
@@ -91,7 +90,9 @@ export class EventsController {
     @Payload() event: { userId: string; notification: unknown },
   ): void {
     if (!event?.userId) return;
-    this.gateway.server.to(`user:${event.userId}`).emit('notification:new', event.notification);
+    this.gateway.server
+      .to(`user:${event.userId}`)
+      .emit('notification:new', event.notification);
   }
 
   @EventPattern('policy.updated')
@@ -99,7 +100,9 @@ export class EventsController {
     @Payload() event: { orgId: string; newPolicy: unknown },
   ): void {
     if (!event?.orgId) return;
-    this.gateway.server.to(`org:${event.orgId}`).emit('policy:updated', event.newPolicy);
+    this.gateway.server
+      .to(`org:${event.orgId}`)
+      .emit('policy:updated', event.newPolicy);
   }
 
   @EventPattern('agent.deregistered')
@@ -131,7 +134,9 @@ export class EventsController {
     for (const userId of userIds) {
       const socketId = await this.redis.get(`socket:${userId}`);
       if (socketId) {
-        this.gateway.server.in(socketId).socketsJoin(`project:${event.projectId}`);
+        this.gateway.server
+          .in(socketId)
+          .socketsJoin(`project:${event.projectId}`);
       }
     }
   }
@@ -152,4 +157,3 @@ export class EventsController {
     return { joined: true };
   }
 }
-

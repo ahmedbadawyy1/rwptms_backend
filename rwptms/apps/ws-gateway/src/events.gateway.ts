@@ -1,9 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   WebSocketGateway,
   WebSocketServer,
@@ -20,7 +15,11 @@ import { NATS_PATTERNS, UserRole } from '@rwptms/shared';
 @WebSocketGateway({ cors: { origin: '*' }, namespace: '/' })
 @Injectable()
 export class EventsGateway
-  implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, OnModuleDestroy
+  implements
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnGatewayInit,
+    OnModuleDestroy
 {
   @WebSocketServer()
   server!: Server;
@@ -45,13 +44,18 @@ export class EventsGateway
     let payload: { userId: string; orgId: string; role: UserRole };
     try {
       payload = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, { accessToken: token }),
+        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, {
+          accessToken: token,
+        }),
       );
     } catch (err) {
       const msg =
-        (err as { response?: { code?: string; message?: string } })?.response?.message ??
+        (err as { response?: { code?: string; message?: string } })?.response
+          ?.message ??
         (err as Error)?.message ??
-        (typeof err === 'object' && err !== null ? JSON.stringify(err) : String(err));
+        (typeof err === 'object' && err !== null
+          ? JSON.stringify(err)
+          : String(err));
       this.logger.warn(`Auth failed for socket ${client.id}: ${msg}`);
       client.emit('error', { code: 'UNAUTHORIZED' });
       client.disconnect();
@@ -74,7 +78,10 @@ export class EventsGateway
     try {
       await this.redis.setex(`socket:${userId}`, 90, client.id);
     } catch (err) {
-      this.logger.error('Failed to write socket mapping to Redis', err as Error);
+      this.logger.error(
+        'Failed to write socket mapping to Redis',
+        err as Error,
+      );
     }
 
     client.on('pong', () => {
@@ -94,7 +101,10 @@ export class EventsGateway
       try {
         await this.redis.del(`socket:${userId}`);
       } catch (err) {
-        this.logger.error('Failed to delete socket mapping from Redis', err as Error);
+        this.logger.error(
+          'Failed to delete socket mapping from Redis',
+          err as Error,
+        );
       }
     }
   }
@@ -129,4 +139,3 @@ export class EventsGateway
     this.pendingPings.clear();
   }
 }
-

@@ -12,19 +12,28 @@ export class ColumnService {
     private readonly columnRepo: Repository<KanbanColumn>,
   ) {}
 
-  async reorderColumns(projectId: string, columnIds: string[]): Promise<KanbanColumn[]> {
+  async reorderColumns(
+    projectId: string,
+    columnIds: string[],
+  ): Promise<KanbanColumn[]> {
     const existing = await this.columnRepo.find({
       where: { projectId },
       order: { position: 'ASC' },
     });
     if (existing.length !== columnIds.length) {
-      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Column list mismatch' });
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Column list mismatch',
+      });
     }
 
     const existingIds = new Set(existing.map((c) => c.id));
     for (const id of columnIds) {
       if (!existingIds.has(id)) {
-        throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Invalid column id in reorder payload' });
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid column id in reorder payload',
+        });
       }
     }
 

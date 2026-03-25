@@ -55,7 +55,7 @@ export class TaskStateMachineService {
     }
 
     if (isManagerOnly(from, to) || isAnyToCancelled(to)) {
-      const userLevel = role ? ROLE_HIERARCHY[role as UserRole] ?? 0 : 0;
+      const userLevel = role ? (ROLE_HIERARCHY[role as UserRole] ?? 0) : 0;
       const managerLevel = ROLE_HIERARCHY[UserRole.MANAGER];
       if (userLevel < managerLevel) {
         throw new RpcException({

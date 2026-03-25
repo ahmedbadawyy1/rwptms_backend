@@ -14,10 +14,21 @@ import { TaskComment } from './task-comment.entity.js';
 import { TaskAttachment } from './task-attachment.entity.js';
 import { TaskHistory } from './task-history.entity.js';
 
-export const TASK_STATUS_VALUES = ['todo', 'in_progress', 'review', 'done', 'cancelled'] as const;
+export const TASK_STATUS_VALUES = [
+  'todo',
+  'in_progress',
+  'review',
+  'done',
+  'cancelled',
+] as const;
 export type TaskStatus = (typeof TASK_STATUS_VALUES)[number];
 
-export const TASK_PRIORITY_VALUES = ['critical', 'high', 'medium', 'low'] as const;
+export const TASK_PRIORITY_VALUES = [
+  'critical',
+  'high',
+  'medium',
+  'low',
+] as const;
 export type TaskPriority = (typeof TASK_PRIORITY_VALUES)[number];
 
 @Entity('tasks')
@@ -57,10 +68,22 @@ export class Task {
   @Column({ name: 'due_date', type: 'date', nullable: true })
   dueDate!: string | null;
 
-  @Column({ name: 'estimated_hours', type: 'decimal', precision: 10, scale: 2, nullable: true })
+  @Column({
+    name: 'estimated_hours',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+  })
   estimatedHours!: string | null;
 
-  @Column({ name: 'actual_hours', type: 'decimal', precision: 10, scale: 2, default: 0 })
+  @Column({
+    name: 'actual_hours',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+  })
   actualHours!: string;
 
   @Column({ type: 'int', default: 0 })

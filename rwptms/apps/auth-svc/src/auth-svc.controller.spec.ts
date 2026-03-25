@@ -56,7 +56,11 @@ import { TokenService } from './services/token.service';
 describe('AuthSvcController', () => {
   let controller: AuthSvcController;
   let authUserRepo: { findOne: jest.Mock; save: jest.Mock; update: jest.Mock };
-  let passwordResetRepo: { findOne: jest.Mock; save: jest.Mock; update: jest.Mock };
+  let passwordResetRepo: {
+    findOne: jest.Mock;
+    save: jest.Mock;
+    update: jest.Mock;
+  };
   let invitationRepo: { findOne: jest.Mock };
   let passwordService: { hashPassword: jest.Mock; verifyPassword: jest.Mock };
   let tokenService: {
@@ -68,8 +72,19 @@ describe('AuthSvcController', () => {
     revokeRefreshTokenAndBlacklistAccess: jest.Mock;
     verifyMfaToken: jest.Mock;
   };
-  let mfaService: { verifyTotpCode: jest.Mock; setMfaEnabled: jest.Mock; generateMfaSecret: jest.Mock };
-  let redis: { get: jest.Mock; set: jest.Mock; incr: jest.Mock; expire: jest.Mock; del: jest.Mock; smembers: jest.Mock };
+  let mfaService: {
+    verifyTotpCode: jest.Mock;
+    setMfaEnabled: jest.Mock;
+    generateMfaSecret: jest.Mock;
+  };
+  let redis: {
+    get: jest.Mock;
+    set: jest.Mock;
+    incr: jest.Mock;
+    expire: jest.Mock;
+    del: jest.Mock;
+    smembers: jest.Mock;
+  };
   let eventClient: { emit: jest.Mock };
 
   beforeEach(async () => {
@@ -89,7 +104,11 @@ describe('AuthSvcController', () => {
       verifyPassword: jest.fn(),
     };
     tokenService = {
-      generateTokenPair: jest.fn().mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', expiresIn: 900 }),
+      generateTokenPair: jest.fn().mockResolvedValue({
+        accessToken: 'at',
+        refreshToken: 'rt',
+        expiresIn: 900,
+      }),
       generateMfaToken: jest.fn().mockReturnValue('mfa-token'),
       verifyAccessToken: jest.fn(),
       rotateRefreshToken: jest.fn(),
@@ -100,7 +119,11 @@ describe('AuthSvcController', () => {
     mfaService = {
       verifyTotpCode: jest.fn(),
       setMfaEnabled: jest.fn().mockResolvedValue(undefined),
-      generateMfaSecret: jest.fn().mockResolvedValue({ otpauthUri: 'uri', qrCodeBase64: 'qr', backupCodes: [] }),
+      generateMfaSecret: jest.fn().mockResolvedValue({
+        otpauthUri: 'uri',
+        qrCodeBase64: 'qr',
+        backupCodes: [],
+      }),
     };
     redis = {
       get: jest.fn().mockResolvedValue(null),
@@ -116,8 +139,14 @@ describe('AuthSvcController', () => {
       controllers: [AuthSvcController],
       providers: [
         { provide: getRepositoryToken(AuthUser), useValue: authUserRepo },
-        { provide: getRepositoryToken(PasswordResetToken), useValue: passwordResetRepo },
-        { provide: getRepositoryToken(InvitationToken), useValue: invitationRepo },
+        {
+          provide: getRepositoryToken(PasswordResetToken),
+          useValue: passwordResetRepo,
+        },
+        {
+          provide: getRepositoryToken(InvitationToken),
+          useValue: invitationRepo,
+        },
         { provide: PasswordService, useValue: passwordService },
         { provide: TokenService, useValue: tokenService },
         { provide: MfaService, useValue: mfaService },
@@ -147,15 +176,27 @@ describe('AuthSvcController', () => {
         password: 'secret123',
       });
 
-      expect(authUserRepo.findOne).toHaveBeenCalledWith({ where: { email: 'test@example.com' } });
+      expect(authUserRepo.findOne).toHaveBeenCalledWith({
+        where: { email: 'test@example.com' },
+      });
       expect(passwordService.hashPassword).toHaveBeenCalledWith('secret123');
       expect(authUserRepo.save).toHaveBeenCalled();
-      expect(eventClient.emit).toHaveBeenCalledWith('user.registered', expect.any(Object));
-      expect(result).toEqual({ userId: 'user-1', email: 'test@example.com', status: AuthUserStatus.INVITED });
+      expect(eventClient.emit).toHaveBeenCalledWith(
+        'user.registered',
+        expect.any(Object),
+      );
+      expect(result).toEqual({
+        userId: 'user-1',
+        email: 'test@example.com',
+        status: AuthUserStatus.INVITED,
+      });
     });
 
     it('should throw VALIDATION_ERROR when email exists', async () => {
-      authUserRepo.findOne.mockResolvedValue({ id: 'existing', email: 'test@example.com' });
+      authUserRepo.findOne.mockResolvedValue({
+        id: 'existing',
+        email: 'test@example.com',
+      });
 
       await expect(
         controller.register({ email: 'test@example.com', password: 'secret' }),
@@ -183,9 +224,15 @@ describe('AuthSvcController', () => {
       });
       passwordService.verifyPassword.mockResolvedValue(true);
 
-      const result = await controller.login({ email: 'mfa@example.com', password: 'secret' });
+      const result = await controller.login({
+        email: 'mfa@example.com',
+        password: 'secret',
+      });
 
-      expect(result).toEqual({ status: 'mfa_required', mfa_token: 'mfa-token' });
+      expect(result).toEqual({
+        status: 'mfa_required',
+        mfa_token: 'mfa-token',
+      });
       expect(tokenService.generateMfaToken).toHaveBeenCalledWith('user-1');
     });
 
@@ -216,16 +263,29 @@ describe('AuthSvcController', () => {
       });
       redis.get.mockResolvedValue(null);
 
-      const result = await controller.validateToken({ accessToken: 'valid-token' });
+      const result = await controller.validateToken({
+        accessToken: 'valid-token',
+      });
 
-      expect(result).toEqual({ userId: 'user-1', orgId: 'org-1', role: 'employee' });
+      expect(result).toEqual({
+        userId: 'user-1',
+        orgId: 'org-1',
+        role: 'employee',
+      });
     });
 
     it('should throw when token is blacklisted', async () => {
-      tokenService.verifyAccessToken.mockReturnValue({ sub: 'u', org: 'o', role: 'employee', jti: 'j' });
+      tokenService.verifyAccessToken.mockReturnValue({
+        sub: 'u',
+        org: 'o',
+        role: 'employee',
+        jti: 'j',
+      });
       redis.get.mockResolvedValue('1');
 
-      await expect(controller.validateToken({ accessToken: 'token' })).rejects.toThrow(RpcException);
+      await expect(
+        controller.validateToken({ accessToken: 'token' }),
+      ).rejects.toThrow(RpcException);
     });
   });
 
@@ -240,7 +300,12 @@ describe('AuthSvcController', () => {
 
       const result = await controller.inviteAccept({ token: 'some-token' });
 
-      expect(result).toEqual({ valid: true, orgId: 'org-1', email: 'invited@example.com', role: 'employee' });
+      expect(result).toEqual({
+        valid: true,
+        orgId: 'org-1',
+        email: 'invited@example.com',
+        role: 'employee',
+      });
     });
 
     it('should return valid: false when token not found', async () => {

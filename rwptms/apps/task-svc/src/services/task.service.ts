@@ -4,7 +4,13 @@ import { DataSource, Repository } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { RpcException } from '@nestjs/microservices';
-import { Task, TaskComment, TaskDependency, TaskHistory, TaskAttachment } from '../entities';
+import {
+  Task,
+  TaskComment,
+  TaskDependency,
+  TaskHistory,
+  TaskAttachment,
+} from '../entities';
 import type { TaskStatus } from '../entities/task.entity';
 import { NATS_PATTERNS } from '@rwptms/shared';
 
@@ -21,8 +27,8 @@ const STATUS_COLUMN_NAMES: Record<TaskStatus, string> = {
 const COLUMN_NAME_TO_STATUS: Record<string, TaskStatus> = {
   'To Do': 'todo',
   'In Progress': 'in_progress',
-  'Review': 'review',
-  'Done': 'done',
+  Review: 'review',
+  Done: 'done',
 };
 
 @Injectable()
@@ -30,8 +36,10 @@ export class TaskService {
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(Task) private readonly taskRepo: Repository<Task>,
-    @InjectRepository(TaskHistory) private readonly historyRepo: Repository<TaskHistory>,
-    @InjectRepository(TaskDependency) private readonly depRepo: Repository<TaskDependency>,
+    @InjectRepository(TaskHistory)
+    private readonly historyRepo: Repository<TaskHistory>,
+    @InjectRepository(TaskDependency)
+    private readonly depRepo: Repository<TaskDependency>,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
   ) {}
 
@@ -39,16 +47,32 @@ export class TaskService {
     projectId: string,
     userId: string,
     orgId: string,
-  ): Promise<Array<{ id: string; name: string; position: number; isDoneCol: boolean }>> {
+  ): Promise<
+    Array<{ id: string; name: string; position: number; isDoneCol: boolean }>
+  > {
     const result = await firstValueFrom(
-      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, { userId, orgId, id: projectId }),
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId,
+        orgId,
+        id: projectId,
+      }),
     ).catch((err) => {
-      throw err?.code ? err : new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      throw err?.code
+        ? err
+        : new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
     });
     if (!result?.columns || !Array.isArray(result.columns)) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Project or columns not found' });
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project or columns not found',
+      });
     }
-    return result.columns as Array<{ id: string; name: string; position: number; isDoneCol: boolean }>;
+    return result.columns as Array<{
+      id: string;
+      name: string;
+      position: number;
+      isDoneCol: boolean;
+    }>;
   }
 
   /**
@@ -63,31 +87,59 @@ export class TaskService {
   ): Promise<TaskStatus> {
     const columns = await this.getColumnsForProject(projectId, userId, orgId);
     const col = columns.find((c) => c.id === columnId);
-    if (!col) throw new RpcException({ code: 'NOT_FOUND', message: 'Column not found' });
+    if (!col)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Column not found',
+      });
     if (col.isDoneCol) return 'done';
     return COLUMN_NAME_TO_STATUS[col.name] ?? 'todo';
   }
 
   /** Resolve column id for a given status (for CHANGE_STATUS). Done uses isDoneCol; others by name/position. */
-  async resolveColumnIdForStatus(projectId: string, status: TaskStatus, userId: string, orgId: string): Promise<string> {
+  async resolveColumnIdForStatus(
+    projectId: string,
+    status: TaskStatus,
+    userId: string,
+    orgId: string,
+  ): Promise<string> {
     const columns = await this.getColumnsForProject(projectId, userId, orgId);
     if (status === 'done') {
       const doneCol = columns.find((c) => c.isDoneCol);
-      if (!doneCol) throw new RpcException({ code: 'VALIDATION_ERROR', message: 'Project has no Done column' });
+      if (!doneCol)
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Project has no Done column',
+        });
       return doneCol.id;
     }
     if (status === 'cancelled') {
       // Keep task in current column when cancelling; caller will not change column for cancelled
-      const doneCol = columns.find((c) => c.isDoneCol) ?? columns[columns.length - 1];
+      const doneCol =
+        columns.find((c) => c.isDoneCol) ?? columns[columns.length - 1];
       return doneCol.id;
     }
     const name = STATUS_COLUMN_NAMES[status];
-    const col = columns.find((c) => c.name === name) ?? columns.find((_, i) => i === ['todo', 'in_progress', 'review'].indexOf(status));
-    if (!col) throw new RpcException({ code: 'VALIDATION_ERROR', message: `No column for status ${status}` });
+    const col =
+      columns.find((c) => c.name === name) ??
+      columns.find(
+        (_, i) => i === ['todo', 'in_progress', 'review'].indexOf(status),
+      );
+    if (!col)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: `No column for status ${status}`,
+      });
     return col.id;
   }
 
-  async recordHistory(taskId: string, changedBy: string, fieldName: string, oldValue: string | null, newValue: string | null): Promise<void> {
+  async recordHistory(
+    taskId: string,
+    changedBy: string,
+    fieldName: string,
+    oldValue: string | null,
+    newValue: string | null,
+  ): Promise<void> {
     await this.historyRepo.insert({
       taskId,
       changedBy,
@@ -101,20 +153,37 @@ export class TaskService {
     const where: { id: string; projectId?: string } = { id };
     if (projectId) where.projectId = projectId;
     const task = await this.taskRepo.findOne({ where });
-    if (!task) throw new RpcException({ code: 'NOT_FOUND', message: 'Task not found' });
+    if (!task)
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Task not found' });
     return task;
   }
 
-  async assertProjectMembership(userId: string, orgId: string, projectId: string): Promise<void> {
+  async assertProjectMembership(
+    userId: string,
+    orgId: string,
+    projectId: string,
+  ): Promise<void> {
     try {
-      await firstValueFrom(this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, { userId, orgId, id: projectId }));
+      await firstValueFrom(
+        this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+          userId,
+          orgId,
+          id: projectId,
+        }),
+      );
     } catch {
-      throw new RpcException({ code: 'FORBIDDEN', message: 'Not a project member' });
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Not a project member',
+      });
     }
   }
 
   /** BFS to detect cycle if we add edge (taskId -> dependsOnId). */
-  async wouldCreateCycle(taskId: string, dependsOnId: string): Promise<boolean> {
+  async wouldCreateCycle(
+    taskId: string,
+    dependsOnId: string,
+  ): Promise<boolean> {
     if (taskId === dependsOnId) return true;
     const visited = new Set<string>();
     const queue: string[] = [dependsOnId];
