@@ -73,6 +73,9 @@ export interface MfaVerifyPayload {
 export interface MfaChallengePayload {
   mfaToken: string;
   code: string;
+  /** Optional; server resolves org from user-svc when omitted (same as password login). */
+  orgId?: string;
+  role?: UserRole;
   ipAddress?: string;
   userAgent?: string;
 }
@@ -246,32 +249,10 @@ export class AuthSvcController {
         };
       }
 
-      let orgId = (payload as unknown as { orgId?: string }).orgId ?? '';
-      let role = ((payload as unknown as { role?: UserRole }).role ??
-        'employee') as UserRole;
-      if (!orgId) {
-        const res = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
-            userId: user.id,
-          }),
-        ).catch(() => ({ orgId: null }));
-        if (res?.orgId) {
-          orgId = res.orgId;
-          role = 'org_admin' as UserRole;
-        } else {
-          const created = await firstValueFrom(
-            this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
-              orgName: defaultOrgNameFromEmail(user.email),
-              userId: user.id,
-              email: user.email,
-            }),
-          ).catch(() => null);
-          if (created?.orgId) {
-            orgId = created.orgId;
-            role = 'org_admin' as UserRole;
-          }
-        }
-      }
+      const { orgId, role } = await this.resolveOrgIdAndRoleForSession(user, {
+        orgIdHint: (payload as unknown as { orgId?: string }).orgId,
+        roleHint: (payload as unknown as { role?: UserRole }).role,
+      });
       const pair = await this.tokenService.generateTokenPair(
         user.id,
         orgId,
@@ -467,9 +448,10 @@ export class AuthSvcController {
     });
     if (!user)
       throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
-    const orgId = (payload as unknown as { orgId?: string }).orgId ?? '';
-    const role = ((payload as unknown as { role?: UserRole }).role ??
-      'employee') as UserRole;
+    const { orgId, role } = await this.resolveOrgIdAndRoleForSession(user, {
+      orgIdHint: payload.orgId,
+      roleHint: payload.role,
+    });
     return this.tokenService.generateTokenPair(
       user.id,
       orgId,
@@ -477,6 +459,43 @@ export class AuthSvcController {
       payload.ipAddress,
       payload.userAgent,
     );
+  }
+
+  /**
+   * Same rules as password login: optional client org/role hints; otherwise resolve
+   * via user-svc (GET_ORG_ID_FOR_USER, then CREATE_ORG_AND_USER) so MFA never
+   * issues tokens with org: "" when the user can be linked to an org.
+   */
+  private async resolveOrgIdAndRoleForSession(
+    user: AuthUser,
+    options: { orgIdHint?: string; roleHint?: UserRole },
+  ): Promise<{ orgId: string; role: UserRole }> {
+    let orgId = options.orgIdHint?.trim() ?? '';
+    let role = (options.roleHint ?? 'employee') as UserRole;
+    if (!orgId) {
+      const res = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.id,
+        }),
+      ).catch(() => ({ orgId: null }));
+      if (res?.orgId) {
+        orgId = res.orgId;
+        role = 'org_admin' as UserRole;
+      } else {
+        const created = await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
+            orgName: defaultOrgNameFromEmail(user.email),
+            userId: user.id,
+            email: user.email,
+          }),
+        ).catch(() => null);
+        if (created?.orgId) {
+          orgId = created.orgId;
+          role = 'org_admin' as UserRole;
+        }
+      }
+    }
+    return { orgId, role };
   }
 
   private static readonly MFA_OTP_TTL_SEC = 5 * 60; // 5 minutes

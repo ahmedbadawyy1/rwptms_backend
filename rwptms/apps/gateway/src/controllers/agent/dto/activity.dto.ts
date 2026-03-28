@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -43,6 +44,12 @@ export class ActivityRecordDto {
   @IsOptional()
   @IsString()
   signature?: string;
+
+  /** Optional browser tab URL for this segment (e.g. from macOS AppleScript). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  activeTabUrl?: string;
 }
 
 export class ActivityBatchDto {
@@ -66,10 +73,18 @@ export class HeartbeatDto {
   @IsIn(ACTIVITY_TYPE_VALUES)
   activityType!: ActivityType;
 
-  @IsString()
-  orgId!: string;
+  /** Ignored — server sets org from JWT. Kept optional for older clients. */
+  @IsOptional()
+  @IsUUID()
+  orgId?: string;
 
   @IsOptional()
   @IsUUID()
   workSessionId?: string;
+
+  /** Optional current browser tab URL for live dashboards (Redis). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  activeTabUrl?: string;
 }

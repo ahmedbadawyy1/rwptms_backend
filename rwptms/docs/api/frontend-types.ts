@@ -240,6 +240,11 @@ export interface ReorderTaskRequest {
 }
 
 // --- Time ---
+export interface CheckinRequest {
+  /** IANA timezone for `work_sessions.date` (calendar day at check-in). */
+  timezone?: string;
+}
+
 export interface StartBreakRequest {
   reason?: string;
 }
@@ -250,25 +255,32 @@ export interface CorrectSessionRequest {
   checkOut?: string;
 }
 
-// --- Agent ---
-export interface ActivityRecordDto {
-  timestamp: string;
+// --- Agent (matches gateway DTOs) ---
+export interface ActivityBatchRecord {
   appName: string;
   windowTitle?: string;
-  category?: string;
-  durationSeconds?: number;
+  /** Browser tab URL when the OS/agent can read it (e.g. macOS AppleScript). */
+  activeTabUrl?: string;
+  activityType: 'active' | 'idle';
+  startedAt: string;
+  endedAt?: string;
+  durationSecs?: number;
+  sequenceNumber?: number;
+  signature?: string;
 }
 
 export interface ActivityBatchRequest {
-  sessionId: string;
-  activities: ActivityRecordDto[];
+  workSessionId: string;
+  agentTimestamp?: string;
+  records: ActivityBatchRecord[];
 }
 
 export interface HeartbeatRequest {
-  sessionId: string;
-  status?: string;
-  currentApp?: string;
-  windowTitle?: string;
+  currentApp: string;
+  activityType: 'active' | 'idle';
+  workSessionId?: string;
+  orgId?: string;
+  activeTabUrl?: string;
 }
 
 // --- Admin ---

@@ -84,7 +84,9 @@ Full-day activity timeline for a user. **:userId** — target user UUID.
 
 ## GET /v1/reports/manager-dashboard
 
-**Query:** `startDate?`, `endDate?`, `teamId?`, `period?`, `userId?`. **Roles:** manager or org_admin.
+**Query:** `startDate?`, `endDate?`, `teamId?`, `period?`, `userId?`, `timezone?` (IANA, for live productivity / “today” alignment). **Roles:** manager or org_admin.
+
+Each **`employees[]`** item may include **`activeTabUrl`** (from the latest heartbeat when the agent sends it).
 
 Used by the **Live Team Dashboard**; see [Live Team Dashboard](./12-live-team-dashboard.md) for the full frontend contract (including portal path alias `/dashboard/manager`).
 

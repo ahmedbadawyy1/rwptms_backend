@@ -13,6 +13,7 @@ import {
   Query,
   Req,
   Res,
+  ParseUUIDPipe,
   UseGuards,
   UseInterceptors,
   UploadedFile,
@@ -456,7 +457,7 @@ export class UserController {
   @ApiResponse({ status: 404, description: 'Not found' })
   async getUser(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Req() req: { requestId?: string },
   ) {
     let orgId = user.orgId;
@@ -484,7 +485,7 @@ export class UserController {
   @ApiResponse({ status: 404, description: 'No avatar set' })
   async getUserAvatar(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Res() res: Response,
   ) {
     let orgId = user.orgId;
@@ -541,7 +542,7 @@ export class UserController {
   @ApiResponse({ status: 403, description: 'Forbidden' })
   async uploadUserAvatar(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @UploadedFile() file: { buffer?: Buffer; mimetype?: string },
     @Req() req: { requestId?: string },
   ) {
@@ -620,7 +621,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async updateUser(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateUserDto,
     @Req() req: { requestId?: string },
   ) {
@@ -640,7 +641,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async deactivateUser(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -658,7 +659,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async activateUser(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -676,7 +677,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async getActivitySummary(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Query() query: { startDate?: string; endDate?: string },
     @Req() req: { requestId?: string },
   ) {
@@ -735,7 +736,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async updateTeam(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateTeamDto,
     @Req() req: { requestId?: string },
   ) {
@@ -755,7 +756,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async deleteTeam(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -773,7 +774,7 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async addTeamMember(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: AddTeamMemberDto,
     @Req() req: { requestId?: string },
   ) {
@@ -794,8 +795,8 @@ export class UserController {
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   async removeTeamMember(
     @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Param('userId') memberUserId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('userId', new ParseUUIDPipe({ version: '4' })) memberUserId: string,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(

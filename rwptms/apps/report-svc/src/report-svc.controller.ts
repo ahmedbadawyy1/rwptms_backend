@@ -31,6 +31,7 @@ type ReportQuery = {
   period?: string;
   page?: number;
   limit?: number;
+  timezone?: string;
 };
 
 @Controller()
@@ -355,6 +356,7 @@ export class ReportSvcController {
   @MessagePattern(NATS_PATTERNS.REPORT.MANAGER_DASHBOARD)
   async managerDashboard(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
+    const tz = payload.timezone?.trim() || 'UTC';
     const usersRes = await firstValueFrom(
       this.userClient
         .send(NATS_PATTERNS.USER.LIST_USERS, {
@@ -375,62 +377,93 @@ export class ReportSvcController {
             id: string;
             firstName?: string;
             lastName?: string;
-            avatar?: string;
+            avatarUrl?: string | null;
           }>;
         }
       ).data ?? [];
     const today = new Date().toISOString().slice(0, 10);
     const result = await Promise.all(
       users.map(async (u) => {
-        const heartbeatRaw = await this.redis.get(`heartbeat:${u.id}`);
+        const [heartbeatRaw, activeSession, summaryToday, report] =
+          await Promise.all([
+            this.redis.get(`heartbeat:${u.id}`),
+            firstValueFrom(
+              this.timeClient
+                .send(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY, {
+                  userId: u.id,
+                  timezone: tz,
+                })
+                .pipe(
+                  timeout(5000),
+                  catchError(() => of(null)),
+                ),
+            ),
+            firstValueFrom(
+              this.timeClient
+                .send(NATS_PATTERNS.TIME.SUMMARY_TODAY, {
+                  userId: u.id,
+                  orgId,
+                  timezone: tz,
+                })
+                .pipe(
+                  timeout(8000),
+                  catchError(() =>
+                    of({
+                      productivityPct: null as number | null,
+                    }),
+                  ),
+                ),
+            ),
+            this.reportRepo.findOne({
+              where: { userId: u.id, organizationId: orgId, reportDate: today },
+            }),
+          ]);
+
         let status = 'offline';
         let currentApp: string | null = null;
+        let activeTabUrl: string | null = null;
         if (heartbeatRaw) {
           try {
             const h = JSON.parse(heartbeatRaw) as {
               status?: string;
               app?: string;
+              activeTabUrl?: string | null;
             };
             status = h.status ?? 'active';
             currentApp = h.app ?? null;
+            activeTabUrl =
+              typeof h.activeTabUrl === 'string' && h.activeTabUrl.trim()
+                ? h.activeTabUrl.trim()
+                : null;
           } catch {
             status = 'active';
           }
+        } else if (activeSession) {
+          status =
+            activeSession.status === 'on_break' ? 'on_break' : 'active';
         }
-        let activeSession: {
-          status: string;
-          checkedInAt: Date;
-        } | null = null;
-        if (status === 'offline') {
-          activeSession = await firstValueFrom(
-            this.timeClient
-              .send(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY, {
-                userId: u.id,
-              })
-              .pipe(
-                timeout(5000),
-                catchError(() => of(null)),
-              ),
-          );
-          if (activeSession) {
-            status =
-              activeSession.status === 'on_break' ? 'on_break' : 'active';
-          }
-        }
-        const report = await this.reportRepo.findOne({
-          where: { userId: u.id, organizationId: orgId, reportDate: today },
-        });
-        const checkinFromSession = activeSession?.checkedInAt ?? null;
+
+        const livePct =
+          typeof summaryToday?.productivityPct === 'number'
+            ? summaryToday.productivityPct
+            : null;
+        const reportPct =
+          report?.productivityPct != null
+            ? Number(report.productivityPct)
+            : null;
+        const productivityPctToday = livePct ?? reportPct ?? null;
+
         return {
           userId: u.id,
           name:
             [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Unknown',
-          avatar: u.avatar ?? null,
+          avatar: u.avatarUrl ?? null,
           status,
           currentApp,
-          productivityPctToday: report?.productivityPct ?? null,
+          activeTabUrl,
+          productivityPctToday,
           tasksCompletedToday: report?.tasksCompleted ?? 0,
-          checkinTime: report?.generatedAt ?? checkinFromSession,
+          checkinTime: activeSession?.checkedInAt ?? null,
         };
       }),
     );

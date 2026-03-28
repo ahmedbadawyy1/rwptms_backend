@@ -1,4 +1,11 @@
-import { Controller, Get, Inject, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Inject,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -31,6 +38,17 @@ export class MonitoringController {
     return req?.requestId;
   }
 
+  private ensureOrgId(user: IAuthUser): string {
+    const orgId = user.orgId?.trim();
+    if (!orgId) {
+      throw new BadRequestException({
+        code: 'INVALID_ORG_ID',
+        message: 'Missing organization id in authenticated user context',
+      });
+    }
+    return orgId;
+  }
+
   @Get('policy/me')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
@@ -42,10 +60,11 @@ export class MonitoringController {
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
   ) {
+    const orgId = this.ensureOrgId(user);
     const data = await firstValueFrom(
       this.adminClient.send(NATS_PATTERNS.ADMIN.GET_POLICY, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

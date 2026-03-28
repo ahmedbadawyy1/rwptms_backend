@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DateTime } from 'luxon';
+import {
+  getCalendarDayUtcBounds,
+  todayIsoDateInTimezone,
+} from '@rwptms/shared';
 
 @Injectable()
 export class TimezoneService {
@@ -8,8 +12,11 @@ export class TimezoneService {
    */
   todayInTz(timezone: string): string {
     const zone = timezone && timezone.trim() ? timezone.trim() : 'UTC';
-    return (
-      DateTime.now().setZone(zone).toISODate() ?? DateTime.now().toISODate()
-    );
+    return todayIsoDateInTimezone(zone) ?? DateTime.now().toISODate()!;
+  }
+
+  /** UTC instants for [start, end) of `isoDate` in `timezone`. */
+  dayBounds(isoDate: string, timezone: string) {
+    return getCalendarDayUtcBounds(isoDate, timezone);
   }
 }

@@ -2,7 +2,7 @@ import { Controller, Inject, Logger } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { EventPattern } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Not, IsNull, In } from 'typeorm';
+import { Repository, Not, IsNull, In, Brackets } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -54,6 +54,7 @@ type GetTimelinePayload = {
   orgId: string;
   workSessionId?: string;
   date?: string;
+  timezone?: string;
 };
 
 @Controller()
@@ -75,6 +76,55 @@ export class TimeSvcController {
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
+  }
+
+  /**
+   * Overlay active/idle from activity_logs when present so managers see real
+   * totals for open sessions and sessions where checkout saved zeros before batches landed.
+   */
+  private async enrichSessionsWithActivityMetrics(
+    sessions: WorkSession[],
+  ): Promise<void> {
+    const ids = sessions.map((s) => s.id);
+    if (ids.length === 0) return;
+    try {
+      const res = (await firstValueFrom(
+        this.agentClient
+          .send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS_BULK, {
+            workSessionIds: ids,
+          })
+          .pipe(
+            timeout(15_000),
+            catchError(() =>
+              of({
+                metrics: {} as Record<
+                  string,
+                  { activeSecs: number; idleSecs: number }
+                >,
+              }),
+            ),
+          ),
+      )) as {
+        metrics?: Record<string, { activeSecs: number; idleSecs: number }>;
+      };
+      const liveMap = res?.metrics ?? {};
+      for (const s of sessions) {
+        const live = liveMap[s.id];
+        if (!live) continue;
+        const liveTotal = (live.activeSecs ?? 0) + (live.idleSecs ?? 0);
+        if (liveTotal > 0) {
+          s.activeSecs = live.activeSecs;
+          s.idleSecs = live.idleSecs;
+          const den = live.activeSecs + live.idleSecs;
+          s.productivityPct =
+            den > 0
+              ? String(Math.round((live.activeSecs / den) * 10000) / 100)
+              : null;
+        }
+      }
+    } catch {
+      /* keep stored snapshot */
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.CHECKIN)
@@ -607,6 +657,8 @@ export class TimeSvcController {
     let session: WorkSession | null = null;
     const wid = payload.workSessionId?.trim();
     const d = payload.date?.trim();
+    const tz = payload.timezone?.trim() || 'UTC';
+    const now = new Date();
     if (wid) {
       session = await this.sessionRepo.findOne({
         where: { id: wid },
@@ -614,11 +666,16 @@ export class TimeSvcController {
       });
     } else if (d) {
       const orgId = payload.orgId ?? '';
+      const { startUtc, endExclusiveUtc } = this.timezoneService.dayBounds(d, tz);
       const qb = this.sessionRepo
         .createQueryBuilder('s')
         .leftJoinAndSelect('s.breaks', 'breaks')
         .where('s.userId = :userId', { userId: payload.userId })
-        .andWhere('s.date = :date', { date: d })
+        .andWhere('s.checkedInAt < :dayEndExcl', { dayEndExcl: endExclusiveUtc })
+        .andWhere('COALESCE(s.checkedOutAt, :now) > :dayStart', {
+          dayStart: startUtc,
+          now,
+        })
         .orderBy('s.checkedInAt', 'DESC');
       if (orgId) {
         qb.andWhere('s.organizationId = :orgId', { orgId });
@@ -640,11 +697,30 @@ export class TimeSvcController {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
 
-    const taskSessions = await this.taskSessionRepo
-      .createQueryBuilder('ts')
-      .where('ts.user_id = :userId', { userId: session.userId })
-      .andWhere('DATE(ts.started_at) = :date', { date: session.date })
-      .getMany();
+    let taskSessions;
+    if (d) {
+      const { startUtc, endExclusiveUtc } = this.timezoneService.dayBounds(d, tz);
+      taskSessions = await this.taskSessionRepo
+        .createQueryBuilder('ts')
+        .where('ts.user_id = :userId', { userId: session.userId })
+        .andWhere('ts.started_at < :taskDayEnd', { taskDayEnd: endExclusiveUtc })
+        .andWhere('COALESCE(ts.ended_at, :now) > :taskDayStart', {
+          taskDayStart: startUtc,
+          now,
+        })
+        .getMany();
+    } else {
+      const sessionEnd = session.checkedOutAt ?? now;
+      taskSessions = await this.taskSessionRepo
+        .createQueryBuilder('ts')
+        .where('ts.user_id = :userId', { userId: session.userId })
+        .andWhere('ts.started_at < :sessionEnd', { sessionEnd })
+        .andWhere('COALESCE(ts.ended_at, :now) > :sessionStart', {
+          sessionStart: session.checkedInAt,
+          now,
+        })
+        .getMany();
+    }
 
     const items: Array<{
       type: string;
@@ -683,8 +759,9 @@ export class TimeSvcController {
   /** Open work session (checked in, not checked out). No org filter — used by manager dashboard; matches portal check-in even when `organization_id` is empty. */
   @MessagePattern(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY)
   async getActiveWorkSessionToday(
-    @Payload() payload: { userId: string; date?: string },
+    @Payload() payload: { userId: string; date?: string; timezone?: string },
   ) {
+    const now = new Date();
     const qb = this.sessionRepo
       .createQueryBuilder('s')
       .where('s.userId = :userId', { userId: payload.userId })
@@ -692,8 +769,15 @@ export class TimeSvcController {
       .andWhere('s.checkedOutAt IS NULL')
       .orderBy('s.checkedInAt', 'DESC')
       .take(1);
-    if (payload.date?.trim()) {
-      qb.andWhere('s.date = :date', { date: payload.date.trim() });
+    const d = payload.date?.trim();
+    if (d) {
+      const tz = payload.timezone?.trim() || 'UTC';
+      const { startUtc, endExclusiveUtc } = this.timezoneService.dayBounds(d, tz);
+      qb.andWhere('s.checkedInAt < :dayEndExcl', { dayEndExcl: endExclusiveUtc })
+        .andWhere('COALESCE(s.checkedOutAt, :now) > :dayStart', {
+          dayStart: startUtc,
+          now,
+        });
     }
     const session = await qb.getOne();
     return session
@@ -716,11 +800,14 @@ export class TimeSvcController {
       orgId?: string;
       from?: string;
       to?: string;
+      timezone?: string;
       page?: number;
       limit?: number;
     },
   ) {
     const orgId = payload.orgId ?? '';
+    const tz = payload.timezone?.trim() || 'UTC';
+    const now = new Date();
     const qb = this.sessionRepo
       .createQueryBuilder('s')
       .where('s.userId = :userId', { userId: payload.userId });
@@ -731,11 +818,35 @@ export class TimeSvcController {
         empty: '',
       });
     }
-    if (payload.from) {
-      qb.andWhere('s.date >= :from', { from: payload.from });
-    }
-    if (payload.to) {
-      qb.andWhere('s.date <= :to', { to: payload.to });
+    if (payload.from?.trim() && payload.to?.trim()) {
+      const { startUtc: fromStart } = this.timezoneService.dayBounds(
+        payload.from.trim(),
+        tz,
+      );
+      const { endExclusiveUtc: toEndExcl } = this.timezoneService.dayBounds(
+        payload.to.trim(),
+        tz,
+      );
+      qb.andWhere('s.checkedInAt < :rangeEndExcl', { rangeEndExcl: toEndExcl })
+        .andWhere('COALESCE(s.checkedOutAt, :now) > :rangeStart', {
+          rangeStart: fromStart,
+          now,
+        });
+    } else if (payload.from?.trim()) {
+      const { startUtc: fromStart } = this.timezoneService.dayBounds(
+        payload.from.trim(),
+        tz,
+      );
+      qb.andWhere('COALESCE(s.checkedOutAt, :now) > :rangeStart', {
+        rangeStart: fromStart,
+        now,
+      });
+    } else if (payload.to?.trim()) {
+      const { endExclusiveUtc: toEndExcl } = this.timezoneService.dayBounds(
+        payload.to.trim(),
+        tz,
+      );
+      qb.andWhere('s.checkedInAt < :rangeEndExcl', { rangeEndExcl: toEndExcl });
     }
     qb.orderBy('s.date', 'DESC').addOrderBy('s.checkedInAt', 'DESC');
     const page = Math.max(1, payload.page ?? 1);
@@ -747,6 +858,7 @@ export class TimeSvcController {
     const [sessions, total] = await qb
       .leftJoinAndSelect('s.breaks', 'breaks')
       .getManyAndCount();
+    await this.enrichSessionsWithActivityMetrics(sessions);
     return { data: sessions, total, page, limit };
   }
 
@@ -755,11 +867,22 @@ export class TimeSvcController {
     @Payload() payload: { userId: string; orgId?: string; timezone?: string },
   ) {
     const orgId = payload.orgId ?? '';
-    const today = this.timezoneService.todayInTz(payload.timezone ?? 'UTC');
+    const tz = payload.timezone?.trim() || 'UTC';
+    const today = this.timezoneService.todayInTz(tz);
     const qb = this.sessionRepo
       .createQueryBuilder('s')
       .where('s.userId = :userId', { userId: payload.userId })
-      .andWhere('s.date = :today', { today });
+      .andWhere(
+        new Brackets((wb) => {
+          wb.where('s.date = :today', { today }).orWhere(
+            new Brackets((ob) => {
+              ob.where('s.checkedOutAt IS NULL').andWhere('s.date <> :today', {
+                today,
+              });
+            }),
+          );
+        }),
+      );
     if (orgId) {
       qb.andWhere('s.organizationId = :orgId', { orgId });
     } else {
@@ -768,6 +891,7 @@ export class TimeSvcController {
       });
     }
     const sessions = await qb.getMany();
+    await this.enrichSessionsWithActivityMetrics(sessions);
     let totalSecs = 0;
     let activeSecs = 0;
     let idleSecs = 0;

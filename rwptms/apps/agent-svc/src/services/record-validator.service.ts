@@ -4,9 +4,12 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AgentInstallation } from '../entities/agent-installation.entity';
+import { assertOrgId } from '../utils/assert-org-id';
 
 type ActivityRecord = {
   appName: string;
+  windowTitle?: string;
+  activeTabUrl?: string;
   activityType: 'active' | 'idle';
   startedAt: string;
   endedAt?: string;
@@ -49,10 +52,11 @@ export class RecordValidatorService {
   async validateBatch(
     payload: ActivityBatchPayload,
   ): Promise<ValidationResult> {
+    const orgId = assertOrgId(payload.orgId);
     const installation = await this.installationRepo.findOne({
       where: {
         userId: payload.userId,
-        organizationId: payload.orgId,
+        organizationId: orgId,
         isActive: true,
       },
       order: { lastSeenAt: 'DESC' },
@@ -71,7 +75,7 @@ export class RecordValidatorService {
         if (driftMs > 60_000) {
           await this.flagTamper(
             payload.userId,
-            payload.orgId,
+            orgId,
             'CLOCK_DRIFT',
             `drift=${driftMs}ms exceeds 60s`,
           );
@@ -109,7 +113,7 @@ export class RecordValidatorService {
             seq < expectedSeq ? 'SEQUENCE_DUPLICATE' : 'SEQUENCE_GAP';
           await this.flagTamper(
             payload.userId,
-            payload.orgId,
+            orgId,
             type,
             `expected=${expectedSeq} got=${seq} workSessionId=${payload.workSessionId}`,
           );
@@ -133,7 +137,7 @@ export class RecordValidatorService {
         errors.push(`INVALID_TIMESTAMPS: seq=${seq ?? 'n/a'}`);
         await this.flagTamper(
           payload.userId,
-          payload.orgId,
+          orgId,
           'INVALID_TIMESTAMPS',
           `startedAt=${record.startedAt} endedAt=${record.endedAt}`,
         );
@@ -143,7 +147,7 @@ export class RecordValidatorService {
         errors.push(`FUTURE_TIMESTAMP: seq=${seq ?? 'n/a'}`);
         await this.flagTamper(
           payload.userId,
-          payload.orgId,
+          orgId,
           'FUTURE_TIMESTAMP',
           `startedAt=${record.startedAt}`,
         );
@@ -168,7 +172,7 @@ export class RecordValidatorService {
             errors.push(`DURATION_MISMATCH: seq=${seq ?? 'n/a'}`);
             await this.flagTamper(
               payload.userId,
-              payload.orgId,
+              orgId,
               'DURATION_MISMATCH',
               `claimed=${record.durationSecs}s computed=${computed}s`,
             );
@@ -198,7 +202,7 @@ export class RecordValidatorService {
           if (!sigValid) {
             await this.flagTamper(
               payload.userId,
-              payload.orgId,
+              orgId,
               'INVALID_SIGNATURE',
               `seq=${seq} app=${record.appName}`,
             );

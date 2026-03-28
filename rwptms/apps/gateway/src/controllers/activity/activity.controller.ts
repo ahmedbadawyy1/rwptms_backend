@@ -68,6 +68,7 @@ export class ActivityController {
   async getTodayActivity(
     @CurrentUser() user: IAuthUser,
     @Param('userId') userId: string,
+    @Query('timezone') timezone: string | undefined,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -75,6 +76,7 @@ export class ActivityController {
         userId: user.userId,
         orgId: user.orgId,
         targetUserId: userId,
+        timezone: timezone?.trim() || 'UTC',
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -86,7 +88,7 @@ export class ActivityController {
   async getAppUsage(
     @CurrentUser() user: IAuthUser,
     @Param('userId') userId: string,
-    @Query() query: { startDate?: string; endDate?: string },
+    @Query() query: { startDate?: string; endDate?: string; timezone?: string },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -96,6 +98,7 @@ export class ActivityController {
         targetUserId: userId,
         startDate: query.startDate,
         endDate: query.endDate,
+        timezone: query.timezone?.trim() || 'UTC',
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

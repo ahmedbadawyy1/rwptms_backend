@@ -20,4 +20,8 @@ export class ReportQueryDto {
   @IsOptional()
   @IsString()
   period?: string;
+
+  @IsOptional()
+  @IsString()
+  timezone?: string;
 }

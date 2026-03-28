@@ -43,6 +43,15 @@ export class ActivityLog {
   })
   windowTitle!: string | null;
 
+  /** Browser active tab URL when the agent can read it (e.g. AppleScript on macOS). */
+  @Column({
+    name: 'active_tab_url',
+    type: 'varchar',
+    length: 2048,
+    nullable: true,
+  })
+  activeTabUrl!: string | null;
+
   @Column({ name: 'activity_type', type: 'varchar', length: 20 })
   activityType!: ActivityType;
 

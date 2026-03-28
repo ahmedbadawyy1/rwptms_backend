@@ -27,7 +27,7 @@ import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { StartBreakDto, CorrectSessionDto } from './dto';
+import { StartBreakDto, CorrectSessionDto, CheckinDto } from './dto';
 
 @ApiTags('Time')
 @ApiBearerAuth('access-token')
@@ -109,6 +109,7 @@ export class TimeController {
   @ApiResponse({ status: 200, description: 'Session started' })
   async checkin(
     @CurrentUser() user: IAuthUser,
+    @Body() body: CheckinDto | undefined,
     @Req() req: { requestId?: string },
   ) {
     try {
@@ -116,6 +117,7 @@ export class TimeController {
         this.timeClient.send(NATS_PATTERNS.TIME.CHECKIN, {
           userId: user.userId,
           orgId: user.orgId,
+          timezone: body?.timezone?.trim(),
         }),
       );
       return wrapResponse(data, undefined, this.reqId(req));
@@ -485,7 +487,7 @@ export class TimeController {
   })
   async getTimeline(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { workSessionId?: string; date?: string },
+    @Query() query: { workSessionId?: string; date?: string; timezone?: string },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -494,6 +496,7 @@ export class TimeController {
         orgId: user.orgId ?? '',
         workSessionId: query.workSessionId,
         date: query.date,
+        timezone: query.timezone?.trim() || 'UTC',
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -511,6 +514,7 @@ export class TimeController {
       startDate?: string;
       endDate?: string;
       userId?: string;
+      timezone?: string;
       page?: string;
       limit?: string;
     },
@@ -524,6 +528,7 @@ export class TimeController {
       orgId: user.orgId,
       from: query.startDate || undefined,
       to: query.endDate || undefined,
+      timezone: query.timezone?.trim() || 'UTC',
       page: query.page != null ? Number(query.page) : undefined,
       limit: query.limit != null ? Number(query.limit) : undefined,
     };

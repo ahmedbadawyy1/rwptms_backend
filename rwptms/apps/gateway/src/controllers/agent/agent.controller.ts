@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   Post,
@@ -13,18 +14,21 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle } from '@nestjs/throttler';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { CurrentUser } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
+import { validate as validateUuid } from 'uuid';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { ActivityBatchDto, HeartbeatDto } from './dto';
 
 @ApiTags('Agent')
 @ApiBearerAuth('access-token')
+/** Heartbeats + activity batches exceed global IP limits; JWT identifies the agent user. */
+@SkipThrottle()
 @Controller({ path: 'agent', version: '1' })
 @UseGuards(AgentJwtGuard)
 export class AgentController {
@@ -34,6 +38,19 @@ export class AgentController {
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  /** Agent routes require a non-empty org claim; otherwise agent-svc hits UUID columns with '' and Postgres throws 22P02. */
+  private requireOrgId(user: IAuthUser): string {
+    const raw = user.orgId?.trim() ?? '';
+    if (!raw || !validateUuid(raw)) {
+      throw new ForbiddenException({
+        code: 'MISSING_ORG_CONTEXT',
+        message:
+          'Access token has no valid organization. Ensure the user belongs to an organization and re-login.',
+      });
+    }
+    return raw;
   }
 
   @Post('register')
@@ -47,7 +64,7 @@ export class AgentController {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.REGISTER, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId: this.requireOrgId(user),
         ...body,
       }),
     );
@@ -64,7 +81,7 @@ export class AgentController {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.GET_CONFIG, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId: this.requireOrgId(user),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -80,14 +97,13 @@ export class AgentController {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.SESSION_SYNC, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId: this.requireOrgId(user),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Post('activity/batch')
-  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ApiOperation({ summary: 'Submit activity batch' })
   @ApiResponse({ status: 200, description: 'Processed' })
   async activityBatch(
@@ -98,7 +114,7 @@ export class AgentController {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.ACTIVITY_BATCH, {
         userId: user.userId,
-        orgId: user.orgId,
+        orgId: this.requireOrgId(user),
         ...dto,
       }),
     );
@@ -116,7 +132,11 @@ export class AgentController {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.HEARTBEAT, {
         userId: user.userId,
-        ...dto,
+        orgId: this.requireOrgId(user),
+        currentApp: dto.currentApp,
+        activityType: dto.activityType,
+        workSessionId: dto.workSessionId,
+        activeTabUrl: dto.activeTabUrl,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

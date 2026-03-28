@@ -4,13 +4,19 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import {
+  NATS_PATTERNS,
+  getCalendarDayUtcBounds,
+  todayIsoDateInTimezone,
+} from '@rwptms/shared';
 import { ActivityLog, AppClassification, AgentInstallation } from './entities';
 import type { ActivityType, AppCategory } from './entities/activity-log.entity';
 import type { Platform } from './entities/agent-installation.entity';
 import { ClassifierService } from './services/classifier.service';
 import { ActivityService } from './services/activity.service';
 import { RecordValidatorService } from './services/record-validator.service';
+import { assertOrgId } from './utils/assert-org-id';
+import { applyStartedAtDateRange } from './utils/activity-date-range';
 import { DateTime } from 'luxon';
 
 const POLICY_CACHE_TTL = 300; // 5 min
@@ -32,6 +38,8 @@ type SessionSyncPayload = { userId: string; orgId: string };
 type ActivityRecord = {
   appName: string;
   windowTitle?: string;
+  /** Browser tab URL when available (e.g. Safari/Chrome via AppleScript). */
+  activeTabUrl?: string;
   activityType: ActivityType;
   startedAt: string;
   endedAt?: string;
@@ -54,6 +62,7 @@ type HeartbeatPayload = {
   currentApp: string;
   activityType: ActivityType;
   workSessionId?: string;
+  activeTabUrl?: string;
 };
 
 type ListActivityPayload = {
@@ -72,6 +81,8 @@ type GetTodayActivityPayload = {
   userId: string;
   orgId: string;
   targetUserId?: string;
+  /** IANA zone for calendar "today" and hourly buckets (default UTC). */
+  timezone?: string;
 };
 
 type GetAppUsagePayload = {
@@ -80,6 +91,7 @@ type GetAppUsagePayload = {
   targetUserId?: string;
   startDate?: string;
   endDate?: string;
+  timezone?: string;
 };
 
 type CreateClassificationPayload = {
@@ -127,6 +139,7 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.REGISTER)
   async register(@Payload() payload: RegisterPayload) {
+    const orgId = assertOrgId(payload.orgId);
     const hostname = payload.hostname ?? 'unknown';
     const platform = this.normalizePlatform(payload.platform);
     const existing = await this.installationRepo.findOne({
@@ -147,7 +160,7 @@ export class AgentSvcController {
     const inst = await this.installationRepo.save(
       this.installationRepo.create({
         userId: payload.userId,
-        organizationId: payload.orgId,
+        organizationId: orgId,
         platform,
         agentVersion: payload.agentVersion ?? null,
         signingKeyHash: payload.signingKeyHash ?? null,
@@ -162,7 +175,8 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.GET_CONFIG)
   async getConfig(@Payload() payload: GetConfigPayload) {
-    const cacheKey = `policy:${payload.orgId}`;
+    const orgId = assertOrgId(payload.orgId);
+    const cacheKey = `policy:${orgId}`;
     const cached = await this.redis.get(cacheKey);
     if (cached != null) {
       try {
@@ -174,7 +188,7 @@ export class AgentSvcController {
     try {
       const config = await firstValueFrom(
         this.adminClient
-          .send(NATS_PATTERNS.ADMIN.GET_POLICY, { orgId: payload.orgId })
+          .send(NATS_PATTERNS.ADMIN.GET_POLICY, { orgId })
           .pipe(
             timeout(5000),
             catchError(() => of({})),
@@ -214,8 +228,48 @@ export class AgentSvcController {
     return { activeSecs, idleSecs };
   }
 
+  /** Sum active/idle seconds per work session in one query (manager dashboards, open sessions). */
+  @MessagePattern(NATS_PATTERNS.AGENT.GET_SESSION_METRICS_BULK)
+  async getSessionMetricsBulk(
+    @Payload() payload: { workSessionIds?: string[] },
+  ): Promise<{
+    metrics: Record<string, { activeSecs: number; idleSecs: number }>;
+  }> {
+    const ids = [...new Set((payload.workSessionIds ?? []).filter(Boolean))];
+    const metrics: Record<string, { activeSecs: number; idleSecs: number }> =
+      {};
+    for (const id of ids) {
+      metrics[id] = { activeSecs: 0, idleSecs: 0 };
+    }
+    if (ids.length === 0) {
+      return { metrics };
+    }
+    const rows = await this.activityRepo
+      .createQueryBuilder('a')
+      .select('a.work_session_id', 'workSessionId')
+      .addSelect('a.activity_type', 'type')
+      .addSelect('COALESCE(SUM(a.duration_secs), 0)', 'total')
+      .where('a.work_session_id IN (:...ids)', { ids })
+      .groupBy('a.work_session_id')
+      .addGroupBy('a.activity_type')
+      .getRawMany<{
+        workSessionId: string;
+        type: string;
+        total: string;
+      }>();
+    for (const row of rows) {
+      const wid = row.workSessionId;
+      if (!metrics[wid]) metrics[wid] = { activeSecs: 0, idleSecs: 0 };
+      const total = parseInt(row.total, 10) || 0;
+      if (row.type === 'active') metrics[wid].activeSecs = total;
+      else if (row.type === 'idle') metrics[wid].idleSecs = total;
+    }
+    return { metrics };
+  }
+
   @MessagePattern(NATS_PATTERNS.AGENT.SESSION_SYNC)
   async sessionSync(@Payload() payload: SessionSyncPayload) {
+    assertOrgId(payload.orgId);
     const state = await firstValueFrom(
       this.timeClient
         .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, payload)
@@ -226,11 +280,12 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.ACTIVITY_BATCH)
   async activityBatch(@Payload() payload: ActivityBatchPayload) {
+    const orgId = assertOrgId(payload.orgId);
     const validation = await firstValueFrom(
       this.timeClient
         .send(NATS_PATTERNS.TIME.VALIDATE_SESSION, {
           userId: payload.userId,
-          orgId: payload.orgId,
+          orgId,
         })
         .pipe(timeout(5000)),
     );
@@ -244,7 +299,7 @@ export class AgentSvcController {
     const records = payload.records ?? [];
     const validationResult = await this.recordValidator.validateBatch({
       userId: payload.userId,
-      orgId: payload.orgId,
+      orgId,
       workSessionId: payload.workSessionId,
       agentTimestamp: payload.agentTimestamp,
       records,
@@ -261,9 +316,13 @@ export class AgentSvcController {
     for (const r of valid) {
       (r as { windowTitle?: string }).windowTitle =
         this.activityService.sanitizeWindowTitle(r.windowTitle) ?? undefined;
+      (r as { activeTabUrl?: string }).activeTabUrl =
+        this.activityService.sanitizeActiveTabUrl(
+          (r as { activeTabUrl?: string }).activeTabUrl,
+        ) ?? undefined;
     }
 
-    await this.classifier.classifyBatch(valid, payload.orgId);
+    await this.classifier.classifyBatch(valid, orgId);
 
     const toInsert = valid.map((r) => {
       const started = new Date(r.startedAt);
@@ -275,9 +334,10 @@ export class AgentSvcController {
       return this.activityRepo.create({
         userId: payload.userId,
         workSessionId: payload.workSessionId,
-        organizationId: payload.orgId,
+        organizationId: orgId,
         appName: r.appName,
         windowTitle: (r as { windowTitle?: string }).windowTitle ?? null,
+        activeTabUrl: (r as { activeTabUrl?: string | null }).activeTabUrl ?? null,
         activityType: r.activityType,
         appCategory:
           (r as { appCategory?: AppCategory }).appCategory ?? 'uncategorized',
@@ -306,7 +366,7 @@ export class AgentSvcController {
     this.emit('session.metrics.update', {
       workSessionId: payload.workSessionId,
       userId: payload.userId,
-      orgId: payload.orgId,
+      orgId,
       ...metrics,
     });
 
@@ -315,17 +375,22 @@ export class AgentSvcController {
 
   @MessagePattern(NATS_PATTERNS.AGENT.HEARTBEAT)
   async heartbeat(@Payload() payload: HeartbeatPayload) {
+    const orgId = assertOrgId(payload.orgId);
+    const tab = this.activityService.sanitizeActiveTabUrl(
+      payload.activeTabUrl,
+    );
     const data = JSON.stringify({
       app: payload.currentApp,
       status: payload.activityType,
       ts: Date.now(),
       workSessionId: payload.workSessionId ?? null,
+      activeTabUrl: tab,
     });
     await this.redis.setex(`heartbeat:${payload.userId}`, HEARTBEAT_TTL, data);
 
     this.emit('employee.status', {
       userId: payload.userId,
-      orgId: payload.orgId,
+      orgId,
       status: payload.activityType,
       currentApp: payload.currentApp,
     });
@@ -340,12 +405,7 @@ export class AgentSvcController {
       .where('a.organization_id = :orgId', { orgId: payload.orgId });
     const userId = payload.targetUserId ?? payload.userId;
     qb.andWhere('a.user_id = :userId', { userId });
-    if (payload.startDate) {
-      qb.andWhere('a.started_at >= :start', { start: payload.startDate });
-    }
-    if (payload.endDate) {
-      qb.andWhere('a.started_at <= :end', { end: payload.endDate });
-    }
+    applyStartedAtDateRange(qb, 'a', payload.startDate, payload.endDate);
     if (payload.appName) {
       qb.andWhere('a.app_name = :appName', { appName: payload.appName });
     }
@@ -363,29 +423,28 @@ export class AgentSvcController {
   @MessagePattern(NATS_PATTERNS.AGENT.GET_TODAY_ACTIVITY)
   async getTodayActivity(@Payload() payload: GetTodayActivityPayload) {
     const targetUserId = payload.targetUserId ?? payload.userId;
-    const tz = 'UTC';
-    const today = DateTime.now().setZone(tz).toISODate();
+    const tz = payload.timezone?.trim() || 'UTC';
+    const today = todayIsoDateInTimezone(tz);
     if (!today) return { byHour: {} };
 
-    const nextDay = DateTime.fromISO(today, { zone: tz })
-      .plus({ days: 1 })
-      .toISODate();
+    const { startUtc, endExclusiveUtc } = getCalendarDayUtcBounds(today, tz);
     const logs = await this.activityRepo
       .createQueryBuilder('a')
       .where('a.user_id = :userId', { userId: targetUserId })
       .andWhere('a.organization_id = :orgId', { orgId: payload.orgId })
-      .andWhere('a.started_at >= :start', { start: `${today}T00:00:00.000Z` })
-      .andWhere('a.started_at < :end', { end: `${nextDay}T00:00:00.000Z` })
+      .andWhere('a.started_at >= :start', { start: startUtc })
+      .andWhere('a.started_at < :end', { end: endExclusiveUtc })
       .orderBy('a.started_at', 'ASC')
       .getMany();
 
     const byHour: Record<string, ActivityLog[]> = {};
     for (const log of logs) {
-      const d = new Date(log.startedAt);
-      const dateStr = d.toISOString().slice(0, 10);
-      if (dateStr !== today) continue;
-      const hour = d.getUTCHours().toString().padStart(2, '0');
-      const key = `${dateStr}T${hour}:00:00.000Z`;
+      const dt = DateTime.fromJSDate(new Date(log.startedAt), {
+        zone: 'utc',
+      }).setZone(tz);
+      if (dt.toISODate() !== today) continue;
+      const key = dt.startOf('hour').toISO();
+      if (!key) continue;
       if (!byHour[key]) byHour[key] = [];
       byHour[key].push(log);
     }
@@ -395,6 +454,16 @@ export class AgentSvcController {
   @MessagePattern(NATS_PATTERNS.AGENT.GET_APP_USAGE)
   async getAppUsage(@Payload() payload: GetAppUsagePayload) {
     const targetUserId = payload.targetUserId ?? payload.userId;
+    const tz = payload.timezone?.trim() || 'UTC';
+    let startDate = payload.startDate;
+    let endDate = payload.endDate;
+    if (!startDate?.trim() && !endDate?.trim()) {
+      const today = todayIsoDateInTimezone(tz);
+      if (today) {
+        startDate = today;
+        endDate = today;
+      }
+    }
     const qb = this.activityRepo
       .createQueryBuilder('a')
       .select('a.app_name', 'appName')
@@ -402,13 +471,8 @@ export class AgentSvcController {
       .where('a.user_id = :userId', { userId: targetUserId })
       .andWhere('a.organization_id = :orgId', { orgId: payload.orgId })
       .groupBy('a.app_name')
-      .orderBy('totalSecs', 'DESC');
-    if (payload.startDate) {
-      qb.andWhere('a.started_at >= :start', { start: payload.startDate });
-    }
-    if (payload.endDate) {
-      qb.andWhere('a.started_at <= :end', { end: payload.endDate });
-    }
+      .orderBy('COALESCE(SUM(a.duration_secs), 0)', 'DESC');
+    applyStartedAtDateRange(qb, 'a', startDate, endDate);
     const rows = await qb.getRawMany<{ appName: string; totalSecs: string }>();
     return rows.map((r) => ({
       appName: r.appName,

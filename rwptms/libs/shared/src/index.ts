@@ -1,4 +1,5 @@
 export * from './shared.module';
+export * from './utils/calendar-day';
 export * from './interfaces';
 export * from './constants';
 export * from './decorators';
