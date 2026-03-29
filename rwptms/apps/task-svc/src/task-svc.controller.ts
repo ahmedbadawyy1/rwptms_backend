@@ -29,6 +29,7 @@ type CreatePayload = {
   estimatedHours?: number;
   tags?: string[];
   parentTaskId?: string;
+  authRole?: string;
 };
 
 type UpdatePayload = CreatePayload & { id: string };
@@ -38,7 +39,10 @@ type ChangeStatusPayload = {
   orgId: string;
   id: string;
   status: TaskStatus;
+  /** JWT role (state machine) */
   role?: string;
+  /** Same as role when sent from gateway; used for project access */
+  authRole?: string;
 };
 
 type ReorderPayload = {
@@ -47,6 +51,7 @@ type ReorderPayload = {
   id: string;
   columnId: string;
   position: number;
+  authRole?: string;
 };
 
 type IdPayload = {
@@ -54,6 +59,7 @@ type IdPayload = {
   orgId: string;
   id?: string;
   taskId?: string;
+  authRole?: string;
 };
 
 type CommentPayload = IdPayload & { content?: string; commentId?: string };
@@ -104,6 +110,7 @@ export class TaskSvcController {
       priority?: string;
       page?: number;
       limit?: number;
+      authRole?: string;
     },
   ) {
     if (!payload.projectId) {
@@ -116,6 +123,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       payload.projectId,
+      payload.authRole,
     );
 
     const page = Math.max(1, payload.page ?? 1);
@@ -158,6 +166,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       payload.projectId,
+      payload.authRole,
     );
 
     const status = await this.taskService.resolveStatusFromColumnId(
@@ -165,6 +174,7 @@ export class TaskSvcController {
       payload.columnId,
       payload.userId,
       payload.orgId,
+      payload.authRole,
     );
 
     const maxPos = await this.taskRepo
@@ -219,13 +229,19 @@ export class TaskSvcController {
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_BY_ID)
   async getById(
-    @Payload() payload: { userId: string; orgId: string; id: string },
+    @Payload() payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      authRole?: string;
+    },
   ) {
     const task = await this.taskService.findOneOrThrow(payload.id);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const [comments, attachments, history, dependencies] = await Promise.all([
@@ -260,6 +276,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const updates: Partial<Task> = {};
@@ -317,10 +334,12 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.CHANGE_STATUS)
   async changeStatus(@Payload() payload: ChangeStatusPayload) {
     const task = await this.taskService.findOneOrThrow(payload.id);
+    const authRole = payload.authRole ?? payload.role;
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
       task.projectId,
+      authRole,
     );
 
     const from = task.status;
@@ -344,6 +363,7 @@ export class TaskSvcController {
           to,
           payload.userId,
           payload.orgId,
+          authRole,
         );
       }
 
@@ -392,6 +412,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     let eventToEmit: string | null = null;
@@ -445,6 +466,7 @@ export class TaskSvcController {
           payload.columnId,
           payload.userId,
           payload.orgId,
+          payload.authRole,
         );
         const updatePayload: Partial<Task> = { status: newStatus };
         if (newStatus === 'done')
@@ -488,6 +510,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     await this.taskRepo.update(id, { isArchived: true });
@@ -508,6 +531,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const content = payload.content?.trim();
@@ -550,6 +574,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const comment = await this.commentRepo.findOne({
@@ -589,6 +614,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const comment = await this.commentRepo.findOne({
@@ -600,9 +626,10 @@ export class TaskSvcController {
         message: 'Comment not found',
       });
     const isOwner = comment.userId === payload.userId;
+    const jwtRole = payload.authRole ?? payload.role;
     const isManager =
-      payload.role != null &&
-      ['manager', 'org_admin', 'super_admin'].includes(String(payload.role));
+      jwtRole != null &&
+      ['manager', 'org_admin', 'super_admin'].includes(String(jwtRole));
     if (!isOwner && !isManager) {
       throw new RpcException({
         code: 'FORBIDDEN',
@@ -626,6 +653,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const fileName = payload.fileName ?? payload.filename ?? 'file';
@@ -660,6 +688,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const attachment = await this.attachmentRepo.findOne({
@@ -689,6 +718,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const attachment = await this.attachmentRepo.findOne({
@@ -716,6 +746,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     return this.historyRepo.find({
@@ -744,6 +775,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
     const other = await this.taskRepo.findOne({ where: { id: dependsOnId } });
     if (!other)
@@ -793,6 +825,7 @@ export class TaskSvcController {
       payload.userId,
       payload.orgId,
       task.projectId,
+      payload.authRole,
     );
 
     const dep = await this.depRepo.findOne({ where: { id: depId, taskId } });
@@ -955,6 +988,67 @@ export class TaskSvcController {
       estimatedHours: parseFloat(row?.est ?? '0') || 0,
       actualHours: parseFloat(row?.act ?? '0') || 0,
     };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_TASK_PERFORMANCE_FOR_PERIOD)
+  async getTaskPerformanceForPeriod(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      startDate: string;
+      endDate: string;
+    },
+  ) {
+    const res = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        page: 1,
+        limit: 500,
+      }),
+    ).catch(() => ({ data: [] as { id: string }[] }));
+    const projectIds = Array.isArray((res as { data?: { id: string }[] }).data)
+      ? (res as { data: { id: string }[] }).data.map((p) => p.id)
+      : [];
+    if (projectIds.length === 0) {
+      return [];
+    }
+    const tasks = await this.taskRepo
+      .createQueryBuilder('t')
+      .where('t.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('t.is_archived = false')
+      .andWhere(
+        '(t.completed_at IS NOT NULL AND t.completed_at::date BETWEEN :rstart AND :rend) OR (t.updated_at::date BETWEEN :rstart AND :rend) OR (t.created_at::date BETWEEN :rstart AND :rend)',
+        {
+          rstart: payload.startDate,
+          rend: payload.endDate,
+        },
+      )
+      .orderBy('t.updated_at', 'DESC')
+      .getMany();
+
+    return tasks.map((task) => {
+      const est = parseFloat(task.estimatedHours ?? '0') || 0;
+      const act = parseFloat(task.actualHours ?? '0') || 0;
+      let efficiencyPct: number | null = null;
+      if (est > 0) {
+        efficiencyPct = Math.min(100, Math.round((act / est) * 100));
+      } else if (act > 0) {
+        efficiencyPct = 100;
+      }
+      return {
+        task: {
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          projectId: task.projectId,
+          columnId: task.columnId,
+        },
+        efficiencyPct,
+      };
+    });
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_OVERDUE_TASKS)

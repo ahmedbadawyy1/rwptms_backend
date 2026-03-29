@@ -252,12 +252,14 @@ export class ProjectSvcController {
 
   @MessagePattern(PROJECT_PATTERNS.GET_BY_ID)
   async getById(
-    @Payload() payload: { userId: string; orgId?: string; id: string },
+    @Payload()
+    payload: { userId: string; orgId?: string; id: string; authRole?: string },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.id,
       payload.orgId,
+      payload.authRole,
     );
 
     const where: { id: string; organizationId?: string } = { id: payload.id };
@@ -293,12 +295,19 @@ export class ProjectSvcController {
 
   @MessagePattern(PROJECT_PATTERNS.LIST_MEMBERS)
   async listMembers(
-    @Payload() payload: { userId: string; orgId?: string; projectId: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId?: string;
+      projectId: string;
+      authRole?: string;
+    },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const where: { id: string; organizationId?: string } = {
       id: payload.projectId,
@@ -452,12 +461,19 @@ export class ProjectSvcController {
 
   @MessagePattern(PROJECT_PATTERNS.GET_KANBAN)
   async getKanban(
-    @Payload() payload: { userId: string; orgId: string; projectId: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     return this.projectService.getKanbanBoard(
       payload.projectId,
@@ -474,12 +490,14 @@ export class ProjectSvcController {
       orgId: string;
       projectId: string;
       columnIds: string[];
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const columns = await this.columnService.reorderColumns(
       payload.projectId,
@@ -498,12 +516,14 @@ export class ProjectSvcController {
       name: string;
       color?: string;
       isDoneCol?: boolean;
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const maxPositionRow = await this.columnRepo
       .createQueryBuilder('c')
@@ -534,12 +554,14 @@ export class ProjectSvcController {
       name?: string;
       color?: string;
       isDoneCol?: boolean;
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const column = await this.columnRepo.findOne({
       where: { id: payload.columnId, projectId: payload.projectId },
@@ -566,12 +588,14 @@ export class ProjectSvcController {
       orgId: string;
       projectId: string;
       columnId: string;
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const column = await this.columnRepo.findOne({
       where: { id: payload.columnId, projectId: payload.projectId },
@@ -614,12 +638,14 @@ export class ProjectSvcController {
       projectId: string;
       memberUserId: string;
       role?: string;
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     const existing = await this.projectMemberRepo.findOne({
       where: { projectId: payload.projectId, userId: payload.memberUserId },
@@ -644,12 +670,14 @@ export class ProjectSvcController {
       orgId: string;
       projectId: string;
       memberUserId: string;
+      authRole?: string;
     },
   ) {
-    await this.projectService.assertMembership(
+    await this.projectService.assertViewAccess(
       payload.userId,
       payload.projectId,
       payload.orgId,
+      payload.authRole,
     );
     await this.projectMemberRepo.delete({
       projectId: payload.projectId,

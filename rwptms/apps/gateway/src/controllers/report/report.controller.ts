@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   Param,
@@ -53,6 +54,70 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  /**
+   * Runs the same daily aggregation as the 23:50 cron for the signed-in user only.
+   * Optional `date` (YYYY-MM-DD), defaults to today UTC. Use to test `/reports/me` data.
+   */
+  @Post('me/generate-daily')
+  @ApiOperation({
+    summary: 'Generate daily productivity + app usage rows now (single user, one day)',
+  })
+  @ApiResponse({ status: 200, description: 'Aggregates written; use GET /reports/me to read' })
+  async generateDailyNow(
+    @CurrentUser() user: IAuthUser,
+    @Query('date') date: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GENERATE_DAILY_REPORT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        date: date?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('tasks/performance')
+  @ApiOperation({
+    summary: 'Per-task performance for the signed-in user (or another user for managers)',
+  })
+  @ApiResponse({ status: 200, description: 'Task performance rows' })
+  async getTasksPerformance(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const requested =
+      query.userId?.trim() && query.userId.trim() !== user.userId
+        ? query.userId.trim()
+        : user.userId;
+    if (requested !== user.userId) {
+      const elevated = [
+        UserRole.MANAGER,
+        UserRole.ORG_ADMIN,
+        UserRole.SUPER_ADMIN,
+      ].includes(user.role as UserRole);
+      if (!elevated) {
+        throw new ForbiddenException(
+          'Only managers and org admins can view another user’s task performance',
+        );
+      }
+    }
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_TASKS_PERFORMANCE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId: requested,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        period: query.period,
+        timezone: query.timezone,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -180,6 +245,8 @@ export class ReportController {
         targetUserId,
         startDate: query.startDate,
         endDate: query.endDate,
+        period: query.period,
+        timezone: query.timezone,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -230,6 +297,8 @@ export class ReportController {
         userIds,
         startDate: query.startDate,
         endDate: query.endDate,
+        period: query.period,
+        timezone: query.timezone,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

@@ -112,6 +112,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
       }),
     );
@@ -130,6 +131,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_MEMBERS, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
       }),
     );
@@ -213,6 +215,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.GET_KANBAN, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
       }),
     );
@@ -234,6 +237,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.REORDER_COLUMNS, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         columnIds: dto.columnIds,
       }),
@@ -257,6 +261,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.ADD_COLUMN, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         ...dto,
       }),
@@ -279,6 +284,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_COLUMN, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         columnId,
       }),
@@ -302,6 +308,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_COLUMN, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         columnId,
         ...dto,
@@ -326,6 +333,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.ADD_MEMBER, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         memberUserId: dto.userId,
         role: dto.role,
@@ -349,6 +357,7 @@ export class ProjectController {
       this.projectClient.send(NATS_PATTERNS.PROJECT.REMOVE_MEMBER, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId: id,
         memberUserId,
       }),

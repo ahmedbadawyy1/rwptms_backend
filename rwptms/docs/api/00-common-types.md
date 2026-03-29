@@ -85,3 +85,4 @@ All request types and common response shapes are in **`docs/api/frontend-types.t
 | [Screenshots agent & portal](./13-screenshots-agent-and-portal.md) | Agent upload flow; admin/employee list & display (signed URLs) |
 | [Work Session portal](./14-work-session-portal.md) | Work Session page: sessions, check-in/out, breaks, summary, timeline |
 | [Flutter agent session startup](./15-agent-flutter-session-startup.md) | After login: derive active session and show Check in vs Check out |
+| [Employee dashboard portal](./19-employee-dashboard-portal.md) | `GET /dashboard/employee`, tasks/notifications wiring for employee home |

@@ -82,6 +82,7 @@ export const NATS_PATTERNS = {
     ADD_DEPENDENCY: 'task.add_dependency',
     DELETE_DEPENDENCY: 'task.delete_dependency',
     GET_STATS_FOR_USER: 'task.get_stats_for_user',
+    GET_TASK_PERFORMANCE_FOR_PERIOD: 'task.get_task_performance_for_period',
     GET_OVERDUE_TASKS: 'task.get_overdue_tasks',
     LIST_FOR_KANBAN: 'task.list_for_kanban',
     PROJECT_STATUS_COUNTS: 'task.project_status_counts',
@@ -102,6 +103,8 @@ export const NATS_PATTERNS = {
     GET_SESSIONS: 'time.get_sessions',
     GET_ACTIVE_WORK_SESSION_TODAY: 'time.get_active_work_session_today',
     SUMMARY_TODAY: 'time.summary_today',
+    /** Same productivity math as today summary, for one calendar `date` (YYYY-MM-DD) in user timezone. */
+    SUMMARY_FOR_DATE: 'time.summary_for_date',
     GET_BREAKS: 'time.get_breaks',
   },
   AGENT: {
@@ -120,6 +123,10 @@ export const NATS_PATTERNS = {
     CREATE_CLASSIFICATION: 'agent.create_classification',
     UPDATE_CLASSIFICATION: 'agent.update_classification',
     DELETE_CLASSIFICATION: 'agent.delete_classification',
+    /** Upsert many org rules in one call (e.g. paste app names as reported by the OS). */
+    BULK_UPSERT_CLASSIFICATIONS: 'agent.bulk_upsert_classifications',
+    /** Resolve category per app name using same logic as activity ingest (exact + optional ILIKE patterns). */
+    RESOLVE_APP_CATEGORIES: 'agent.resolve_app_categories',
     LIST_INSTALLATIONS_FOR_ORG: 'agent.list_installations_for_org',
     DEREGISTER_INSTALLATION: 'agent.deregister_installation',
   },
@@ -134,13 +141,19 @@ export const NATS_PATTERNS = {
   },
   REPORT: {
     GET_MY_REPORT: 'report.get_my_report',
+    /** One-off / backfill: same as nightly cron’s generateDailyReport for a single user + day */
+    GENERATE_DAILY_REPORT: 'report.generate_daily_report',
     GET_USER_REPORT: 'report.get_user_report',
     GET_TEAM_REPORT: 'report.get_team_report',
     GET_ORG_REPORT: 'report.get_org_report',
     GET_APP_USAGE_BREAKDOWN: 'report.get_app_usage_breakdown',
     GET_ACTIVITY_TIMELINE: 'report.get_activity_timeline',
     GET_COMPARISON: 'report.get_comparison',
+    /** Per-task efficiency rows for My Reports / manager drill-down */
+    GET_TASKS_PERFORMANCE: 'report.get_tasks_performance',
     MANAGER_DASHBOARD: 'report.manager_dashboard',
+    /** Employee home: today metrics + 7-day productivity series (aligned with time summary). */
+    EMPLOYEE_DASHBOARD: 'report.employee_dashboard',
     QUEUE_EXPORT: 'report.queue_export',
     GET_EXPORT_STATUS: 'report.get_export_status',
     LIST_ALERTS: 'report.list_alerts',

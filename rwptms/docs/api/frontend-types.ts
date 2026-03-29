@@ -255,6 +255,24 @@ export interface CorrectSessionRequest {
   checkOut?: string;
 }
 
+/** GET /v1/dashboard/employee — employee home productivity card + 7-day chart. */
+export interface WeeklyProductivityPoint {
+  /** Calendar day in the user’s timezone (YYYY-MM-DD). Format for chart labels in the UI. */
+  date: string;
+  /** 0–100; active / (active + idle) from work sessions that day. */
+  productivity: number;
+}
+
+export interface EmployeeDashboardSummary {
+  activeSecondsToday: number;
+  idleSecondsToday: number;
+  /** Same basis as GET /v1/time/summary/today `productivityPct` when `timezone` matches. */
+  productivityPercentToday: number;
+  tasksDoneToday: number;
+  /** Seven entries, oldest → newest (left → right on a chart). */
+  weeklyProductivity: WeeklyProductivityPoint[];
+}
+
 // --- Agent (matches gateway DTOs) ---
 export interface ActivityBatchRecord {
   appName: string;
@@ -283,11 +301,100 @@ export interface HeartbeatRequest {
   activeTabUrl?: string;
 }
 
-// --- Admin ---
+// --- Reports (My Reports + admin report UIs) ---
+export type ReportPeriodQuery =
+  | 'today'
+  | 'this_week'
+  | 'this_month'
+  | 'custom'
+  | 'day'
+  | 'week'
+  | 'month';
+
+/** Query params shared by GET /reports/me, /reports/tasks/performance, export, etc. */
+export interface ReportRangeQuery {
+  period?: ReportPeriodQuery;
+  /** Required when period=custom */
+  startDate?: string;
+  /** ISO date YYYY-MM-DD; required when period=custom */
+  endDate?: string;
+  /** IANA timezone for period boundaries (default UTC) */
+  timezone?: string;
+}
+
+export interface ProductivityReportRow {
+  id?: string;
+  userId?: string;
+  organizationId?: string;
+  reportDate?: string;
+  totalWorkSecs?: number;
+  activeSecs?: number;
+  idleSecs?: number;
+  productivityPct?: string | number | null;
+  tasksCompleted?: number;
+  tasksStarted?: number;
+  tasksOverdue?: number;
+  estimatedHours?: string | number | null;
+  actualHours?: string | number | null;
+  [key: string]: unknown;
+}
+
+export interface AppUsageSummaryRow {
+  userId?: string;
+  reportDate?: string;
+  appName?: string;
+  appCategory?: string | null;
+  totalSecs?: number;
+  [key: string]: unknown;
+}
+
+export interface ReportsMeResponse {
+  productivityReports: ProductivityReportRow[];
+  appUsageSummaries: AppUsageSummaryRow[];
+}
+
+export interface TaskPerformanceTask {
+  id: string;
+  title: string;
+  status: string;
+  projectId: string;
+  columnId: string;
+}
+
+/** GET /v1/reports/tasks/performance — array body in `data` */
+export interface TaskPerformanceRow {
+  task: TaskPerformanceTask;
+  /** null when no estimate; else min(100, round(actual/estimate*100)) */
+  efficiencyPct: number | null;
+}
+
+export interface ReportExportQueuedResponse {
+  exportId?: string;
+  status?: string;
+}
+
+// --- Admin / monitoring policy (screenshots) ---
+/** GET /v1/admin/policy, GET /v1/monitoring/policy/me */
+export interface MonitoringPolicy {
+  id: string;
+  organizationId: string;
+  screenshotsEnabled: boolean;
+  screenshotIntervalMins: number;
+  screenshotRetentionDays: number;
+  idleThresholdMins: number;
+  trackWindowTitles: boolean;
+  employeesCanViewOwn: boolean;
+  policyVersion: number;
+  policyAcknowledgedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** PATCH /v1/admin/policy — body fields are optional */
 export interface UpdatePolicyRequest {
   screenshotsEnabled?: boolean;
-  intervalMins?: number;      // 1-60
-  retentionDays?: number;     // 7-365
+  intervalMins?: number; // 1-60
+  retentionDays?: number; // 7-365
   idleThresholdMins?: number; // 1-30
   trackWindowTitles?: boolean;
   employeesCanViewOwn?: boolean;

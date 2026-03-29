@@ -918,6 +918,68 @@ export class TimeSvcController {
     };
   }
 
+  /**
+   * Rollup for one calendar day (`date` = YYYY-MM-DD) in the user's timezone:
+   * work sessions whose `date` column equals that day. Used for employee dashboard 7-day chart.
+   */
+  @MessagePattern(NATS_PATTERNS.TIME.SUMMARY_FOR_DATE)
+  async summaryForDate(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId?: string;
+      timezone?: string;
+      date: string;
+    },
+  ) {
+    const orgId = payload.orgId ?? '';
+    const day = payload.date?.trim();
+    if (!day) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'date is required (YYYY-MM-DD).',
+      });
+    }
+    const qb = this.sessionRepo
+      .createQueryBuilder('s')
+      .where('s.userId = :userId', { userId: payload.userId })
+      .andWhere('s.date = :day', { day });
+    if (orgId) {
+      qb.andWhere('s.organizationId = :orgId', { orgId });
+    } else {
+      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
+        empty: '',
+      });
+    }
+    const sessions = await qb.getMany();
+    await this.enrichSessionsWithActivityMetrics(sessions);
+    let totalSecs = 0;
+    let activeSecs = 0;
+    let idleSecs = 0;
+    let completedCount = 0;
+    for (const s of sessions) {
+      totalSecs += s.totalSecs ?? 0;
+      activeSecs += s.activeSecs ?? 0;
+      idleSecs += s.idleSecs ?? 0;
+      if (s.status === 'completed' && s.totalSecs != null) completedCount++;
+    }
+    const denominator = activeSecs + idleSecs;
+    const productivityPct =
+      denominator > 0 ? Math.round((activeSecs / denominator) * 100) : null;
+    return {
+      date: day,
+      totalHours: Math.round((totalSecs / 3600) * 100) / 100,
+      totalSecs,
+      activeHours: Math.round((activeSecs / 3600) * 100) / 100,
+      activeSecs,
+      idleHours: Math.round((idleSecs / 3600) * 100) / 100,
+      idleSecs,
+      productivityPct,
+      sessionCount: sessions.length,
+      completedSessionCount: completedCount,
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.TIME.GET_BREAKS)
   async getBreaks(
     @Payload()

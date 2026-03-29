@@ -84,6 +84,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.LIST, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         projectId,
         assigneeId,
         status,
@@ -120,6 +121,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.CREATE, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         ...dto,
       }),
     );
@@ -139,6 +141,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.GET_BY_ID, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
       }),
     );
@@ -159,6 +162,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.UPDATE, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
         ...dto,
       }),
@@ -180,6 +184,7 @@ export class TaskController {
         userId: user.userId,
         orgId: user.orgId,
         role: user.role,
+        authRole: user.role,
         id,
         ...dto,
       }),
@@ -201,6 +206,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.REORDER, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
         ...dto,
       }),
@@ -222,6 +228,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.ARCHIVE, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
       }),
     );
@@ -242,6 +249,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.ARCHIVE, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
       }),
     );
@@ -262,6 +270,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.ADD_COMMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         ...dto,
       }),
@@ -284,6 +293,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.UPDATE_COMMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         commentId,
         ...dto,
@@ -305,7 +315,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.DELETE_COMMENT, {
         userId: user.userId,
         orgId: user.orgId,
-        role: user.role,
+        authRole: user.role,
         taskId: id,
         commentId,
       }),
@@ -366,6 +376,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.UPLOAD_ATTACHMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         fileName: file.originalname || 'file',
         fileSize: file.size,
@@ -390,6 +401,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.GET_ATTACHMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         attachId,
       }),
@@ -443,6 +455,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.GET_ATTACHMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         attachId,
       }),
@@ -457,6 +470,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.DELETE_ATTACHMENT, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
         taskId: id,
         attachId,
@@ -477,6 +491,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.GET_HISTORY, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         id,
       }),
     );
@@ -497,6 +512,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.ADD_DEPENDENCY, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         ...dto,
       }),
@@ -517,6 +533,7 @@ export class TaskController {
       this.taskClient.send(NATS_PATTERNS.TASK.DELETE_DEPENDENCY, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         taskId: id,
         depId,
       }),

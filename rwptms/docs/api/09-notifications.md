@@ -27,7 +27,7 @@ e.g. `[{ id, userId, type, title, body, readAt, createdAt, data? }, ...]`
 
 ---
 
-## PATCH /v1/notifications/read-all
+## POST /v1/notifications/mark-all-read
 
 **Request body:** none.
 

@@ -1,18 +1,38 @@
 'use strict';
 
 /**
- * Creates node_modules/@rwptms/shared symlink to dist/libs/shared/src
- * so require('@rwptms/shared') resolves without runtime path registration.
+ * Legacy fallback: symlink node_modules/@rwptms/shared -> dist/libs/shared
+ * when the workspace package is not used (e.g. plain npm without workspace link).
+ *
+ * Prefer: libs/shared/package.json + "dependencies": { "@rwptms/shared": "workspace:*" }
+ * so pnpm/npm links the package; `main` points at dist/libs/shared/index.js after `nest build shared`.
  */
 const fs = require('fs');
 const path = require('path');
 
 const projectRoot = path.resolve(__dirname, '..');
-const target = path.join(projectRoot, 'dist', 'libs', 'shared', 'src');
+const target = path.join(projectRoot, 'dist', 'libs', 'shared');
 const linkPath = path.join(projectRoot, 'node_modules', '@rwptms', 'shared');
 
+const workspacePkg = path.join(linkPath, 'package.json');
+if (fs.existsSync(workspacePkg)) {
+  try {
+    const name = JSON.parse(fs.readFileSync(workspacePkg, 'utf8')).name;
+    if (name === '@rwptms/shared') {
+      console.log(
+        '[link-shared] workspace @rwptms/shared is linked; skipping symlink',
+      );
+      return;
+    }
+  } catch {
+    /* fall through */
+  }
+}
+
 if (!fs.existsSync(target)) {
-  console.warn('[link-shared] dist/libs/shared/src not found, run "npm run build" first');
+  console.warn(
+    '[link-shared] dist/libs/shared not found — run `pnpm run build:shared` or `nest build shared`',
+  );
   process.exitCode = 0;
   return;
 }
@@ -35,4 +55,4 @@ if (fs.existsSync(linkPath)) {
 }
 
 fs.symlinkSync(target, linkPath, 'dir');
-console.log('[link-shared] @rwptms/shared -> dist/libs/shared/src');
+console.log('[link-shared] @rwptms/shared -> dist/libs/shared');

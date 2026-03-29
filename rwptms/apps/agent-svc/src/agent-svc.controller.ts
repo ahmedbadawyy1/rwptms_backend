@@ -99,9 +99,28 @@ type CreateClassificationPayload = {
   orgId: string;
   appName?: string;
   category?: string;
+  /** PostgreSQL ILIKE pattern, e.g. `%Chrome%` to match OS names like `Google Chrome`. */
+  matchPattern?: string | null;
 };
 
 type UpdateClassificationPayload = CreateClassificationPayload & { id: string };
+
+type BulkClassificationItem = {
+  appName?: string;
+  category?: string;
+  matchPattern?: string | null;
+};
+
+type BulkUpsertClassificationsPayload = {
+  userId: string;
+  orgId: string;
+  items: BulkClassificationItem[];
+};
+
+type ResolveAppCategoriesPayload = {
+  orgId: string;
+  appNames: string[];
+};
 
 type DeleteClassificationPayload = {
   userId: string;
@@ -502,6 +521,12 @@ export class AgentSvcController {
   async createClassification(@Payload() payload: CreateClassificationPayload) {
     const appName = payload.appName?.trim();
     const category = (payload.category ?? 'uncategorized') as AppCategory;
+    const matchPattern =
+      payload.matchPattern === undefined
+        ? undefined
+        : payload.matchPattern === null
+          ? null
+          : payload.matchPattern.trim() || null;
     if (!appName) {
       throw new RpcException({
         code: 'VALIDATION_ERROR',
@@ -512,7 +537,10 @@ export class AgentSvcController {
       where: { organizationId: payload.orgId, appName },
     });
     if (existing) {
-      await this.classificationRepo.update(existing.id, { category });
+      await this.classificationRepo.update(existing.id, {
+        category,
+        ...(matchPattern !== undefined && { matchPattern }),
+      });
       await this.classifier.invalidateOrgCache(payload.orgId);
       return this.classificationRepo.findOne({ where: { id: existing.id } });
     }
@@ -520,6 +548,7 @@ export class AgentSvcController {
       this.classificationRepo.create({
         organizationId: payload.orgId,
         appName,
+        matchPattern: matchPattern ?? null,
         category,
         isGlobal: false,
         createdBy: payload.userId,
@@ -527,6 +556,35 @@ export class AgentSvcController {
     );
     await this.classifier.invalidateOrgCache(payload.orgId);
     return rule;
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.BULK_UPSERT_CLASSIFICATIONS)
+  async bulkUpsertClassifications(@Payload() payload: BulkUpsertClassificationsPayload) {
+    const orgId = assertOrgId(payload.orgId);
+    const items = payload.items ?? [];
+    const out: AppClassification[] = [];
+    for (const item of items) {
+      const row = await this.createClassification({
+        userId: payload.userId,
+        orgId,
+        appName: item.appName,
+        category: item.category,
+        matchPattern: item.matchPattern,
+      });
+      if (row) out.push(row);
+    }
+    return { count: out.length, items: out };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.RESOLVE_APP_CATEGORIES)
+  async resolveAppCategories(@Payload() payload: ResolveAppCategoriesPayload) {
+    const orgId = assertOrgId(payload.orgId);
+    const names = [...new Set((payload.appNames ?? []).map((n) => n?.trim()).filter(Boolean))] as string[];
+    const categories: Record<string, AppCategory> = {};
+    for (const name of names) {
+      categories[name] = await this.classifier.classifyApp(orgId, name);
+    }
+    return categories;
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.UPDATE_CLASSIFICATION)
@@ -544,6 +602,12 @@ export class AgentSvcController {
     if (payload.category != null)
       updates.category = payload.category as AppCategory;
     if (payload.appName != null) updates.appName = payload.appName;
+    if (payload.matchPattern !== undefined) {
+      updates.matchPattern =
+        payload.matchPattern === null
+          ? null
+          : payload.matchPattern.trim() || null;
+    }
     if (Object.keys(updates).length > 0) {
       await this.classificationRepo.update(payload.id, updates);
       await this.classifier.invalidateOrgCache(payload.orgId);

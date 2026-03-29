@@ -23,3 +23,66 @@ export function todayIsoDateInTimezone(timezone: string): string | null {
   const zone = timezone?.trim() || 'UTC';
   return DateTime.now().setZone(zone).toISODate();
 }
+
+/** Oldest → newest: `n` consecutive calendar days ending today in `timezone`. */
+export function lastNDaysIsoDatesInTimezone(
+  timezone: string,
+  n: number,
+): string[] {
+  const zone = timezone?.trim() || 'UTC';
+  const today = DateTime.now().setZone(zone);
+  const days = Math.max(1, Math.min(n, 31));
+  const out: string[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = today.minus({ days: i });
+    const iso = d.toISODate();
+    if (iso) out.push(iso);
+  }
+  return out;
+}
+
+/**
+ * Maps portal report filters (`today`, `this_week`, `this_month`, `custom`) to
+ * inclusive calendar dates in `timezone` (IANA). Week starts Monday.
+ */
+export function reportPeriodToIsoDateRange(
+  period: string | undefined,
+  timezone: string,
+  customStart?: string,
+  customEnd?: string,
+): { startDate: string; endDate: string } {
+  const tz = timezone?.trim() || 'UTC';
+  const now = DateTime.now().setZone(tz);
+  const p = (period ?? '').toLowerCase().trim();
+
+  if (p === 'custom') {
+    if (customStart?.trim() && customEnd?.trim()) {
+      return { startDate: customStart.trim(), endDate: customEnd.trim() };
+    }
+    const d = now.toISODate();
+    return { startDate: d!, endDate: d! };
+  }
+
+  if (p === 'this_week' || p === 'week') {
+    const monday = now.minus({ days: now.weekday - 1 }).startOf('day');
+    return {
+      startDate: monday.toISODate()!,
+      endDate: now.toISODate()!,
+    };
+  }
+
+  if (p === 'this_month' || p === 'month') {
+    return {
+      startDate: now.startOf('month').toISODate()!,
+      endDate: now.toISODate()!,
+    };
+  }
+
+  if (p === 'today' || p === 'day' || !p) {
+    const d = now.toISODate()!;
+    return { startDate: d, endDate: d };
+  }
+
+  const d = now.toISODate()!;
+  return { startDate: d, endDate: d };
+}

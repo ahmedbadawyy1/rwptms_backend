@@ -19,6 +19,7 @@ import { NotificationController } from './controllers/notification/notification.
 import { AdminController } from './controllers/admin/admin.controller';
 import { SuperAdminController } from './controllers/admin/super-admin.controller';
 import { MonitoringController } from './controllers/monitoring/monitoring.controller';
+import { DashboardController } from './controllers/dashboard/dashboard.controller';
 
 @Module({
   imports: [NatsClientsModule],
@@ -38,6 +39,7 @@ import { MonitoringController } from './controllers/monitoring/monitoring.contro
     AdminController,
     SuperAdminController,
     MonitoringController,
+    DashboardController,
   ],
   providers: [
     GatewayService,

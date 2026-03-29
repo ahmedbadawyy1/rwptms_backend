@@ -20,6 +20,14 @@ export class AppClassification {
   @Column({ name: 'app_name', type: 'varchar', length: 255 })
   appName!: string;
 
+  /**
+   * When set, this rule also matches any incoming `appName` where
+   * `incoming ILIKE matchPattern` (PostgreSQL; use `%` wildcards, e.g. `%Chrome%`).
+   * Exact `appName` match is still checked first in the classifier.
+   */
+  @Column({ name: 'match_pattern', type: 'varchar', length: 255, nullable: true })
+  matchPattern!: string | null;
+
   @Column({ type: 'varchar', length: 30 })
   category!: AppCategory;
 

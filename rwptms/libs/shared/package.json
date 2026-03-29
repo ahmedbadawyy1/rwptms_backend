@@ -1,0 +1,8 @@
+{
+  "name": "@rwptms/shared",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Shared types, NATS patterns, guards — compiled to dist/libs/shared",
+  "main": "./runtime.js",
+  "types": "../../dist/libs/shared/index.d.ts"
+}

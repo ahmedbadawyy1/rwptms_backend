@@ -54,7 +54,8 @@ export class AdminController {
 
   @Get('policy')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN)
+  /** Any org member may read policy (agent/portal UX). Hierarchy: employee+ */
+  @Roles(UserRole.EMPLOYEE)
   @ApiOperation({ summary: 'Get org policy' })
   @ApiResponse({ status: 200, description: 'Policy' })
   async getPolicy(
@@ -73,7 +74,8 @@ export class AdminController {
 
   @Patch('policy')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN)
+  /** Managers and above may update monitoring/screenshot policy (org_admin, super_admin). */
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Update org policy' })
   @ApiResponse({ status: 200, description: 'Updated' })
   async updatePolicy(

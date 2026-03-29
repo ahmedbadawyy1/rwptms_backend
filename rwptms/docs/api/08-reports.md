@@ -2,14 +2,29 @@
 
 Base path: **`/v1/reports`**. **Auth:** Bearer required.
 
+**Employee dashboard (today + 7-day productivity, not under `/reports`):** [Employee dashboard portal](./19-employee-dashboard-portal.md) — **`GET /v1/dashboard/employee`**.
+
 ---
 
 ## GET /v1/reports/me
 
-**Query:** `startDate?`, `endDate?`, `period?` (date range for report).
+**Query:** `period?` (`today` | `this_week` | `this_month` | `custom`), `startDate?`, `endDate?` (required for `custom`), `timezone?` (IANA, default UTC).
 
 **Response:** `IApiResponse<{ productivityReports, appUsageSummaries }>`  
 e.g. `{ userId, period, totalHours, activeHours, productivityScore, appBreakdown, ... }`
+
+**Note:** When `period` is not `custom`, the server expands to calendar dates in `timezone` (week starts Monday). See [My Reports portal](./20-my-reports-portal.md).
+
+---
+
+## GET /v1/reports/tasks/performance
+
+**Query:** Same as `/reports/me` (`period`, optional `startDate`/`endDate`, `timezone`).  
+Optional **`userId`**: another user’s tasks — **only** for `manager`, `org_admin`, or `super_admin`; employees omit it (defaults to self).
+
+**Response:** `IApiResponse<TaskPerformanceRow[]>` — `data` is an array of `{ task: { id, title, status, projectId, columnId }, efficiencyPct: number | null }`.
+
+Used by the employee **My Reports** task table. See [My Reports portal](./20-my-reports-portal.md).
 
 ---
 

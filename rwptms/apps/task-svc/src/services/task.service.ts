@@ -47,6 +47,7 @@ export class TaskService {
     projectId: string,
     userId: string,
     orgId: string,
+    authRole?: string,
   ): Promise<
     Array<{ id: string; name: string; position: number; isDoneCol: boolean }>
   > {
@@ -55,6 +56,7 @@ export class TaskService {
         userId,
         orgId,
         id: projectId,
+        authRole,
       }),
     ).catch((err) => {
       throw err?.code
@@ -84,8 +86,14 @@ export class TaskService {
     columnId: string,
     userId: string,
     orgId: string,
+    authRole?: string,
   ): Promise<TaskStatus> {
-    const columns = await this.getColumnsForProject(projectId, userId, orgId);
+    const columns = await this.getColumnsForProject(
+      projectId,
+      userId,
+      orgId,
+      authRole,
+    );
     const col = columns.find((c) => c.id === columnId);
     if (!col)
       throw new RpcException({
@@ -102,8 +110,14 @@ export class TaskService {
     status: TaskStatus,
     userId: string,
     orgId: string,
+    authRole?: string,
   ): Promise<string> {
-    const columns = await this.getColumnsForProject(projectId, userId, orgId);
+    const columns = await this.getColumnsForProject(
+      projectId,
+      userId,
+      orgId,
+      authRole,
+    );
     if (status === 'done') {
       const doneCol = columns.find((c) => c.isDoneCol);
       if (!doneCol)
@@ -162,6 +176,7 @@ export class TaskService {
     userId: string,
     orgId: string,
     projectId: string,
+    authRole?: string,
   ): Promise<void> {
     try {
       await firstValueFrom(
@@ -169,9 +184,19 @@ export class TaskService {
           userId,
           orgId,
           id: projectId,
+          authRole,
         }),
       );
-    } catch {
+    } catch (err: unknown) {
+      const code =
+        (err as { error?: { code?: string } })?.error?.code ??
+        (err as { code?: string })?.code;
+      if (code === 'NOT_FOUND') {
+        throw new RpcException({
+          code: 'NOT_FOUND',
+          message: 'Project not found',
+        });
+      }
       throw new RpcException({
         code: 'FORBIDDEN',
         message: 'Not a project member',

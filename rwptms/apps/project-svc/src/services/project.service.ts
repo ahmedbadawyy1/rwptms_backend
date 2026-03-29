@@ -44,6 +44,34 @@ export class ProjectService {
     }
   }
 
+  /**
+   * Same rules as PROJECT.LIST: org_admin / super_admin / manager may view any
+   * project in the org; others must be in project_members.
+   */
+  async assertViewAccess(
+    userId: string,
+    projectId: string,
+    orgId: string | undefined,
+    authRole?: string,
+  ): Promise<void> {
+    const r = (authRole ?? '').toLowerCase();
+    const seesAllOrg =
+      r === 'org_admin' || r === 'super_admin' || r === 'manager';
+    if (seesAllOrg && orgId?.trim()) {
+      const project = await this.projectRepo.findOne({
+        where: { id: projectId, organizationId: orgId },
+      });
+      if (!project) {
+        throw new RpcException({
+          code: 'NOT_FOUND',
+          message: 'Project not found',
+        });
+      }
+      return;
+    }
+    await this.assertMembership(userId, projectId, orgId);
+  }
+
   async computeProgress(
     projectId: string,
     taskClient: ClientProxy,

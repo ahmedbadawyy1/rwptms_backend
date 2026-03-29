@@ -41,71 +41,62 @@ export class ReportGeneratorService {
     const from = date;
     const to = date;
 
-    const [sessionsRes, appUsage, taskStats, classifications] =
-      await Promise.all([
-        firstValueFrom(
-          this.timeClient
-            .send(NATS_PATTERNS.TIME.GET_SESSIONS, {
-              userId,
-              orgId,
-              from,
-              to,
-              limit: 50,
-            })
-            .pipe(
-              timeout(10000),
-              catchError(() => of({ data: [] })),
+    const [sessionsRes, appUsage, taskStats] = await Promise.all([
+      firstValueFrom(
+        this.timeClient
+          .send(NATS_PATTERNS.TIME.GET_SESSIONS, {
+            userId,
+            orgId,
+            from,
+            to,
+            limit: 50,
+          })
+          .pipe(
+            timeout(10000),
+            catchError(() => of({ data: [] })),
+          ),
+      ),
+      firstValueFrom(
+        this.agentClient
+          .send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
+            userId,
+            orgId,
+            startDate: `${date}T00:00:00.000Z`,
+            endDate: `${date}T23:59:59.999Z`,
+          })
+          .pipe(
+            timeout(10000),
+            catchError(() => of([])),
+          ),
+      ) as Promise<{ appName: string; totalSecs: number }[]>,
+      firstValueFrom(
+        this.taskClient
+          .send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, {
+            userId,
+            orgId,
+            startDate: date,
+            endDate: date,
+          })
+          .pipe(
+            timeout(10000),
+            catchError(() =>
+              of({
+                tasksStarted: 0,
+                tasksCompleted: 0,
+                tasksOverdue: 0,
+                estimatedHours: 0,
+                actualHours: 0,
+              }),
             ),
-        ),
-        firstValueFrom(
-          this.agentClient
-            .send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
-              userId,
-              orgId,
-              startDate: `${date}T00:00:00.000Z`,
-              endDate: `${date}T23:59:59.999Z`,
-            })
-            .pipe(
-              timeout(10000),
-              catchError(() => of([])),
-            ),
-        ) as Promise<{ appName: string; totalSecs: number }[]>,
-        firstValueFrom(
-          this.taskClient
-            .send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, {
-              userId,
-              orgId,
-              startDate: date,
-              endDate: date,
-            })
-            .pipe(
-              timeout(10000),
-              catchError(() =>
-                of({
-                  tasksStarted: 0,
-                  tasksCompleted: 0,
-                  tasksOverdue: 0,
-                  estimatedHours: 0,
-                  actualHours: 0,
-                }),
-              ),
-            ),
-        ) as Promise<{
-          tasksStarted: number;
-          tasksCompleted: number;
-          tasksOverdue: number;
-          estimatedHours: number;
-          actualHours: number;
-        }>,
-        firstValueFrom(
-          this.agentClient
-            .send(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS, { userId, orgId })
-            .pipe(
-              timeout(5000),
-              catchError(() => of([])),
-            ),
-        ) as Promise<{ appName: string; category: string }[]>,
-      ]);
+          ),
+      ) as Promise<{
+        tasksStarted: number;
+        tasksCompleted: number;
+        tasksOverdue: number;
+        estimatedHours: number;
+        actualHours: number;
+      }>,
+    ]);
 
     const sessions =
       (
@@ -137,10 +128,22 @@ export class ReportGeneratorService {
       productivityPct = pct != null ? String(pct) : null;
     }
 
-    const catMap = new Map<string, string>();
-    for (const c of Array.isArray(classifications) ? classifications : []) {
-      catMap.set(c.appName, c.category ?? 'uncategorized');
-    }
+    const uniqueAppNames = [
+      ...new Set(
+        (Array.isArray(appUsage) ? appUsage : []).map((u) => u.appName),
+      ),
+    ];
+    const resolvedCats = (await firstValueFrom(
+      this.agentClient
+        .send(NATS_PATTERNS.AGENT.RESOLVE_APP_CATEGORIES, {
+          orgId,
+          appNames: uniqueAppNames,
+        })
+        .pipe(timeout(10000), catchError(() => of({}))),
+    )) as Record<string, string>;
+    const catMap = new Map<string, string>(
+      Object.entries(resolvedCats ?? {}),
+    );
     const productiveCategories = new Set(['productive']);
     const distractingCategories = new Set(['unproductive']);
     let productiveSecs = 0;

@@ -51,7 +51,8 @@ export class MonitoringController {
 
   @Get('policy/me')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN)
+  /** Same payload as GET /v1/admin/policy; any org member may read. */
+  @Roles(UserRole.EMPLOYEE)
   @ApiOperation({
     summary: 'Get org monitoring policy (alias for /v1/admin/policy)',
   })

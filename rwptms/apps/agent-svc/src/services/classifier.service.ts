@@ -43,9 +43,46 @@ export class ClassifierService {
       .limit(1)
       .getOne();
 
-    const category: AppCategory = rule?.category ?? 'uncategorized';
-    await this.redis.setex(cacheKey, CACHE_TTL, category);
-    return category;
+    let category: AppCategory | undefined = rule?.category;
+    if (category == null) {
+      const fromPattern = await this.matchCategoryByPattern(orgId, appName);
+      if (fromPattern != null) category = fromPattern;
+    }
+
+    const resolved: AppCategory = category ?? 'uncategorized';
+    await this.redis.setex(cacheKey, CACHE_TTL, resolved);
+    return resolved;
+  }
+
+  /**
+   * ILIKE rules: org overrides global; longer patterns win (more specific).
+   */
+  private async matchCategoryByPattern(
+    orgId: string,
+    appName: string,
+  ): Promise<AppCategory | null> {
+    const rows = await this.classificationRepo
+      .createQueryBuilder('c')
+      .where('c.match_pattern IS NOT NULL')
+      .andWhere("TRIM(c.match_pattern) != ''")
+      .andWhere(
+        '(c.organization_id = :orgId OR (c.organization_id IS NULL AND c.is_global = true))',
+        { orgId },
+      )
+      .orderBy('c.is_global', 'ASC')
+      .addOrderBy('LENGTH(c.match_pattern)', 'DESC')
+      .getMany();
+
+    for (const row of rows) {
+      const pat = row.matchPattern?.trim();
+      if (!pat) continue;
+      const r = await this.classificationRepo.query(
+        `SELECT $1::text ILIKE $2::text AS ok`,
+        [appName, pat],
+      );
+      if (r[0]?.ok === true) return row.category;
+    }
+    return null;
   }
 
   /**

@@ -37,6 +37,30 @@ export class AppClassificationsController {
     return req?.requestId;
   }
 
+  /** `pattern` in the API body is an alias for `matchPattern` (ILIKE, e.g. `%Chrome%`). */
+  private normalizeClassificationBody(body: {
+    appName?: string;
+    category?: string;
+    pattern?: string | null;
+    matchPattern?: string | null;
+  }) {
+    const matchPattern =
+      body.matchPattern !== undefined
+        ? body.matchPattern
+        : body.pattern !== undefined
+          ? body.pattern
+          : undefined;
+    const out: {
+      appName?: string;
+      category?: string;
+      matchPattern?: string | null;
+    } = {};
+    if (body.appName !== undefined) out.appName = body.appName;
+    if (body.category !== undefined) out.category = body.category;
+    if (matchPattern !== undefined) out.matchPattern = matchPattern;
+    return out;
+  }
+
   @Get()
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
@@ -55,6 +79,39 @@ export class AppClassificationsController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('bulk')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Bulk create / update rules (use exact app names as reported by the agent/OS)',
+  })
+  @ApiResponse({ status: 200, description: 'Upserted rows' })
+  async bulkUpsert(
+    @CurrentUser() user: IAuthUser,
+    @Body()
+    body: {
+      items?: Array<{
+        appName?: string;
+        category?: string;
+        pattern?: string | null;
+        matchPattern?: string | null;
+      }>;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const items = (body.items ?? []).map((b) =>
+      this.normalizeClassificationBody(b),
+    );
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.BULK_UPSERT_CLASSIFICATIONS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        items,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post()
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
@@ -62,14 +119,20 @@ export class AppClassificationsController {
   @ApiResponse({ status: 200, description: 'Created' })
   async create(
     @CurrentUser() user: IAuthUser,
-    @Body() body: { appName?: string; pattern?: string; category?: string },
+    @Body()
+    body: {
+      appName?: string;
+      pattern?: string;
+      matchPattern?: string | null;
+      category?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.CREATE_CLASSIFICATION, {
         userId: user.userId,
         orgId: user.orgId,
-        ...body,
+        ...this.normalizeClassificationBody(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -83,7 +146,13 @@ export class AppClassificationsController {
   async update(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { appName?: string; pattern?: string; category?: string },
+    @Body()
+    body: {
+      appName?: string;
+      pattern?: string;
+      matchPattern?: string | null;
+      category?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -91,7 +160,7 @@ export class AppClassificationsController {
         userId: user.userId,
         orgId: user.orgId,
         id,
-        ...body,
+        ...this.normalizeClassificationBody(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

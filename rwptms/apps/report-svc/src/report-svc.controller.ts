@@ -10,7 +10,12 @@ import { Repository, Between, In } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import type Redis from 'ioredis';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import {
+  NATS_PATTERNS,
+  lastNDaysIsoDatesInTimezone,
+  reportPeriodToIsoDateRange,
+  todayIsoDateInTimezone,
+} from '@rwptms/shared';
 import {
   ProductivityReport,
   AppUsageSummary,
@@ -79,14 +84,41 @@ export class ReportSvcController {
     return { start, end };
   }
 
+  /** Honors `period` (today | this_week | this_month | custom) + optional IANA `timezone`. */
+  private resolveReportRange(payload: {
+    startDate?: string;
+    endDate?: string;
+    period?: string;
+    timezone?: string;
+  }): { start: string; end: string } {
+    const tz = payload.timezone?.trim() || 'UTC';
+    const p = (payload.period ?? '').toLowerCase().trim();
+    if (p && p !== 'custom') {
+      const { startDate, endDate } = reportPeriodToIsoDateRange(
+        p,
+        tz,
+        payload.startDate,
+        payload.endDate,
+      );
+      return { start: startDate, end: endDate };
+    }
+    if (p === 'custom') {
+      const { startDate, endDate } = reportPeriodToIsoDateRange(
+        'custom',
+        tz,
+        payload.startDate,
+        payload.endDate,
+      );
+      return { start: startDate, end: endDate };
+    }
+    return this.parseDateRange(payload.startDate, payload.endDate);
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_MY_REPORT)
   async getMyReport(@Payload() payload: ReportQuery) {
     const userId = payload.userId;
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     const reports = await this.reportRepo.find({
       where: { userId, organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC' },
@@ -98,14 +130,48 @@ export class ReportSvcController {
     return { productivityReports: reports, appUsageSummaries: summaries };
   }
 
+  /**
+   * Manual trigger for testing / backfill: same logic as `ReportSvcCron.generateAllDailyReports`
+   * for one user. Replaces existing aggregates for that calendar day (idempotent re-run).
+   */
+  @MessagePattern(NATS_PATTERNS.REPORT.GENERATE_DAILY_REPORT)
+  async generateDailyReportManual(
+    @Payload() payload: { userId: string; orgId: string; date?: string },
+  ) {
+    const userId = payload.userId;
+    const orgId = payload.orgId;
+    const date =
+      payload.date?.trim() || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid date; use YYYY-MM-DD',
+      });
+    }
+    await this.reportRepo.delete({
+      userId,
+      organizationId: orgId,
+      reportDate: date,
+    });
+    await this.usageRepo.delete({ userId, reportDate: date });
+    const report = await this.reportGenerator.generateDailyReport(
+      userId,
+      orgId,
+      date,
+    );
+    await this.kpiEvaluator.evaluateKpiThresholds(userId, orgId, report);
+    return {
+      ok: true as const,
+      reportDate: date,
+      productivityReportId: report.id,
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_USER_REPORT)
   async getUserReport(@Payload() payload: ReportQuery) {
     const targetUserId = payload.targetUserId ?? payload.userId;
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     const reports = await this.reportRepo.find({
       where: {
         userId: targetUserId,
@@ -121,14 +187,34 @@ export class ReportSvcController {
     return { productivityReports: reports, appUsageSummaries: summaries };
   }
 
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_TASKS_PERFORMANCE)
+  async getTasksPerformance(
+    @Payload()
+    payload: ReportQuery & { targetUserId?: string },
+  ) {
+    const targetUserId = payload.targetUserId ?? payload.userId;
+    const { start, end } = this.resolveReportRange(payload);
+    const rows = await firstValueFrom(
+      this.taskClient
+        .send(NATS_PATTERNS.TASK.GET_TASK_PERFORMANCE_FOR_PERIOD, {
+          userId: targetUserId,
+          orgId: payload.orgId,
+          startDate: start,
+          endDate: end,
+        })
+        .pipe(
+          timeout(15000),
+          catchError(() => of([])),
+        ),
+    );
+    return Array.isArray(rows) ? rows : [];
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_TEAM_REPORT)
   async getTeamReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
     const teamId = payload.teamId;
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     const usersRes = await firstValueFrom(
       this.userClient
         .send(NATS_PATTERNS.USER.LIST_USERS, {
@@ -176,10 +262,7 @@ export class ReportSvcController {
   @MessagePattern(NATS_PATTERNS.REPORT.GET_ORG_REPORT)
   async getOrgReport(@Payload() payload: ReportQuery) {
     const orgId = payload.orgId;
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     const reports = await this.reportRepo.find({
       where: { organizationId: orgId, reportDate: Between(start, end) },
       order: { reportDate: 'DESC', userId: 'ASC' },
@@ -224,13 +307,12 @@ export class ReportSvcController {
       targetUserId: string;
       startDate?: string;
       endDate?: string;
+      period?: string;
+      timezone?: string;
     },
   ) {
     const targetUserId = payload.targetUserId;
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     const appUsage = (await firstValueFrom(
       this.agentClient
         .send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
@@ -323,13 +405,12 @@ export class ReportSvcController {
       userIds: string[];
       startDate?: string;
       endDate?: string;
+      period?: string;
+      timezone?: string;
     },
   ) {
     const userIds = Array.isArray(payload.userIds) ? payload.userIds : [];
-    const { start, end } = this.parseDateRange(
-      payload.startDate,
-      payload.endDate,
-    );
+    const { start, end } = this.resolveReportRange(payload);
     if (userIds.length === 0) {
       return { comparison: [] };
     }
@@ -468,6 +549,100 @@ export class ReportSvcController {
       }),
     );
     return { employees: result };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.EMPLOYEE_DASHBOARD)
+  async employeeDashboard(@Payload() payload: ReportQuery) {
+    const tz = payload.timezone?.trim() || 'UTC';
+    const orgId = payload.orgId;
+    const userId = payload.userId;
+    const todayStr =
+      todayIsoDateInTimezone(tz) ?? new Date().toISOString().slice(0, 10);
+    const dates = lastNDaysIsoDatesInTimezone(tz, 7);
+
+    const [summaryToday, tasksStats] = await Promise.all([
+      firstValueFrom(
+        this.timeClient
+          .send(NATS_PATTERNS.TIME.SUMMARY_TODAY, {
+            userId,
+            orgId,
+            timezone: tz,
+          })
+          .pipe(
+            timeout(12000),
+            catchError(() =>
+              of({
+                activeSecs: 0,
+                idleSecs: 0,
+                productivityPct: null as number | null,
+              }),
+            ),
+          ),
+      ),
+      firstValueFrom(
+        this.taskClient
+          .send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, {
+            userId,
+            orgId,
+            startDate: todayStr,
+            endDate: todayStr,
+          })
+          .pipe(
+            timeout(12000),
+            catchError(() => of({ tasksCompleted: 0 })),
+          ),
+      ),
+    ]);
+
+    const dailySummaries = await Promise.all(
+      dates.map((d) =>
+        firstValueFrom(
+          this.timeClient
+            .send(NATS_PATTERNS.TIME.SUMMARY_FOR_DATE, {
+              userId,
+              orgId,
+              timezone: tz,
+              date: d,
+            })
+            .pipe(
+              timeout(8000),
+              catchError(() =>
+                of({ productivityPct: null as number | null }),
+              ),
+            ),
+        ),
+      ),
+    );
+
+    const productivityPercentToday =
+      typeof summaryToday.productivityPct === 'number'
+        ? summaryToday.productivityPct
+        : 0;
+
+    const weeklyProductivity = dates.map((d, i) => {
+      let p: number | null =
+        typeof dailySummaries[i]?.productivityPct === 'number'
+          ? dailySummaries[i].productivityPct
+          : null;
+      if (d === todayStr) {
+        p =
+          typeof summaryToday.productivityPct === 'number'
+            ? summaryToday.productivityPct
+            : p;
+      }
+      return {
+        date: d,
+        productivity: p ?? 0,
+      };
+    });
+
+    return {
+      activeSecondsToday: summaryToday.activeSecs ?? 0,
+      idleSecondsToday: summaryToday.idleSecs ?? 0,
+      productivityPercentToday,
+      tasksDoneToday: tasksStats.tasksCompleted ?? 0,
+      weeklyProductivity,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.QUEUE_EXPORT)
