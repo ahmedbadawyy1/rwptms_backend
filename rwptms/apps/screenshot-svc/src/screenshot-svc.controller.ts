@@ -467,10 +467,27 @@ export class ScreenshotSvcController {
     if (st === 'pending' || st === 'uploaded') {
       qb.andWhere('s.status = :listStatus', { listStatus: st });
     }
-    if (payload.startDate)
-      qb.andWhere('s.captured_at >= :start', { start: payload.startDate });
-    if (payload.endDate)
-      qb.andWhere('s.captured_at <= :end', { end: payload.endDate });
+    const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+    if (payload.startDate) {
+      const s = payload.startDate.trim();
+      const start = DATE_ONLY.test(s) ? `${s}T00:00:00.000Z` : s;
+      qb.andWhere('s.captured_at >= :start', { start });
+    }
+    if (payload.endDate) {
+      const e = payload.endDate.trim();
+      if (DATE_ONLY.test(e)) {
+        const nextDay = DateTime.fromISO(e, { zone: 'utc' })
+          .plus({ days: 1 })
+          .toISODate();
+        if (nextDay) {
+          qb.andWhere('s.captured_at < :endExcl', {
+            endExcl: `${nextDay}T00:00:00.000Z`,
+          });
+        }
+      } else {
+        qb.andWhere('s.captured_at <= :end', { end: e });
+      }
+    }
     qb.orderBy('s.captured_at', 'DESC');
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
