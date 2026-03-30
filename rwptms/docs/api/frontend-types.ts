@@ -214,12 +214,13 @@ export interface CreateTaskRequest {
 export interface UpdateTaskRequest {
   title?: string;
   description?: string;
-  columnId?: string;
-  assigneeId?: string;
+  /** Reassign or clear assignee (send `null` to unassign). Column moves use `ReorderTaskRequest` via PATCH .../reorder, not this body. */
+  assigneeId?: string | null;
   priority?: TaskPriority;
   dueDate?: string;
   estimatedHours?: number;
   tags?: string[];
+  parentTaskId?: string | null;
 }
 
 export interface ChangeStatusRequest {
@@ -230,13 +231,17 @@ export interface CreateCommentRequest {
   content: string;
 }
 
+/** POST /v1/tasks/:taskId/dependencies — backend accepts either key. */
 export interface AddDependencyRequest {
-  dependsOnTaskId: string;
+  dependsOnTaskId?: string;
+  dependsOnId?: string;
 }
 
+/** Body for PATCH /v1/tasks/:taskId/reorder (alias: /position). */
 export interface ReorderTaskRequest {
   columnId: string;
-  order: number;
+  /** 0-based index in that column after the move. */
+  position: number;
 }
 
 // --- Time ---

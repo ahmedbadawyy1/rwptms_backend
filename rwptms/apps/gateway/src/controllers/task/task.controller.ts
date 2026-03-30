@@ -128,48 +128,11 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Get(':id')
-  @ApiOperation({ summary: 'Get task by ID' })
-  @ApiResponse({ status: 200, description: 'Task details' })
-  @ApiResponse({ status: 404, description: 'Not found' })
-  async getById(
-    @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.taskClient.send(NATS_PATTERNS.TASK.GET_BY_ID, {
-        userId: user.userId,
-        orgId: user.orgId,
-        authRole: user.role,
-        id,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
-  @Put(':id')
-  @Patch(':id')
-  @ApiOperation({ summary: 'Update task fields' })
-  @ApiResponse({ status: 200, description: 'Updated' })
-  async update(
-    @CurrentUser() user: IAuthUser,
-    @Param('id') id: string,
-    @Body() dto: UpdateTaskDto,
-    @Req() req: { requestId?: string },
-  ) {
-    const data = await firstValueFrom(
-      this.taskClient.send(NATS_PATTERNS.TASK.UPDATE, {
-        userId: user.userId,
-        orgId: user.orgId,
-        authRole: user.role,
-        id,
-        ...dto,
-      }),
-    );
-    return wrapResponse(data, undefined, this.reqId(req));
-  }
-
+  /**
+   * Sub-path PATCH routes must be declared before `@Get(':id')` / `@Patch(':id')`
+   * so Express/Nest does not treat `reorder` as part of a greedy `:id` match.
+   * Use one `@Patch()` per handler — duplicate decorators on one method can fail to register all paths.
+   */
   @Patch(':id/status')
   @ApiOperation({ summary: 'Change task status' })
   @ApiResponse({ status: 200, description: 'Status updated' })
@@ -192,7 +155,6 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
-  @Patch(':id/position')
   @Patch(':id/reorder')
   @ApiOperation({ summary: 'Reorder task within/between columns' })
   @ApiResponse({ status: 200, description: 'Reordered' })
@@ -202,6 +164,27 @@ export class TaskController {
     @Body() dto: ReorderTaskDto,
     @Req() req: { requestId?: string },
   ) {
+    return this.reorderTask(user, id, dto, req);
+  }
+
+  @Patch(':id/position')
+  @ApiOperation({ summary: 'Reorder task (alias of /reorder)' })
+  @ApiResponse({ status: 200, description: 'Reordered' })
+  async reorderByPosition(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: ReorderTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.reorderTask(user, id, dto, req);
+  }
+
+  private async reorderTask(
+    user: IAuthUser,
+    id: string,
+    dto: ReorderTaskDto,
+    req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.REORDER, {
         userId: user.userId,
@@ -209,6 +192,101 @@ export class TaskController {
         authRole: user.role,
         id,
         ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  /**
+   * More specific than `@Patch(':id')` — use if PATCH /v1/tasks/:uuid returns 404 (proxy/client quirk).
+   */
+  @Patch(':id/update')
+  @ApiOperation({
+    summary: 'Update task fields (PATCH alias path)',
+    description: 'Same body as PATCH /v1/tasks/:id.',
+  })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updatePatchSuffix(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.applyTaskUpdate(user, id, dto, req);
+  }
+
+  @Put(':id/update')
+  @ApiOperation({ summary: 'Update task fields (PUT alias path)' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updatePutSuffix(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.applyTaskUpdate(user, id, dto, req);
+  }
+
+  /**
+   * Do not combine `@Put` + `@Patch` on one method — some Nest versions only bind one verb.
+   */
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update task fields (PATCH)' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updatePatch(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.applyTaskUpdate(user, id, dto, req);
+  }
+
+  @Put(':id')
+  @ApiOperation({ summary: 'Update task fields (PUT)' })
+  @ApiResponse({ status: 200, description: 'Updated' })
+  async updatePut(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.applyTaskUpdate(user, id, dto, req);
+  }
+
+  private async applyTaskUpdate(
+    user: IAuthUser,
+    id: string,
+    dto: UpdateTaskDto,
+    req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.UPDATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get task by ID' })
+  @ApiResponse({ status: 200, description: 'Task details' })
+  @ApiResponse({ status: 404, description: 'Not found' })
+  async getById(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -508,13 +586,14 @@ export class TaskController {
     @Body() dto: AddDependencyDto,
     @Req() req: { requestId?: string },
   ) {
+    const dependsOnId = dto.dependsOnId ?? dto.dependsOnTaskId;
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.ADD_DEPENDENCY, {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
         taskId: id,
-        ...dto,
+        dependsOnId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

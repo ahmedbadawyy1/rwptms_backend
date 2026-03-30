@@ -43,20 +43,24 @@ Base path: **`/v1/tasks`**. **Auth:** Bearer required.
 
 ## PATCH /v1/tasks/:id
 
+**Aliases (same body):** `PATCH /v1/tasks/:id/update`, `PUT /v1/tasks/:id`, `PUT /v1/tasks/:id/update` — use if `PATCH /v1/tasks/:id` returns 404 (some stacks mishandle PATCH on a bare UUID path).
+
 **Request body:** `UpdateTaskRequest`
 
 ```ts
 {
   title?: string;
   description?: string;
-  columnId?: string;
-  assigneeId?: string;
+  assigneeId?: string | null;
   priority?: TaskPriority;
   dueDate?: string;
   estimatedHours?: number;
   tags?: string[];
+  parentTaskId?: string | null;
 }
 ```
+
+**Note:** Moving a task to another column is **not** done with `columnId` on this endpoint — use **`PATCH /v1/tasks/:id/reorder`** with the target `columnId` and `position`.
 
 **Response:** `IApiResponse<Task>`
 
@@ -148,10 +152,12 @@ Content-Type: application/json
 
 ## POST /v1/tasks/:id/dependencies
 
-**Request body:** `AddDependencyRequest`
+**Request body:** `AddDependencyRequest` — send **either** field (same UUID):
 
 ```ts
 { dependsOnTaskId: string }
+// or
+{ dependsOnId: string }
 ```
 
 **Response:** `IApiResponse<TaskDependency>`

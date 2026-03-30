@@ -1,7 +1,7 @@
 import { Controller, Inject } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -770,45 +770,77 @@ export class TaskSvcController {
         message: 'Task cannot depend on itself',
       });
 
-    const task = await this.taskService.findOneOrThrow(taskId);
-    await this.taskService.assertProjectMembership(
-      payload.userId,
-      payload.orgId,
-      task.projectId,
-      payload.authRole,
-    );
-    const other = await this.taskRepo.findOne({ where: { id: dependsOnId } });
-    if (!other)
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Depends-on task not found',
-      });
-    if (other.projectId !== task.projectId)
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Dependency must be in same project',
-      });
+    try {
+      const task = await this.taskService.findOneOrThrow(taskId);
+      await this.taskService.assertProjectMembership(
+        payload.userId,
+        payload.orgId,
+        task.projectId,
+        payload.authRole,
+      );
+      const other = await this.taskRepo.findOne({ where: { id: dependsOnId } });
+      if (!other)
+        throw new RpcException({
+          code: 'NOT_FOUND',
+          message: 'Depends-on task not found',
+        });
+      if (other.projectId !== task.projectId)
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Dependency must be in same project',
+        });
 
-    const cycle = await this.taskService.wouldCreateCycle(taskId, dependsOnId);
-    if (cycle)
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Circular dependency',
-      });
+      const cycle = await this.taskService.wouldCreateCycle(taskId, dependsOnId);
+      if (cycle)
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Circular dependency',
+        });
 
-    const existing = await this.depRepo.findOne({
-      where: { taskId, dependsOnId },
-    });
-    if (existing)
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Dependency already exists',
+      const existing = await this.depRepo.findOne({
+        where: { taskId, dependsOnId },
       });
+      if (existing)
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Dependency already exists',
+        });
 
-    const dep = await this.depRepo.save(
-      this.depRepo.create({ taskId, dependsOnId }),
-    );
-    return dep;
+      const dep = await this.depRepo.save(
+        this.depRepo.create({ taskId, dependsOnId }),
+      );
+      // Plain object — avoids any ORM / circular-ref issues over NATS JSON encoding.
+      return {
+        id: dep.id,
+        taskId: dep.taskId,
+        dependsOnId: dep.dependsOnId,
+        createdAt: dep.createdAt,
+      };
+    } catch (e) {
+      if (e instanceof RpcException) throw e;
+      if (e instanceof QueryFailedError) {
+        const pg = e.driverError as { code?: string; detail?: string } | undefined;
+        if (pg?.code === '23505') {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'Dependency already exists',
+          });
+        }
+        if (pg?.code === '23503') {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid task reference',
+          });
+        }
+        if (pg?.code === '23514') {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid dependency',
+          });
+        }
+      }
+      throw e;
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.DELETE_DEPENDENCY)

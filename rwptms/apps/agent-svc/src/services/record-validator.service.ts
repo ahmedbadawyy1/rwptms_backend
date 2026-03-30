@@ -93,6 +93,9 @@ export class RecordValidatorService {
       payload.userId,
       payload.workSessionId,
     );
+    // We expect strictly increasing sequence numbers per (userId, workSessionId).
+    // However, the agent may retry the same batch on network timeouts. Those
+    // retries should be treated as idempotent no-ops rather than tampering.
     if (expectedSeq > 0) expectedSeq += 1;
 
     const signingKey =
@@ -109,16 +112,21 @@ export class RecordValidatorService {
           expectedSeq = seq;
         }
         if (seq !== expectedSeq) {
-          const type =
-            seq < expectedSeq ? 'SEQUENCE_DUPLICATE' : 'SEQUENCE_GAP';
-          await this.flagTamper(
-            payload.userId,
-            orgId,
-            type,
-            `expected=${expectedSeq} got=${seq} workSessionId=${payload.workSessionId}`,
-          );
-          errors.push(`${type}: seq=${seq}`);
-          rejected = true;
+          if (seq < expectedSeq) {
+            // Duplicate (retry or re-send). Accept as idempotent: it will be ignored
+            // by the DB insert (unique constraint + OR IGNORE) if already stored.
+            // Do not flag tamper and do not advance expectedSeq.
+          } else {
+            const type = 'SEQUENCE_GAP';
+            await this.flagTamper(
+              payload.userId,
+              orgId,
+              type,
+              `expected=${expectedSeq} got=${seq} workSessionId=${payload.workSessionId}`,
+            );
+            errors.push(`${type}: seq=${seq}`);
+            rejected = true;
+          }
         } else {
           expectedSeq += 1;
         }

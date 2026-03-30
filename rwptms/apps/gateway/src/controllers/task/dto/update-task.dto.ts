@@ -7,6 +7,7 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import type { TaskPriority } from './create-task.dto';
@@ -23,8 +24,9 @@ export class UpdateTaskDto {
   description?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null)
   @IsUUID()
-  assigneeId?: string;
+  assigneeId?: string | null;
 
   @IsOptional()
   @IsString()
