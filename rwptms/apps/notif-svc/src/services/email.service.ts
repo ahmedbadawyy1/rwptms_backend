@@ -13,6 +13,14 @@ export interface DailySummaryReport {
   tasksOverdue: number;
 }
 
+export interface TaskAssignedEmailDetails {
+  taskId?: string;
+  taskStatus?: string;
+  taskPriority?: string;
+  dueDate?: string | null;
+  description?: string | null;
+}
+
 @Injectable()
 export class EmailService {
   private transporter: nodemailer.Transporter | null = null;
@@ -115,10 +123,17 @@ export class EmailService {
     projectName: string,
     assignerName: string,
     taskUrl: string,
+    details?: TaskAssignedEmailDetails,
   ): Promise<void> {
     const t = this.templates.get('task-assigned');
     if (!t) return;
-    const html = t({ taskTitle, projectName, assignerName, taskUrl });
+    const html = t({
+      taskTitle,
+      projectName,
+      assignerName,
+      taskUrl,
+      ...(details ?? {}),
+    });
     await this.send(to, `Task assigned: ${taskTitle}`, html);
   }
 

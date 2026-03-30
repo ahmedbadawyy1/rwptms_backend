@@ -16,6 +16,8 @@ export class NotifSvcController {
     private readonly webhookService: WebhookService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
+    @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
   ) {}
 
   // —— EventPattern: user.invited ——
@@ -139,12 +141,19 @@ export class NotifSvcController {
             ? [creator.firstName, creator.lastName].filter(Boolean).join(' ') ||
               'Someone'
             : 'Someone';
+          const taskDetails = await this.buildTaskEmailContext(
+            payload.taskId,
+            payload.orgId,
+            payload.createdBy,
+            payload.projectId,
+          );
           await this.emailService.sendTaskAssignedEmail(
             u.email,
-            'New task',
-            'Project',
+            taskDetails.taskTitle,
+            taskDetails.projectName,
             assignerName,
             `https://app.rwptms.local/tasks/${payload.taskId}`,
+            taskDetails.details,
           );
         }
       }
@@ -223,12 +232,19 @@ export class NotifSvcController {
           ? [assigner.firstName, assigner.lastName].filter(Boolean).join(' ') ||
             'Someone'
           : 'Someone';
+        const taskDetails = await this.buildTaskEmailContext(
+          payload.taskId,
+          payload.orgId,
+          payload.assignedBy,
+          payload.projectId,
+        );
         await this.emailService.sendTaskAssignedEmail(
           u.email,
-          'Task assigned to you',
-          'Project',
+          taskDetails.taskTitle,
+          taskDetails.projectName,
           assignerName,
           `https://app.rwptms.local/tasks/${payload.taskId}`,
+          taskDetails.details,
         );
       }
     }
@@ -241,6 +257,73 @@ export class NotifSvcController {
         });
       }
     }
+  }
+
+  private async buildTaskEmailContext(
+    taskId: string,
+    orgId: string,
+    actorUserId: string,
+    projectId?: string,
+  ): Promise<{
+    taskTitle: string;
+    projectName: string;
+    details: {
+      taskId: string;
+      taskStatus?: string;
+      taskPriority?: string;
+      dueDate?: string | null;
+      description?: string | null;
+    };
+  }> {
+    const [taskRes, projectRes] = await Promise.all([
+      firstValueFrom(
+        this.taskClient
+          .send(NATS_PATTERNS.TASK.GET_BY_ID, {
+            userId: actorUserId,
+            orgId,
+            id: taskId,
+            authRole: 'manager',
+          })
+          .pipe(catchError(() => of(null))),
+      ),
+      projectId
+        ? firstValueFrom(
+            this.projectClient
+              .send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+                userId: actorUserId,
+                orgId,
+                id: projectId,
+                authRole: 'manager',
+              })
+              .pipe(catchError(() => of(null))),
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const task = taskRes as
+      | {
+          id?: string;
+          title?: string;
+          description?: string | null;
+          status?: string;
+          priority?: string;
+          dueDate?: string | null;
+          projectId?: string;
+        }
+      | null;
+    const project = projectRes as { name?: string } | null;
+
+    return {
+      taskTitle: task?.title?.trim() || 'Task assigned to you',
+      projectName: project?.name?.trim() || 'Project',
+      details: {
+        taskId,
+        taskStatus: task?.status,
+        taskPriority: task?.priority,
+        dueDate: task?.dueDate ?? null,
+        description: task?.description ?? null,
+      },
+    };
   }
 
   @EventPattern('task.completed')
