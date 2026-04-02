@@ -71,6 +71,9 @@ async function bootstrap() {
     .addTag('Notifications', 'In-app notifications, webhooks')
     .addTag('Admin', 'Monitoring policy, audit logs, agent management')
     .addTag('Super Admin', 'Platform-wide org and system management')
+    .addTag('Communication — Channels', 'Channel management, members, unread counts')
+    .addTag('Communication — Messages', 'Send, edit, delete, react, pin, search messages')
+    .addTag('Communication — Voice', 'Livekit voice/video rooms')
     .addTag('Gateway', 'Root health')
     .build();
   const document = SwaggerModule.createDocument(app, swaggerConfig);

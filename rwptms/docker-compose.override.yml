@@ -2,6 +2,9 @@
 # This file is automatically merged with docker-compose.yml when you run `docker compose up`.
 
 services:
+  postgres-comm:
+    env_file: .env
+
   postgres-auth:
     env_file: .env
 

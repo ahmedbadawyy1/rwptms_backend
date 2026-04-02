@@ -129,6 +129,33 @@ services:
     networks:
       - rwptms_network
 
+  postgres-comm:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_comm
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5443:5432'
+    volumes:
+      - postgres_comm_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  livekit:
+    image: livekit/livekit-server:latest
+    ports:
+      - '7880:7880'
+      - '7881:7881/tcp'
+      - '7882:7882/udp'
+      # WebRTC media (must match rtc.port_range_* in livekit.yaml). Without this, media fails after signaling.
+      - '50000-50100:50000-50100/udp'
+    command: --config /livekit.yaml
+    volumes:
+      - ./livekit.yaml:/livekit.yaml
+    networks:
+      - rwptms_network
+
   nats:
     image: nats:2.10-alpine
     ports:
@@ -173,6 +200,7 @@ networks:
     name: rwptms_network
 
 volumes:
+  postgres_comm_data:
   postgres_auth_data:
   postgres_users_data:
   postgres_projects_data:

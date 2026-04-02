@@ -8,7 +8,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { ClientProxy } from '@nestjs/microservices';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, catchError, of } from 'rxjs';
 import Redis from 'ioredis';
 import { NATS_PATTERNS, UserRole } from '@rwptms/shared';
 
@@ -30,6 +30,7 @@ export class EventsGateway
 
   constructor(
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
+    @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
     @Inject('REDIS') private readonly redis: Redis,
   ) {}
 
@@ -83,6 +84,60 @@ export class EventsGateway
         err as Error,
       );
     }
+
+    // Join channel rooms for communication
+    try {
+      const channelIds = await firstValueFrom(
+        this.commClient
+          .send(NATS_PATTERNS.COMM.CHANNEL_LIST, { userId, orgId })
+          .pipe(catchError(() => of([]))),
+      ) as Array<{ id: string }>;
+      for (const ch of channelIds) {
+        if (ch?.id) client.join(`channel:${ch.id}`);
+      }
+    } catch {
+      // Non-fatal: comm-svc may not be running yet
+    }
+
+    // Handle typing indicators
+    client.on('typing:start', (data: { channelId: string }) => {
+      if (!data?.channelId) return;
+      this.server.to(`channel:${data.channelId}`).emit('user:typing', {
+        userId,
+        channelId: data.channelId,
+        isTyping: true,
+      });
+    });
+
+    client.on('typing:stop', (data: { channelId: string }) => {
+      if (!data?.channelId) return;
+      this.server.to(`channel:${data.channelId}`).emit('user:typing', {
+        userId,
+        channelId: data.channelId,
+        isTyping: false,
+      });
+    });
+
+    // Join/leave individual channel rooms dynamically
+    client.on('channel:join', (data: { channelId: string }) => {
+      if (!data?.channelId) return;
+      client.join(`channel:${data.channelId}`);
+    });
+
+    client.on('channel:leave', (data: { channelId: string }) => {
+      if (!data?.channelId) return;
+      client.leave(`channel:${data.channelId}`);
+    });
+
+    // Mark messages as read
+    client.on('message:read', (data: { channelId: string }) => {
+      if (!data?.channelId) return;
+      this.commClient.emit(NATS_PATTERNS.COMM.CHANNEL_MARK_READ, {
+        userId,
+        orgId,
+        channelId: data.channelId,
+      });
+    });
 
     client.on('pong', () => {
       const timeout = this.pendingPings.get(client.id);

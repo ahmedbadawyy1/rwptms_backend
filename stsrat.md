@@ -164,3 +164,8 @@ _________________________
 10 – Report	npx nest start report-svc --watch
 11 – Screenshot	npx nest start screenshot-svc --watch
 12 – WS Gateway	npx nest start ws-gateway --watch
+
+
+____________________
+docker compose up postgres-comm livekit -d
+pnpm run start:dev:comm-svc

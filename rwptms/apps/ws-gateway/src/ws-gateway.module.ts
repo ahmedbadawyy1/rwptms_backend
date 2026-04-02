@@ -34,6 +34,19 @@ import { EventsController } from './events.controller';
         }),
       inject: [ConfigService],
     },
+    {
+      provide: 'COMM_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
   ],
 })
 export class WsGatewayModule {}

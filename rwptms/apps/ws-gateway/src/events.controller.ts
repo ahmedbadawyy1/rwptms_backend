@@ -1,5 +1,5 @@
 import { Body, Controller, Inject, Post } from '@nestjs/common';
-import { EventPattern, Payload } from '@nestjs/microservices';
+import { ClientProxy, EventPattern, Payload } from '@nestjs/microservices';
 import Redis from 'ioredis';
 import { EventsGateway } from './events.gateway';
 
@@ -8,7 +8,10 @@ export class EventsController {
   constructor(
     private readonly gateway: EventsGateway,
     @Inject('REDIS') private readonly redis: Redis,
+    @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
   ) {}
+
+  // ─── Existing productivity events ────────────────────────────────────────
 
   @EventPattern('employee.checked_in')
   handleEmployeeCheckedIn(@Payload() event: { orgId: string }): void {
@@ -155,5 +158,99 @@ export class EventsController {
     }
     this.gateway.server.in(socketId).socketsJoin(`project:${body.projectId}`);
     return { joined: true };
+  }
+
+  // ─── Communication: text chat events ─────────────────────────────────────
+
+  @EventPattern('comm.message.sent')
+  handleMessageSent(
+    @Payload() event: { message: unknown; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('message:new', event);
+  }
+
+  @EventPattern('comm.message.edited')
+  handleMessageEdited(
+    @Payload() event: { messageId: string; content: string; editedAt: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('message:edited', { messageId: event.messageId, content: event.content, editedAt: event.editedAt });
+  }
+
+  @EventPattern('comm.message.deleted')
+  handleMessageDeleted(
+    @Payload() event: { messageId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('message:deleted', { messageId: event.messageId });
+  }
+
+  @EventPattern('comm.message.reaction')
+  handleMessageReaction(
+    @Payload() event: { messageId: string; reactions: unknown; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('message:reaction', { messageId: event.messageId, reactions: event.reactions });
+  }
+
+  @EventPattern('comm.mention.created')
+  handleMentionCreated(
+    @Payload() event: { message: unknown; channelId: string; toUserId: string; fromUserId: string },
+  ): void {
+    if (!event?.toUserId) return;
+    this.gateway.server
+      .to(`user:${event.toUserId}`)
+      .emit('mention:new', { message: event.message, channelId: event.channelId, fromUser: event.fromUserId });
+  }
+
+  // ─── Communication: voice events ─────────────────────────────────────────
+
+  @EventPattern('comm.voice.room_created')
+  handleVoiceRoomCreated(
+    @Payload() event: { room: unknown; channelId: string; createdBy: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:room_created', event);
+  }
+
+  @EventPattern('comm.voice.user_joined')
+  handleVoiceUserJoined(
+    @Payload() event: { userId: string; roomId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:user_joined', { userId: event.userId, roomId: event.roomId });
+  }
+
+  @EventPattern('comm.voice.user_left')
+  handleVoiceUserLeft(
+    @Payload() event: { userId: string; roomId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:user_left', { userId: event.userId, roomId: event.roomId });
+  }
+
+  @EventPattern('comm.voice.room_ended')
+  handleVoiceRoomEnded(
+    @Payload() event: { roomId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:room_ended', { roomId: event.roomId });
   }
 }

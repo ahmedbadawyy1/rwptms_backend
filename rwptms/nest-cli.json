@@ -124,6 +124,15 @@
       "compilerOptions": {
         "tsConfigPath": "apps/ws-gateway/tsconfig.app.json"
       }
+    },
+    "comm-svc": {
+      "type": "application",
+      "root": "apps/comm-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/comm-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/comm-svc/tsconfig.app.json"
+      }
     }
   }
 }

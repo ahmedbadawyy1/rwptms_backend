@@ -20,6 +20,9 @@ import { AdminController } from './controllers/admin/admin.controller';
 import { SuperAdminController } from './controllers/admin/super-admin.controller';
 import { MonitoringController } from './controllers/monitoring/monitoring.controller';
 import { DashboardController } from './controllers/dashboard/dashboard.controller';
+import { ChannelController } from './controllers/comm/channel.controller';
+import { MessageController } from './controllers/comm/message.controller';
+import { VoiceController } from './controllers/comm/voice.controller';
 
 @Module({
   imports: [NatsClientsModule],
@@ -40,6 +43,9 @@ import { DashboardController } from './controllers/dashboard/dashboard.controlle
     SuperAdminController,
     MonitoringController,
     DashboardController,
+    ChannelController,
+    MessageController,
+    VoiceController,
   ],
   providers: [
     GatewayService,

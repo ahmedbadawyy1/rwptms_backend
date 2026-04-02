@@ -1,0 +1,14 @@
+# Signaling HTTP + WebSocket (browser connects here — must match LIVEKIT_WS_URL in comm-svc .env).
+port: 7880
+rtc:
+  # Keep this range in sync with UDP ports published for `livekit` in docker-compose.yml.
+  port_range_start: 50000
+  port_range_end: 50100
+  # Local Docker: true often advertises a wrong IP and breaks ICE; false is safer for dev on one machine.
+  use_external_ip: false
+keys:
+  devkey: devkey_secret_change_me
+webhook:
+  api_key: devkey
+  urls:
+    - http://comm-svc:3012/livekit/webhook

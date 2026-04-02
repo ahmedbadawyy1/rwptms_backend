@@ -1,0 +1,154 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { firstValueFrom } from 'rxjs';
+import { ClientProxy } from '@nestjs/microservices';
+import { NATS_PATTERNS } from '@rwptms/shared';
+import { CurrentUser } from '@rwptms/shared';
+import type { IAuthUser } from '@rwptms/shared';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { wrapResponse } from '../../common/helpers/response.helper';
+
+@ApiTags('Communication — Voice')
+@ApiBearerAuth('access-token')
+@Controller({ version: '1' })
+@UseGuards(JwtAuthGuard)
+export class VoiceController {
+  constructor(
+    @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
+  ) {}
+
+  private reqId(req: { requestId?: string }) {
+    return req?.requestId;
+  }
+
+  @Post('channels/:id/voice')
+  @ApiOperation({ summary: 'Create a voice room in a channel' })
+  @ApiResponse({ status: 201, description: 'Returns roomId and livekitToken' })
+  async createRoom(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: { name?: string } | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const name = (body?.name ?? '').trim() || 'Voice room';
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_CREATE_ROOM, {
+        userId: user.userId,
+        orgId: user.orgId,
+        channelId: id,
+        name,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('voice/:roomId/join')
+  @ApiOperation({ summary: 'Get a Livekit token to join a voice room' })
+  @ApiResponse({ status: 200, description: 'Returns livekitToken and livekitWsUrl' })
+  async join(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_JOIN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        userName: user.userId,
+        authRole: user.role,
+        roomId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('voice/:roomId/leave')
+  @ApiOperation({ summary: 'Leave a voice room' })
+  @ApiResponse({ status: 200 })
+  async leave(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_LEAVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        roomId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('voice/:roomId')
+  @ApiOperation({ summary: 'End a voice room (manager+)' })
+  @ApiResponse({ status: 200 })
+  async endRoom(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_END_ROOM, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        roomId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('voice/:roomId/participants')
+  @ApiOperation({ summary: 'List current participants in a voice room' })
+  @ApiResponse({ status: 200 })
+  async listParticipants(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_LIST_PARTICIPANTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        roomId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('voice/dm/:targetUserId')
+  @ApiOperation({ summary: 'Start a DM voice call with a user' })
+  @ApiResponse({ status: 200 })
+  async startDm(
+    @CurrentUser() user: IAuthUser,
+    @Param('targetUserId') targetUserId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_START_DM, {
+        userId: user.userId,
+        orgId: user.orgId,
+        userName: user.userId,
+        authRole: user.role,
+        targetUserId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+}
