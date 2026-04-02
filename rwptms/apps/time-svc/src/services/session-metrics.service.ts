@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { WorkSessionBreak } from '../entities/work-session-break.entity.js';
-import { TaskSession } from '../entities/task-session.entity.js';
+import { WorkSessionBreak } from '../entities/work-session-break.entity';
+import { TaskSession } from '../entities/task-session.entity';
+import { TimezoneService } from './timezone.service';
 
 @Injectable()
 export class SessionMetricsService {
@@ -11,6 +12,7 @@ export class SessionMetricsService {
     private readonly breakRepo: Repository<WorkSessionBreak>,
     @InjectRepository(TaskSession)
     private readonly taskSessionRepo: Repository<TaskSession>,
+    private readonly timezoneService: TimezoneService,
   ) {}
 
   /**
@@ -43,10 +45,15 @@ export class SessionMetricsService {
 
   /**
    * Total duration for a task session (all segments: active + accumulated).
+   * For **paused**, completed segments are already folded into `accumulatedSecs`
+   * at pause time — do not add (pausedAt - startedAt) again or it double-counts.
    */
   computeTaskSessionDuration(session: TaskSession, now?: Date): number {
     if (session.status === 'ended' && session.durationSecs != null) {
       return session.durationSecs;
+    }
+    if (session.status === 'paused') {
+      return session.accumulatedSecs ?? 0;
     }
     const end = session.endedAt ?? now ?? new Date();
     const endTime =
@@ -57,18 +64,32 @@ export class SessionMetricsService {
         (endTime - new Date(session.startedAt).getTime()) / 1000,
       );
       currentSegment = Math.max(0, currentSegment);
-    } else if (
-      session.status === 'paused' &&
-      session.pausedAt &&
-      session.startedAt
-    ) {
-      currentSegment = Math.floor(
-        (new Date(session.pausedAt).getTime() -
-          new Date(session.startedAt).getTime()) /
-          1000,
-      );
-      currentSegment = Math.max(0, currentSegment);
     }
     return (session.accumulatedSecs ?? 0) + currentSegment;
+  }
+
+  /**
+   * Sum of `duration_secs` for all **ended** task sessions for this user+task
+   * whose `started_at` falls on the given work-session calendar day (UTC bounds).
+   */
+  async sumEndedTaskDurationSecsForUserTaskOnWorkDate(
+    userId: string,
+    taskId: string,
+    workDateIso: string,
+  ): Promise<number> {
+    const { startUtc, endExclusiveUtc } = this.timezoneService.dayBounds(
+      workDateIso,
+      'UTC',
+    );
+    const result = await this.taskSessionRepo
+      .createQueryBuilder('ts')
+      .select('COALESCE(SUM(ts.duration_secs), 0)', 'total')
+      .where('ts.user_id = :userId', { userId })
+      .andWhere('ts.task_id = :taskId', { taskId })
+      .andWhere('ts.status = :st', { st: 'ended' })
+      .andWhere('ts.started_at >= :start', { start: startUtc })
+      .andWhere('ts.started_at < :endEx', { endEx: endExclusiveUtc })
+      .getRawOne<{ total: string }>();
+    return Number(result?.total ?? 0);
   }
 }

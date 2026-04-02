@@ -101,7 +101,9 @@ async function bootstrap() {
     );
   }
 
-  await app.listen(port);
+  // Bind to all interfaces so the API is reachable from other devices on the LAN.
+  // (Portal/agent clients should use the machine's LAN IP or DNS name, not localhost.)
+  await app.listen(port, '0.0.0.0');
   console.log(`Gateway running on port ${port}`);
 }
 

@@ -2,6 +2,8 @@
 
 Base path: **`/v1/tasks`**. **Auth:** Bearer required.
 
+**Task timer (start / pause / resume / stop):** not under `/v1/tasks` — use **`/v1/time/task/...`** — see [Task timer](./24-task-timer-start-pause-resume-stop.md).
+
 ---
 
 ## GET /v1/tasks

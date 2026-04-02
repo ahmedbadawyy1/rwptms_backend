@@ -7,6 +7,8 @@ Problem this fixes: if the agent always shows **Check in** after login, users ca
 Paths below are relative to **`{API_BASE}/v1`** (e.g. `http://localhost:3000/v1`).  
 All calls require `Authorization: Bearer <access_token>`.
 
+If the agent runs on a different device than the backend, do **not** use `localhost`. Use the backend machine’s **LAN IP / DNS name**, for example: `http://192.168.1.10:3000/v1`.
+
 ---
 
 ## What “active session” means
@@ -25,6 +27,8 @@ Possible session statuses are: `active` \| `on_break` \| `completed`.
 ### 1) Login and store token
 
 `POST /auth/login` → store `access_token` (and refresh token if you use refresh).
+
+If your API base already includes `/v1` (recommended), the full URL is `{API_BASE}/v1/auth/login`.
 
 ### 2) Load current user (timezone)
 
@@ -66,6 +70,18 @@ If `active === true` → show **Check out**. If `false` → show **Check in**.
 
 Notes:
 - This endpoint uses server “today” (UTC) internally, so it’s best used as a **quick UI toggle**, while `GET /time/sessions` remains the source of truth for “today in user timezone”.
+
+---
+
+## Portal check-in → agent sync (must not double check-in)
+
+If the user **checked in from the portal** and then opens the desktop agent:
+
+- The agent must **sync session state first** (prefer `GET /time/session/validate`, otherwise `GET /time/sessions` for today).
+- If the server indicates an **active** session, the agent must:
+  - Show **Check out** (not Check in)
+  - Adopt the existing server session id for monitoring/sync
+- The agent must **not** call `POST /time/checkin` in this case.
 
 ---
 
@@ -127,3 +143,4 @@ LOGIN -> GET /auth/me -> compute today in timezone -> GET /time/sessions(today)
 - [Time API](./05-time.md)
 - [Work Session portal](./14-work-session-portal.md) (same “derive current session from /time/sessions” logic)
 - [Agent API](./06-agent.md)
+- [Desktop agent APIs & runtime flow](./23-desktop-agent-apis-and-runtime-flow.md)

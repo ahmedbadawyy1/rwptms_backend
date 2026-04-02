@@ -423,13 +423,23 @@ export class TimeSvcController {
         }),
       );
 
+      const taskTotalDurationSecsPriorToday =
+        await this.sessionMetrics.sumEndedTaskDurationSecsForUserTaskOnWorkDate(
+          payload.userId,
+          payload.taskId,
+          workSession.date,
+        );
+
       this.emit('time.task_timer_started', {
         taskId: payload.taskId,
         userId: payload.userId,
         orgId: payload.orgId ?? '',
         taskSessionId: taskSession.id,
       });
-      return taskSession;
+      return {
+        ...taskSession,
+        taskTotalDurationSecsPriorToday,
+      };
     } catch (err) {
       if (err instanceof RpcException) throw err;
       this.logger.warn(
@@ -539,7 +549,10 @@ export class TimeSvcController {
           taskSessionId: paused.id,
           durationSecs,
         });
-        return this.taskSessionRepo.findOne({ where: { id: paused.id } });
+        const stoppedPaused = await this.taskSessionRepo.findOne({
+          where: { id: paused.id },
+        });
+        return this.withTaskTotalDurationToday(payload, stoppedPaused);
       }
       throw new RpcException({
         code: 'NOT_FOUND',
@@ -572,7 +585,10 @@ export class TimeSvcController {
       taskSessionId: active.id,
       durationSecs,
     });
-    return this.taskSessionRepo.findOne({ where: { id: active.id } });
+    const stoppedActive = await this.taskSessionRepo.findOne({
+      where: { id: active.id },
+    });
+    return this.withTaskTotalDurationToday(payload, stoppedActive);
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.VALIDATE_SESSION)
@@ -1063,5 +1079,42 @@ export class TimeSvcController {
         durationSecs,
       });
     }
+  }
+
+  /** Calendar day key for summing ended stints (matches `work_sessions.date` when checked in today). */
+  private async resolveWorkDateForUser(
+    userId: string,
+    fallbackFromTaskStartedAt: Date,
+  ): Promise<string> {
+    const today = this.timezoneService.todayInTz('UTC');
+    const ws = await this.sessionRepo.findOne({
+      where: { userId, date: today },
+      order: { checkedInAt: 'DESC' },
+    });
+    if (ws?.date) return ws.date;
+    return fallbackFromTaskStartedAt.toISOString().slice(0, 10);
+  }
+
+  private async withTaskTotalDurationToday(
+    payload: TaskTimerPayload,
+    row: TaskSession | null,
+  ): Promise<TaskSession & { taskTotalDurationSecsToday: number }> {
+    if (!row) {
+      throw new RpcException({
+        code: 'INTERNAL_ERROR',
+        message: 'Task session row missing after stop',
+      });
+    }
+    const workDate = await this.resolveWorkDateForUser(
+      payload.userId,
+      new Date(row.startedAt),
+    );
+    const taskTotalDurationSecsToday =
+      await this.sessionMetrics.sumEndedTaskDurationSecsForUserTaskOnWorkDate(
+        payload.userId,
+        row.taskId,
+        workDate,
+      );
+    return { ...row, taskTotalDurationSecsToday };
   }
 }

@@ -4,6 +4,8 @@ Base path: **`/v1/time`**. **Auth:** Bearer required.
 
 **Portal (Work Session page):** see [Work Session portal](./14-work-session-portal.md) for how the UI uses these endpoints together.
 
+**Task timer (per-task start / pause / resume / stop):** see [Task timer](./24-task-timer-start-pause-resume-stop.md).
+
 ---
 
 ## POST /v1/time/checkin
@@ -61,9 +63,11 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 
 ## POST /v1/time/task/:taskId/start
 
-**Request body:** none.
+**Request body:** optional `{ notes?: string }`.
 
 **Response:** `IApiResponse<TaskSession>`
+
+Full behavior, aliases (`/task-timer/start`), and prerequisites: [Task timer](./24-task-timer-start-pause-resume-stop.md).
 
 ---
 
@@ -85,7 +89,7 @@ e.g. `{ id, userId, date, checkInAt, checkOutAt, totalBreakMinutes, status, ... 
 
 ## POST /v1/time/task/:taskId/stop
 
-**Request body:** none.
+**Request body:** optional `{ notes?: string }`.
 
 **Response:** `IApiResponse<TaskSession>`
 
@@ -148,6 +152,8 @@ If `active` is `true`, the user currently has an open session (server uses “to
 | `date` | `YYYY-MM-DD` — uses the **most recent** work session for that calendar date for the current user (same `date` column as sessions). |
 
 **Response:** `IApiResponse<{ workSession; items: Array<{ type: 'work_session' \| 'break' \| 'task_session'; start; end?; data }> }>` — sorted by `start`. Portal types may map this to `sessions` / `breaks` / `taskSessions` by splitting `items` on `type`.
+
+**Task timer status (active / paused / ended):** read `items` where `type === 'task_session'`; see [Task timer](./24-task-timer-start-pause-resume-stop.md#reading-task-timer-status-same-idea-as-session-for-the-day).
 
 ---
 

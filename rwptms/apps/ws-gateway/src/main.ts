@@ -13,7 +13,8 @@ async function bootstrap() {
   });
 
   await app.startAllMicroservices();
-  await app.listen(3011);
+  // Bind to all interfaces so Socket.IO is reachable from other devices on the LAN.
+  await app.listen(3011, '0.0.0.0');
 }
 
 bootstrap();
