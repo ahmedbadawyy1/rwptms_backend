@@ -37,4 +37,4 @@ COPY --from=deps /app/libs ./libs
 COPY --from=deps /app/scripts ./scripts
 COPY --from=build /app/dist ./dist
 
-CMD ["node", "dist/apps/gateway/main"]
+CMD ["node", "dist/apps/gateway/src/main"]

@@ -245,7 +245,7 @@ services:
 
   comm-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/comm-svc/main"]
+    command: ["node", "dist/apps/comm-svc/src/main"]
     ports:
       - '127.0.0.1:${COMM_HTTP_PORT:-3012}:3012'
     depends_on:
@@ -290,7 +290,7 @@ services:
 
   gateway:
     <<: *backend-service
-    command: ["node", "dist/apps/gateway/main"]
+    command: ["node", "dist/apps/gateway/src/main"]
     ports:
       - '127.0.0.1:${GATEWAY_PORT:-3000}:3000'
     depends_on:
@@ -303,7 +303,7 @@ services:
 
   ws-gateway:
     <<: *backend-service
-    command: ["node", "dist/apps/ws-gateway/main"]
+    command: ["node", "dist/apps/ws-gateway/src/main"]
     ports:
       - '127.0.0.1:${WS_PORT:-3011}:3011'
     depends_on:
@@ -314,7 +314,7 @@ services:
 
   auth-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/auth-svc/main"]
+    command: ["node", "dist/apps/auth-svc/src/main"]
     depends_on:
       postgres-auth:
         condition: service_healthy
@@ -325,7 +325,7 @@ services:
 
   user-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/user-svc/main"]
+    command: ["node", "dist/apps/user-svc/src/main"]
     depends_on:
       postgres-users:
         condition: service_healthy
@@ -334,7 +334,7 @@ services:
 
   project-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/project-svc/main"]
+    command: ["node", "dist/apps/project-svc/src/main"]
     depends_on:
       postgres-projects:
         condition: service_healthy
@@ -343,7 +343,7 @@ services:
 
   task-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/task-svc/main"]
+    command: ["node", "dist/apps/task-svc/src/main"]
     depends_on:
       postgres-tasks:
         condition: service_healthy
@@ -352,7 +352,7 @@ services:
 
   time-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/time-svc/main"]
+    command: ["node", "dist/apps/time-svc/src/main"]
     depends_on:
       postgres-time:
         condition: service_healthy
@@ -361,7 +361,7 @@ services:
 
   agent-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/agent-svc/main"]
+    command: ["node", "dist/apps/agent-svc/src/main"]
     depends_on:
       postgres-agent:
         condition: service_healthy
@@ -372,7 +372,7 @@ services:
 
   screenshot-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/screenshot-svc/main"]
+    command: ["node", "dist/apps/screenshot-svc/src/main"]
     depends_on:
       postgres-screenshots:
         condition: service_healthy
@@ -383,7 +383,7 @@ services:
 
   report-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/report-svc/main"]
+    command: ["node", "dist/apps/report-svc/src/main"]
     depends_on:
       postgres-reports:
         condition: service_healthy
@@ -396,7 +396,7 @@ services:
 
   notif-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/notif-svc/main"]
+    command: ["node", "dist/apps/notif-svc/src/main"]
     depends_on:
       postgres-notif:
         condition: service_healthy
@@ -407,7 +407,7 @@ services:
 
   admin-svc:
     <<: *backend-service
-    command: ["node", "dist/apps/admin-svc/main"]
+    command: ["node", "dist/apps/admin-svc/src/main"]
     depends_on:
       postgres-admin:
         condition: service_healthy
