@@ -19,6 +19,14 @@ RUN pnpm install --frozen-lockfile
 FROM deps AS build
 
 RUN pnpm build
+# Nest emits dist/apps/<app>/src/main.js. Older compose used `node dist/apps/<app>/main`.
+# Symlink main.js -> src/main.js so both paths work until every deploy has updated compose.
+RUN set -e; \
+  for mainjs in dist/apps/*/src/main.js; do \
+    [ -f "$mainjs" ] || continue; \
+    appdir=$(dirname "$(dirname "$mainjs")"); \
+    ln -sf src/main.js "$appdir/main.js"; \
+  done
 
 FROM base AS runtime
 
