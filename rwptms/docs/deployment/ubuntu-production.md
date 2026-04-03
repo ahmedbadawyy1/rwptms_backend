@@ -58,16 +58,98 @@ Copy the template and replace every placeholder:
 cp .env.production.example .env.production
 ```
 
-Important values:
+Important values — edit `.env.production` in the same style as local `.env`. Example below uses server IP **20.109.33.156** (replace with your IP or domain; add HTTPS/WSS when you terminate TLS on Nginx).
 
-- `PUBLIC_APP_URL`: frontend URL used in invite/task emails.
-- `RESET_PASSWORD_BASE_URL`: password reset page URL.
-- `GATEWAY_URL`: public backend API URL.
-- `RWPTMS_WS_URL`: public Socket.IO URL.
-- `LIVEKIT_WS_URL`: public LiveKit signaling URL.
-- `CORS_ORIGINS` and `WS_CORS_ORIGINS`: allowed browser origins.
-- All `*_DB_URL` values: already wired for the local production Compose stack.
-- `SCREENSHOT_SIGNING_KEY`, `MFA_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `MINIO_SECRET_KEY`, `LIVEKIT_API_SECRET`, `SMTP_PASS`: replace with strong secrets.
+```env
+NODE_ENV=production
+
+# Public URLs (emails, invite links, clients — match Nginx listeners)
+PUBLIC_APP_URL=http://20.109.33.156:5173
+RESET_PASSWORD_BASE_URL=http://20.109.33.156:5173
+GATEWAY_URL=http://20.109.33.156
+RWPTMS_WS_URL=ws://20.109.33.156
+LIVEKIT_WS_URL=ws://20.109.33.156:7880
+
+GATEWAY_PORT=3000
+PORT=3000
+CORS_ORIGINS=http://20.109.33.156:5173,http://20.109.33.156:3000
+WS_CORS_ORIGINS=http://20.109.33.156:5173
+WS_PORT=3011
+COMM_HTTP_PORT=3012
+
+# Internal (Docker service names — keep when using docker-compose.prod.yml)
+NATS_URL=nats://nats:4222
+REDIS_URL=redis://redis:6379
+
+POSTGRES_USER=rwptms
+POSTGRES_PASSWORD=rwptms_secret
+
+AUTH_DB_URL=postgresql://rwptms:rwptms_secret@postgres-auth:5432/rwptms_auth
+USERS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-users:5432/rwptms_users
+PROJECTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-projects:5432/rwptms_projects
+TASKS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-tasks:5432/rwptms_tasks
+TIME_DB_URL=postgresql://rwptms:rwptms_secret@postgres-time:5432/rwptms_time
+AGENT_DB_URL=postgresql://rwptms:rwptms_secret@postgres-agent:5432/rwptms_agent
+SCREENSHOTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-screenshots:5432/rwptms_screenshots
+REPORTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-reports:5432/rwptms_reports
+NOTIF_DB_URL=postgresql://rwptms:rwptms_secret@postgres-notif:5432/rwptms_notif
+ADMIN_DB_URL=postgresql://rwptms:rwptms_secret@postgres-admin:5432/rwptms_admin
+COMM_DB_URL=postgresql://rwptms:rwptms_secret@postgres-comm:5432/rwptms_comm
+
+# JWT: paths inside the container (Compose mounts ./secrets to /run/secrets)
+JWT_ACCESS_SECRET=/run/secrets/jwt-access-private.pem
+JWT_PUBLIC_KEY=/run/secrets/jwt-access-public.pem
+MFA_ENCRYPTION_KEY=replace-with-64-char-hex-key
+
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=ahmedbadwee2@gmail.com
+SMTP_PASS=bdyx nzen oxzp priz
+MAIL_FROM=RWPTMS <no-reply@taskio.com>
+
+
+S3_ENDPOINT=minio
+MINIO_ENDPOINT=minio
+MINIO_PORT=9000
+MINIO_ACCESS_KEY=rwptms
+MINIO_SECRET_KEY=change-this-minio-password
+S3_BUCKET=rwptms-screenshots
+MINIO_BUCKET=rwptms-screenshots
+S3_REGION=us-east-1
+S3_USE_SSL=false
+S3_FORCE_PATH_STYLE=true
+SCREENSHOT_SIGNING_KEY=replace-with-a-long-random-signing-key
+
+LIVEKIT_API_KEY=livekit-production-key
+LIVEKIT_API_SECRET=replace-with-a-long-livekit-secret
+LIVEKIT_USE_EXTERNAL_IP=true
+LIVEKIT_RTC_PORT_RANGE_START=50000
+LIVEKIT_RTC_PORT_RANGE_END=50100
+```
+
+Replace every `change-this-*` and `replace-with-*` value with strong secrets. If the frontend is served on port 80 only, set `PUBLIC_APP_URL` and `RESET_PASSWORD_BASE_URL` to `http://20.109.33.156` (no port). When you use a domain and HTTPS, use `https://` / `wss://` for the same variables.
+
+### Generating `MFA_ENCRYPTION_KEY`, `SCREENSHOT_SIGNING_KEY`, and LiveKit keys on the server
+
+Run these on the Ubuntu machine (SSH session is fine). Copy the output into `.env.production` as a single line each.
+
+| Variable | What it is | Command |
+|----------|------------|---------|
+| `MFA_ENCRYPTION_KEY` | Exactly **64 hex characters** (32 random bytes) for AES-256-GCM | `openssl rand -hex 32` |
+| `SCREENSHOT_SIGNING_KEY` | Long random secret for HMAC on signed screenshot URLs (32+ characters) | `openssl rand -hex 32` (or `openssl rand -base64 48`) |
+| `LIVEKIT_API_KEY` | Short **public** API key name LiveKit and the app both use (letters, numbers, underscores) | Choose a name, e.g. `rwptms_livekit`, or `openssl rand -hex 8` |
+| `LIVEKIT_API_SECRET` | **Private** secret paired with that key (must match LiveKit config) | `openssl rand -hex 32` |
+
+Example one-liner to print suggested values (paste into your editor, then remove quotes if needed):
+
+```bash
+echo "MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+echo "SCREENSHOT_SIGNING_KEY=$(openssl rand -hex 32)"
+echo "LIVEKIT_API_KEY=rwptms_$(openssl rand -hex 8)"
+echo "LIVEKIT_API_SECRET=$(openssl rand -hex 32)"
+```
+
+Use the **same** `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env.production` as what the LiveKit container expects. The production Compose file builds LiveKit’s `keys:` block from these two variables, so you do not need to edit `livekit.yaml` by hand.
 
 ## 5. Create JWT key files
 
@@ -176,6 +258,7 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 
 ## 11. Troubleshooting
 
+- **`failed to resolve reference ... minio/minio:... not found`:** The image tag must exist on [Docker Hub `minio/minio` tags](https://hub.docker.com/r/minio/minio/tags). Set `MINIO_IMAGE` in `.env.production` to a valid `RELEASE.*` tag (the repo default is pinned in `docker-compose.prod.yml`), then run `docker compose pull` and `up` again.
 - Browser blocked by CORS: verify `CORS_ORIGINS` and `WS_CORS_ORIGINS`.
 - Wrong links in emails: verify `PUBLIC_APP_URL`, `RESET_PASSWORD_BASE_URL`, and `GATEWAY_URL`.
 - Password reset emails point to localhost: `RESET_PASSWORD_BASE_URL` is missing or wrong.

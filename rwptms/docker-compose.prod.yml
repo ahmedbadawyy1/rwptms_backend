@@ -228,7 +228,8 @@ services:
       - rwptms_network
 
   minio:
-    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2026-03-12T15-15-27Z}
+    # Pin a real tag from https://hub.docker.com/r/minio/minio/tags (RELEASE.2026-* was invalid).
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
