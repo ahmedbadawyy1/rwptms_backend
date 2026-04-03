@@ -1,0 +1,14 @@
+.git
+.gitignore
+.cursor
+.env
+.env.*
+!.env.example
+!.env.production.example
+dist
+coverage
+node_modules
+tmp
+*.log
+README.md
+docs

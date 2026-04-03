@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
+import { getRequiredConfig } from '@rwptms/shared';
 import Redis from 'ioredis';
 import { WsGatewayController } from './ws-gateway.controller';
 import { WsGatewayService } from './ws-gateway.service';
@@ -16,7 +17,10 @@ import { EventsController } from './events.controller';
     {
       provide: 'REDIS',
       useFactory: (config: ConfigService) => {
-        const url = config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+        const url = getRequiredConfig(config, 'REDIS_URL', {
+          productionOnly: true,
+          fallback: 'redis://localhost:6379',
+        });
         return new Redis(url);
       },
       inject: [ConfigService],
@@ -28,7 +32,10 @@ import { EventsController } from './events.controller';
           transport: Transport.NATS,
           options: {
             servers: [
-              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+              getRequiredConfig(config, 'NATS_URL', {
+                productionOnly: true,
+                fallback: 'nats://localhost:4222',
+              }),
             ],
           },
         }),
@@ -41,7 +48,10 @@ import { EventsController } from './events.controller';
           transport: Transport.NATS,
           options: {
             servers: [
-              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+              getRequiredConfig(config, 'NATS_URL', {
+                productionOnly: true,
+                fallback: 'nats://localhost:4222',
+              }),
             ],
           },
         }),

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
+import { getRequiredConfig } from '@rwptms/shared';
 
 const NATS_SERVICES = [
   'AUTH_SERVICE',
@@ -26,7 +27,10 @@ const NATS_SERVICES = [
           transport: Transport.NATS,
           options: {
             servers: [
-              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+              getRequiredConfig(config, 'NATS_URL', {
+                productionOnly: true,
+                fallback: 'nats://localhost:4222',
+              }),
             ],
           },
         });

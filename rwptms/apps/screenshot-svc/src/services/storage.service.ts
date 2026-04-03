@@ -8,6 +8,12 @@ import {
   type PutObjectCommandInput,
 } from '@aws-sdk/client-s3';
 import { createHmac } from 'crypto';
+import {
+  getConfigValue,
+  getRequiredConfig,
+  getScreenshotSigningKey,
+  resolveS3Config,
+} from '@rwptms/shared';
 
 @Injectable()
 export class StorageService {
@@ -17,44 +23,16 @@ export class StorageService {
   private readonly baseUrl: string;
 
   constructor(private config: ConfigService) {
-    const endpoint =
-      this.config.get<string>('S3_ENDPOINT') ??
-      this.config.get<string>('MINIO_ENDPOINT');
-    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region =
-      this.config.get<string>('AWS_REGION') ??
-      this.config.get<string>('S3_REGION') ??
-      'us-east-1';
-    const accessKey =
-      this.config.get<string>('AWS_ACCESS_KEY_ID') ??
-      this.config.get<string>('MINIO_ACCESS_KEY') ??
-      '';
-    const secretKey =
-      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ??
-      this.config.get<string>('MINIO_SECRET_KEY') ??
-      '';
-    this.bucket =
-      this.config.get<string>('S3_BUCKET') ??
-      this.config.get<string>('MINIO_BUCKET') ??
-      'rwptms-screenshots';
-    this.signingKey =
-      this.config.get<string>('SCREENSHOT_SIGNING_KEY') ??
-      (secretKey || 'default-signing-key-change-me');
+    const resolvedS3 = resolveS3Config(this.config);
+    this.bucket = resolvedS3.bucket;
+    this.signingKey = getScreenshotSigningKey(this.config);
     this.baseUrl =
-      this.config.get<string>('GATEWAY_URL') ?? 'http://localhost:3000';
-
-    const s3Config: ConstructorParameters<typeof S3Client>[0] = {
-      region,
-      credentials:
-        accessKey && secretKey
-          ? { accessKeyId: accessKey, secretAccessKey: secretKey }
-          : undefined,
-    };
-    if (endpoint) {
-      s3Config.endpoint = `http://${endpoint}:${port}`;
-      s3Config.forcePathStyle = true;
-    }
-    this.s3 = new S3Client(s3Config);
+      getConfigValue(this.config, 'GATEWAY_URL') ??
+      getRequiredConfig(this.config, 'GATEWAY_URL', {
+        productionOnly: true,
+        fallback: 'http://localhost:3000',
+      });
+    this.s3 = new S3Client(resolvedS3.clientConfig);
   }
 
   /**

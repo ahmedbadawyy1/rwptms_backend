@@ -3,21 +3,27 @@ import { VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
+import {
+  getConfigCsv,
+  getConfigValue,
+  isProductionEnv,
+} from '@rwptms/shared';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
+  const isProduction = isProductionEnv(config);
 
   const port =
     config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;
-  const corsOriginsRaw = config.get<string>('CORS_ORIGINS');
-  const corsOrigins = corsOriginsRaw
-    ? corsOriginsRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
+  const corsOrigins = getConfigCsv(config, 'CORS_ORIGINS');
+  if (isProduction && corsOrigins.length === 0) {
+    throw new Error('CORS_ORIGINS must be set in production.');
+  }
+  const publicGatewayUrl =
+    getConfigValue(config, 'GATEWAY_URL') ??
+    `http://localhost:${port}`;
 
   app.use(helmet());
   // CORS: for browser/Flutter web. Native Flutter desktop is not subject to CORS; "Connection failed" = server unreachable.
@@ -46,7 +52,7 @@ async function bootstrap() {
     .setDescription(
       'Remote Workforce Productivity & Task Management System v3.0\n\n' +
         'Single API Gateway in front of 11 microservices. Authenticate with **POST /v1/auth/login**, then use the returned **access_token** in the Authorize button or as `Authorization: Bearer <token>`.\n\n' +
-        '**Base URL:** `http://localhost:3000` (or your gateway URL). All routes are versioned under `/v1`.',
+        `**Base URL:** \`${publicGatewayUrl}\` (or your gateway URL). All routes are versioned under \`/v1\`.`,
     )
     .setVersion('3.0.0')
     .addBearerAuth(

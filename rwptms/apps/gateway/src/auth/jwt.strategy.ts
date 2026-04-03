@@ -4,7 +4,11 @@ import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, ExtractJwt } from 'passport-jwt';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
-import type { IJwtPayload, IAuthUser } from '@rwptms/shared';
+import {
+  getRequiredConfig,
+  type IJwtPayload,
+  type IAuthUser,
+} from '@rwptms/shared';
 import Redis from 'ioredis';
 
 function loadPublicKey(value: string | undefined): string {
@@ -46,8 +50,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 
   private getRedis(): Redis {
     if (!this.redisClient) {
-      const url =
-        this.configService.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+      const url = getRequiredConfig(this.configService, 'REDIS_URL', {
+        productionOnly: true,
+        fallback: 'redis://localhost:6379',
+      });
       this.redisClient = new Redis(url);
     }
     return this.redisClient;

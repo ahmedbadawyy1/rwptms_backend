@@ -30,7 +30,11 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { Response } from 'express';
-import { NATS_PATTERNS, UserRole } from '@rwptms/shared';
+import {
+  getScreenshotSigningKey,
+  NATS_PATTERNS,
+  UserRole,
+} from '@rwptms/shared';
 import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -49,13 +53,7 @@ export class ScreenshotController {
     private readonly uploadService: ScreenshotUploadService,
     private readonly config: ConfigService,
   ) {
-    const secretKey =
-      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ??
-      this.config.get<string>('MINIO_SECRET_KEY') ??
-      '';
-    this.signingKey =
-      this.config.get<string>('SCREENSHOT_SIGNING_KEY') ??
-      (secretKey || 'default-signing-key-change-me');
+    this.signingKey = getScreenshotSigningKey(this.config);
   }
 
   private reqId(req: { requestId?: string }) {

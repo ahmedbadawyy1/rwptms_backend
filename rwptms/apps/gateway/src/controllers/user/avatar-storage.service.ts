@@ -10,6 +10,7 @@ import {
   type PutObjectCommandInput,
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'stream';
+import { resolveS3Config } from '@rwptms/shared';
 
 const AVATAR_PREFIX = 'avatars/';
 
@@ -21,46 +22,14 @@ export class AvatarStorageService {
   private readonly logger = new Logger(AvatarStorageService.name);
 
   constructor(private config: ConfigService) {
-    const endpoint =
-      this.config.get<string>('S3_ENDPOINT') ??
-      this.config.get<string>('MINIO_ENDPOINT');
-    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region =
-      this.config.get<string>('AWS_REGION') ??
-      this.config.get<string>('S3_REGION') ??
-      'us-east-1';
-    const accessKey =
-      this.config.get<string>('AWS_ACCESS_KEY_ID') ??
-      this.config.get<string>('MINIO_ACCESS_KEY') ??
-      '';
-    const secretKey =
-      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ??
-      this.config.get<string>('MINIO_SECRET_KEY') ??
-      '';
-    this.bucket =
-      this.config.get<string>('S3_BUCKET') ??
-      this.config.get<string>('MINIO_BUCKET') ??
-      'rwptms-screenshots';
-
-    const s3Config: ConstructorParameters<typeof S3Client>[0] = {
-      region,
-      credentials:
-        accessKey && secretKey
-          ? { accessKeyId: accessKey, secretAccessKey: secretKey }
-          : undefined,
-    };
-    if (endpoint) {
-      s3Config.endpoint = `http://${endpoint}:${port}`;
-      s3Config.forcePathStyle = true;
+    const resolvedS3 = resolveS3Config(this.config);
+    this.bucket = resolvedS3.bucket;
+    if (resolvedS3.endpoint) {
       this.logger.log(
-        `Avatar MinIO: ${s3Config.endpoint} bucket=${this.bucket}`,
-      );
-    } else {
-      this.logger.warn(
-        'MINIO_ENDPOINT not set - avatar uploads may use default S3',
+        `Avatar storage endpoint: ${resolvedS3.endpoint} bucket=${this.bucket}`,
       );
     }
-    this.s3 = new S3Client(s3Config);
+    this.s3 = new S3Client(resolvedS3.clientConfig);
   }
 
   /** Storage key prefix for avatars (MinIO path). */

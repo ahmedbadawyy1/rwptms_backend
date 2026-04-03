@@ -5,6 +5,7 @@ import { IsNull, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
+import { getRequiredConfig } from '@rwptms/shared';
 import { VoiceRoom } from '../entities/voice-room.entity';
 import { VoiceParticipant } from '../entities/voice-participant.entity';
 import { ChannelService } from './channel.service';
@@ -41,21 +42,24 @@ export class VoiceService {
     @Inject('EVENT_CLIENT')
     private readonly eventClient: ClientProxy,
   ) {
-    this.livekitApiKey = pickNonEmpty(
-      this.config,
-      'LIVEKIT_API_KEY',
-      LIVEKIT_DEV_KEY,
-    );
-    this.livekitApiSecret = pickNonEmpty(
-      this.config,
-      'LIVEKIT_API_SECRET',
-      LIVEKIT_DEV_SECRET,
-    );
-    this.livekitWsUrl = pickNonEmpty(
-      this.config,
-      'LIVEKIT_WS_URL',
-      'ws://localhost:7880',
-    );
+    this.livekitApiKey =
+      pickNonEmpty(this.config, 'LIVEKIT_API_KEY', '') ||
+      getRequiredConfig(this.config, 'LIVEKIT_API_KEY', {
+        productionOnly: true,
+        fallback: LIVEKIT_DEV_KEY,
+      });
+    this.livekitApiSecret =
+      pickNonEmpty(this.config, 'LIVEKIT_API_SECRET', '') ||
+      getRequiredConfig(this.config, 'LIVEKIT_API_SECRET', {
+        productionOnly: true,
+        fallback: LIVEKIT_DEV_SECRET,
+      });
+    this.livekitWsUrl =
+      pickNonEmpty(this.config, 'LIVEKIT_WS_URL', '') ||
+      getRequiredConfig(this.config, 'LIVEKIT_WS_URL', {
+        productionOnly: true,
+        fallback: 'ws://localhost:7880',
+      });
 
     if (
       this.livekitApiSecret === LIVEKIT_DEV_SECRET &&

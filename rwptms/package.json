@@ -56,7 +56,11 @@
     "migration:run:comm-svc": "typeorm-ts-node-commonjs migration:run -d apps/comm-svc/src/database/typeorm.config.ts",
     "migration:revert:comm-svc": "typeorm-ts-node-commonjs migration:revert -d apps/comm-svc/src/database/typeorm.config.ts",
     "start:dev:comm-svc": "nest start comm-svc --watch",
-    "migrate:all": "bash ./scripts/run-all-migrations.sh"
+    "migrate:all": "bash ./scripts/run-all-migrations.sh",
+    "docker:prod:up": "docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build",
+    "docker:prod:down": "docker compose --env-file .env.production -f docker-compose.prod.yml down",
+    "docker:prod:logs": "docker compose --env-file .env.production -f docker-compose.prod.yml logs -f",
+    "docker:prod:migrate": "docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrations"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1004.0",

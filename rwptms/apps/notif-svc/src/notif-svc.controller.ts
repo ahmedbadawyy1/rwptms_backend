@@ -1,9 +1,15 @@
 import { Controller, Inject } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import {
+  getPublicAppUrl,
+  getRequiredConfig,
+  joinUrl,
+  NATS_PATTERNS,
+} from '@rwptms/shared';
 import { NotificationService } from './services/notification.service';
 import { EmailService } from './services/email.service';
 import { WebhookService } from './services/webhook.service';
@@ -14,11 +20,22 @@ export class NotifSvcController {
     private readonly notifService: NotificationService,
     private readonly emailService: EmailService,
     private readonly webhookService: WebhookService,
+    private readonly config: ConfigService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
   ) {}
+
+  private getPublicAppUrl(): string {
+    return (
+      getPublicAppUrl(this.config) ??
+      getRequiredConfig(this.config, 'PUBLIC_APP_URL', {
+        productionOnly: true,
+        fallback: 'http://localhost:5173',
+      })
+    );
+  }
 
   // —— EventPattern: user.invited ——
   @EventPattern('user.invited')
@@ -35,7 +52,7 @@ export class NotifSvcController {
   ) {
     const inviteUrl =
       payload.inviteUrl ??
-      `https://app.rwptms.local/invite?token=${payload.invitationToken ?? ''}`;
+      `${joinUrl(this.getPublicAppUrl(), 'invite')}?token=${payload.invitationToken ?? ''}`;
     const orgName = payload.orgName ?? 'Your organization';
     const expiryHours = payload.expiryHours ?? 48;
     await this.emailService.sendInvitationEmail(
@@ -152,7 +169,7 @@ export class NotifSvcController {
             taskDetails.taskTitle,
             taskDetails.projectName,
             assignerName,
-            `https://app.rwptms.local/tasks/${payload.taskId}`,
+            joinUrl(this.getPublicAppUrl(), `tasks/${payload.taskId}`),
             taskDetails.details,
           );
         }
@@ -243,7 +260,7 @@ export class NotifSvcController {
           taskDetails.taskTitle,
           taskDetails.projectName,
           assignerName,
-          `https://app.rwptms.local/tasks/${payload.taskId}`,
+          joinUrl(this.getPublicAppUrl(), `tasks/${payload.taskId}`),
           taskDetails.details,
         );
       }

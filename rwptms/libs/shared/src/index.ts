@@ -8,3 +8,5 @@ export * from './events';
 export * from './guards';
 export * from './filters';
 export * from './interceptors';
+export * from './config/env';
+export * from './config/s3';

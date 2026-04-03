@@ -1,0 +1,40 @@
+FROM node:22-bookworm-slim AS base
+
+ENV PNPM_HOME="/pnpm"
+ENV PATH="${PNPM_HOME}:${PATH}"
+
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+
+COPY package.json pnpm-lock.yaml nest-cli.json ./
+COPY tsconfig.json tsconfig.build.json tsconfig.runtime.json ./
+COPY apps ./apps
+COPY libs ./libs
+COPY scripts ./scripts
+
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+
+RUN pnpm build
+
+FROM base AS runtime
+
+ENV NODE_ENV=production
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./package.json
+COPY --from=deps /app/pnpm-lock.yaml ./pnpm-lock.yaml
+COPY --from=deps /app/nest-cli.json ./nest-cli.json
+COPY --from=deps /app/tsconfig.json ./tsconfig.json
+COPY --from=deps /app/tsconfig.build.json ./tsconfig.build.json
+COPY --from=deps /app/tsconfig.runtime.json ./tsconfig.runtime.json
+COPY --from=deps /app/apps ./apps
+COPY --from=deps /app/libs ./libs
+COPY --from=deps /app/scripts ./scripts
+COPY --from=build /app/dist ./dist
+
+CMD ["node", "dist/apps/gateway/main"]

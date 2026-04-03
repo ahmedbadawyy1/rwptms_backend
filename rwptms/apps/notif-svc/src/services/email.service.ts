@@ -4,6 +4,7 @@ import * as nodemailer from 'nodemailer';
 import * as Handlebars from 'handlebars';
 import * as fs from 'fs';
 import * as path from 'path';
+import { getConfigValue } from '@rwptms/shared';
 
 export interface DailySummaryReport {
   reportDate: string;
@@ -88,7 +89,8 @@ export class EmailService {
 
   private send(to: string, subject: string, html: string): Promise<void> {
     if (!this.transporter) return Promise.resolve();
-    const from = this.config.get<string>('MAIL_FROM') ?? 'noreply@rwptms.local';
+    const from =
+      getConfigValue(this.config, 'MAIL_FROM') ?? 'noreply@rwptms.local';
     return this.transporter
       .sendMail({ from, to, subject, html })
       .then(() => {});

@@ -18,7 +18,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
-import type { UserRole } from '@rwptms/shared';
+import {
+  getPublicAppUrl,
+  getRequiredConfig,
+  joinUrl,
+  type UserRole,
+} from '@rwptms/shared';
 
 const FAILED_ATTEMPTS_KEY = (userId: string) => `failed_attempts:${userId}`;
 const FAILED_ATTEMPTS_TTL = 30 * 60;
@@ -551,12 +556,18 @@ export class AuthSvcController {
       expiresAt,
       ipAddress: payload.ipAddress ?? null,
     });
-    const resetBaseUrl =
+    const resetBaseUrlOverride =
       (payload as ForgotPasswordPayload & { resetBaseUrl?: string })
-        .resetBaseUrl ??
-      this.config.get<string>('RESET_PASSWORD_BASE_URL') ??
-      'http://localhost:5173';
-    const resetLink = `${resetBaseUrl.replace(/\/$/, '')}/reset?token=${rawToken}`;
+        .resetBaseUrl;
+    const resetBaseUrl =
+      resetBaseUrlOverride ||
+      this.config.get<string>('RESET_PASSWORD_BASE_URL') ||
+      getPublicAppUrl(this.config) ||
+      getRequiredConfig(this.config, 'RESET_PASSWORD_BASE_URL', {
+        productionOnly: true,
+        fallback: 'http://localhost:5173',
+      });
+    const resetLink = `${joinUrl(resetBaseUrl, 'reset')}?token=${rawToken}`;
     this.eventClient.emit('email.send', {
       to: user.email,
       template: 'forgot-password',

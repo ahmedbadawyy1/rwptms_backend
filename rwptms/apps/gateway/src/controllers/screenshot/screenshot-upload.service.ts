@@ -15,7 +15,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'stream';
 import { DateTime } from 'luxon';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, resolveS3Config } from '@rwptms/shared';
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47];
 const JPEG_SIG = [0xff, 0xd8, 0xff];
@@ -32,39 +32,9 @@ export class ScreenshotUploadService {
     @Inject('AGENT_SERVICE') private agentClient: ClientProxy,
     @Inject('SCREENSHOT_SERVICE') private screenshotClient: ClientProxy,
   ) {
-    const endpoint =
-      this.config.get<string>('S3_ENDPOINT') ??
-      this.config.get<string>('MINIO_ENDPOINT');
-    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region =
-      this.config.get<string>('AWS_REGION') ??
-      this.config.get<string>('S3_REGION') ??
-      'us-east-1';
-    const accessKey =
-      this.config.get<string>('AWS_ACCESS_KEY_ID') ??
-      this.config.get<string>('MINIO_ACCESS_KEY') ??
-      '';
-    const secretKey =
-      this.config.get<string>('AWS_SECRET_ACCESS_KEY') ??
-      this.config.get<string>('MINIO_SECRET_KEY') ??
-      '';
-    this.bucket =
-      this.config.get<string>('S3_BUCKET') ??
-      this.config.get<string>('MINIO_BUCKET') ??
-      'rwptms-screenshots';
-
-    const s3Config: ConstructorParameters<typeof S3Client>[0] = {
-      region,
-      credentials:
-        accessKey && secretKey
-          ? { accessKeyId: accessKey, secretAccessKey: secretKey }
-          : undefined,
-    };
-    if (endpoint) {
-      s3Config.endpoint = `http://${endpoint}:${port}`;
-      s3Config.forcePathStyle = true;
-    }
-    this.s3 = new S3Client(s3Config);
+    const resolvedS3 = resolveS3Config(this.config);
+    this.bucket = resolvedS3.bucket;
+    this.s3 = new S3Client(resolvedS3.clientConfig);
   }
 
   private async ensureBucket(): Promise<void> {

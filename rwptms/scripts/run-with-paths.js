@@ -24,10 +24,11 @@ const commands = [
   'npx nest start notif-svc --watch',
   'npx nest start report-svc --watch',
   'npx nest start screenshot-svc --watch',
+  'npx nest start comm-svc --watch',
   'npx nest start ws-gateway --watch',
 ];
 const quoted = commands.map((c) => `"${c.replace(/"/g, '\\"')}"`).join(' ');
-const cli = `npx concurrently -n gateway,auth,user,project,task,time,admin,agent,notif,report,screenshot,ws -c blue,green,yellow,magenta,cyan,red,gray,white,yellow,green,blue,magenta ${quoted}`;
+const cli = `npx concurrently -n gateway,auth,user,project,task,time,admin,agent,notif,report,screenshot,comm,ws -c blue,green,yellow,magenta,cyan,red,gray,white,yellow,green,blue,cyan,magenta ${quoted}`;
 
 const env = { ...process.env, NODE_OPTIONS: nodeOpts };
 const child = spawn(cli, {

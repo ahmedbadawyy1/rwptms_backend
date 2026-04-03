@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
+import { getConfigValue } from '@rwptms/shared';
 
 @Injectable()
 export class MailService {
@@ -35,7 +36,8 @@ export class MailService {
       return;
     }
     const from =
-      this.config.get<string>('SMTP_FROM') ??
+      getConfigValue(this.config, 'MAIL_FROM') ??
+      getConfigValue(this.config, 'SMTP_FROM') ??
       this.config.get<string>('SMTP_USER') ??
       'noreply@rwptms.local';
     await this.transporter.sendMail({
@@ -56,7 +58,8 @@ export class MailService {
       return;
     }
     const from =
-      this.config.get<string>('SMTP_FROM') ??
+      getConfigValue(this.config, 'MAIL_FROM') ??
+      getConfigValue(this.config, 'SMTP_FROM') ??
       this.config.get<string>('SMTP_USER') ??
       'noreply@rwptms.local';
     await this.transporter.sendMail({

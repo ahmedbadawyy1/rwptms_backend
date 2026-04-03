@@ -6,6 +6,7 @@ import { ReportExport } from '../entities';
 import { ConfigService } from '@nestjs/config';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { DateTime } from 'luxon';
+import { resolveS3Config } from '@rwptms/shared';
 
 /** Escape ( ) \ for PDF text strings. */
 function escapePdfString(s: string): string {
@@ -111,23 +112,9 @@ export class ReportExportProcessor {
     private readonly config: ConfigService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {
-    const endpoint =
-      this.config.get<string>('S3_ENDPOINT') ??
-      this.config.get<string>('MINIO_ENDPOINT');
-    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region = this.config.get<string>('AWS_REGION') ?? 'us-east-1';
-    const accessKey = this.config.get<string>('MINIO_ACCESS_KEY') ?? '';
-    const secretKey = this.config.get<string>('MINIO_SECRET_KEY') ?? '';
-    this.bucket =
-      this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
-    if (endpoint && accessKey && secretKey) {
-      this.s3 = new S3Client({
-        region,
-        endpoint: `http://${endpoint}:${port}`,
-        forcePathStyle: true,
-        credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
-      });
-    }
+    const resolvedS3 = resolveS3Config(this.config);
+    this.bucket = resolvedS3.bucket;
+    this.s3 = new S3Client(resolvedS3.clientConfig);
   }
 
   async handleExportJob(payload: {

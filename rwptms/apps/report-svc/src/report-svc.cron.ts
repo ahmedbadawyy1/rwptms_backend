@@ -6,7 +6,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { ConfigService } from '@nestjs/config';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, resolveS3Config } from '@rwptms/shared';
 import { ReportExport } from './entities';
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
@@ -27,21 +27,9 @@ export class ReportSvcCron {
     @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {
-    const endpoint = this.config.get<string>('MINIO_ENDPOINT');
-    const port = this.config.get<number>('MINIO_PORT') ?? 9000;
-    const region = this.config.get<string>('AWS_REGION') ?? 'us-east-1';
-    const accessKey = this.config.get<string>('MINIO_ACCESS_KEY') ?? '';
-    const secretKey = this.config.get<string>('MINIO_SECRET_KEY') ?? '';
-    this.bucket =
-      this.config.get<string>('MINIO_BUCKET') ?? 'rwptms-screenshots';
-    if (endpoint && accessKey && secretKey) {
-      this.s3 = new S3Client({
-        region,
-        endpoint: `http://${endpoint}:${port}`,
-        forcePathStyle: true,
-        credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
-      });
-    }
+    const resolvedS3 = resolveS3Config(this.config);
+    this.bucket = resolvedS3.bucket;
+    this.s3 = new S3Client(resolvedS3.clientConfig);
   }
 
   /** Generate daily reports for all users (spec 9.2). Run at 23:50 daily. */
