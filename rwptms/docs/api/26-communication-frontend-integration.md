@@ -111,12 +111,16 @@ For `#announcements`:
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/v1/voice/activity` | Per-channel voice presence for **sidebar avatars** (who is in voice) |
 | `POST` | `/v1/channels/:id/voice` | Create voice room |
-| `POST` | `/v1/voice/:roomId/join` | Get Livekit token + ws URL |
-| `POST` | `/v1/voice/:roomId/leave` | Leave room |
+| `POST` | `/v1/voice/:roomId/join` | Get Livekit token + `livekitWsUrl` + `leftRoomIds` (previous sessions auto-left) |
+| `POST` | `/v1/voice/:roomId/leave` | Leave one room |
+| `POST` | `/v1/voice/leave-all` | Leave **all** voice sessions (explicit disconnect — not for “clicked another text channel”) |
 | `DELETE` | `/v1/voice/:roomId` | End room (manager+) |
 | `GET` | `/v1/voice/:roomId/participants` | List participants |
 | `POST` | `/v1/voice/dm/:targetUserId` | Start DM call |
+
+**Discord-like UX (text channel vs voice session, sidebar, when to leave voice):** [28-communication-discord-like-voice-and-sidebar.md](./28-communication-discord-like-voice-and-sidebar.md)
 
 ---
 
@@ -168,9 +172,10 @@ Recommended approach:
 1) In channel header, show a **Join Voice** button when a voice room is active.
 2) On click Join:
    - call `POST /v1/voice/:roomId/join`
-   - receive `{ livekitToken, livekitWsUrl }`
+   - receive `{ livekitToken, livekitWsUrl, leftRoomIds }` — disconnect any previous LiveKit session if `leftRoomIds` is non-empty
    - connect using Livekit SDK:
      - React: `@livekit/components-react` with `<LiveKitRoom token serverUrl>`
+   - See [28-communication-discord-like-voice-and-sidebar.md](./28-communication-discord-like-voice-and-sidebar.md) for staying in voice while switching **text** channels.
 
 Notes:
 - Media never passes through the NestJS backend; only tokens do.

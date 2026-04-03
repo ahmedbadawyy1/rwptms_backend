@@ -365,5 +365,6 @@ This happens **before** WebRTC media. The Livekit **JS client** cannot open the 
 
 - [25-communication-system.md](./25-communication-system.md)
 - [26-communication-frontend-integration.md](./26-communication-frontend-integration.md)
+- [28-communication-discord-like-voice-and-sidebar.md](./28-communication-discord-like-voice-and-sidebar.md) — Discord-like voice vs text focus, sidebar activity, `leave-all` vs channel switch
 - OpenAPI JSON: `GET /api/docs-json` (Swagger UI: `/api/docs`)
 

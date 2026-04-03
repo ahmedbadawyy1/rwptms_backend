@@ -319,6 +319,11 @@ export class CommSvcController {
     return this.voiceService.leaveRoom(payload.roomId, payload.userId);
   }
 
+  @MessagePattern(NATS_PATTERNS.COMM.VOICE_LEAVE_ALL)
+  async voiceLeaveAll(@Payload() payload: { userId: string }) {
+    return this.voiceService.leaveAllActiveVoiceRoomsForUser(payload.userId);
+  }
+
   @MessagePattern(NATS_PATTERNS.COMM.VOICE_END_ROOM)
   async voiceEndRoom(
     @Payload() payload: { userId: string; authRole: string; roomId: string },
@@ -338,6 +343,16 @@ export class CommSvcController {
     return this.voiceService.listActiveVoiceRoomsForChannel(
       payload.channelId,
       payload.userId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.COMM.VOICE_ACTIVITY_ORG)
+  async voiceActivityOrg(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
+    return this.voiceService.listVoiceActivityForOrg(
+      payload.userId,
+      payload.orgId,
     );
   }
 

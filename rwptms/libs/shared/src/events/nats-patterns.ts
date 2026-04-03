@@ -211,9 +211,12 @@ export const NATS_PATTERNS = {
     VOICE_CREATE_ROOM: 'comm.voice.create_room',
     VOICE_JOIN: 'comm.voice.join',
     VOICE_LEAVE: 'comm.voice.leave',
+    VOICE_LEAVE_ALL: 'comm.voice.leave_all',
     VOICE_END_ROOM: 'comm.voice.end_room',
     VOICE_LIST_PARTICIPANTS: 'comm.voice.list_participants',
     VOICE_LIST_BY_CHANNEL: 'comm.voice.list_by_channel',
+    /** Per-channel voice participants for org (Discord-style sidebar). */
+    VOICE_ACTIVITY_ORG: 'comm.voice.activity_org',
     VOICE_START_DM: 'comm.voice.start_dm',
   },
 } as const;

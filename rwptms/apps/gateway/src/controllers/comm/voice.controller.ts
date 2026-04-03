@@ -57,9 +57,50 @@ export class VoiceController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('voice/leave-all')
+  @ApiOperation({
+    summary:
+      'Leave all active voice sessions (Discord-style: call when switching text channel away from voice)',
+  })
+  @ApiResponse({ status: 200 })
+  async leaveAll(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_LEAVE_ALL, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('voice/activity')
+  @ApiOperation({
+    summary:
+      'Voice presence for sidebar (Discord-style): per channel, users currently in voice. Resolve avatars via your users API using userId.',
+  })
+  @ApiResponse({ status: 200 })
+  async voiceActivity(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_ACTIVITY_ORG, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post('voice/:roomId/join')
   @ApiOperation({ summary: 'Get a Livekit token to join a voice room' })
-  @ApiResponse({ status: 200, description: 'Returns livekitToken and livekitWsUrl' })
+  @ApiResponse({
+    status: 200,
+    description: 'Returns livekitToken, livekitWsUrl, and leftRoomIds (previous sessions auto-left)',
+  })
   async join(
     @CurrentUser() user: IAuthUser,
     @Param('roomId') roomId: string,

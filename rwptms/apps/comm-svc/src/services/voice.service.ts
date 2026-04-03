@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
@@ -96,12 +96,61 @@ export class VoiceService {
     return { roomId: room.id, livekitRoom };
   }
 
+  /**
+   * One voice session per user (Discord-style): leave every other active participation
+   * before joining `keepRoomId`. Emits `comm.voice.user_left` for each.
+   */
+  private async leaveOtherActiveVoiceRooms(
+    userId: string,
+    keepRoomId: string,
+  ): Promise<string[]> {
+    const others = await this.participantRepo
+      .createQueryBuilder('p')
+      .where('p.user_id = :userId', { userId })
+      .andWhere('p.left_at IS NULL')
+      .andWhere('p.room_id != :keepRoomId', { keepRoomId })
+      .getMany();
+
+    if (others.length === 0) {
+      return [];
+    }
+
+    const now = new Date();
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ leftAt: now })
+      .where('user_id = :userId AND left_at IS NULL AND room_id != :keepRoomId', {
+        userId,
+        keepRoomId,
+      })
+      .execute();
+
+    const roomIds = [...new Set(others.map((o) => o.roomId))];
+    for (const rid of roomIds) {
+      const r = await this.roomRepo.findOne({ where: { id: rid } });
+      if (!r) continue;
+      this.eventClient.emit('comm.voice.user_left', {
+        userId,
+        roomId: rid,
+        channelId: r.channelId,
+      });
+    }
+
+    return roomIds;
+  }
+
   async joinRoom(
     roomId: string,
     userId: string,
     userName: string,
     role: string,
-  ): Promise<{ livekitToken: string; livekitWsUrl: string }> {
+  ): Promise<{
+    livekitToken: string;
+    livekitWsUrl: string;
+    /** Voice rooms this user was removed from (Discord-style: only one call at a time). Disconnect LiveKit for these. */
+    leftRoomIds: string[];
+  }> {
     const room = await this.roomRepo.findOne({ where: { id: roomId } });
     if (!room) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Voice room not found' });
@@ -109,6 +158,8 @@ export class VoiceService {
     if (!room.isActive) {
       throw new RpcException({ code: 'ROOM_ENDED', message: 'Voice room has ended' });
     }
+
+    const leftRoomIds = await this.leaveOtherActiveVoiceRooms(userId, room.id);
 
     const token = await this.generateLivekitToken(room.livekitRoom!, userId, userName, role);
 
@@ -125,7 +176,11 @@ export class VoiceService {
       channelId: room.channelId,
     });
 
-    return { livekitToken: token, livekitWsUrl: this.livekitWsUrl };
+    return {
+      livekitToken: token,
+      livekitWsUrl: this.livekitWsUrl,
+      leftRoomIds,
+    };
   }
 
   async leaveRoom(roomId: string, userId: string): Promise<{ success: boolean }> {
@@ -153,6 +208,39 @@ export class VoiceService {
     return { success: true };
   }
 
+  /** Leave every active voice session for this user (e.g. user switched text channel — Discord-style). */
+  async leaveAllActiveVoiceRoomsForUser(
+    userId: string,
+  ): Promise<{ leftRoomIds: string[] }> {
+    const active = await this.participantRepo.find({
+      where: { userId, leftAt: IsNull() },
+    });
+    if (active.length === 0) {
+      return { leftRoomIds: [] };
+    }
+
+    const now = new Date();
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ leftAt: now })
+      .where('user_id = :userId AND left_at IS NULL', { userId })
+      .execute();
+
+    const roomIds = [...new Set(active.map((a) => a.roomId))];
+    for (const rid of roomIds) {
+      const r = await this.roomRepo.findOne({ where: { id: rid } });
+      if (!r) continue;
+      this.eventClient.emit('comm.voice.user_left', {
+        userId,
+        roomId: rid,
+        channelId: r.channelId,
+      });
+    }
+
+    return { leftRoomIds: roomIds };
+  }
+
   /** Active rooms for a channel — use after page load to restore voice UI. */
   async listActiveVoiceRoomsForChannel(
     channelId: string,
@@ -169,6 +257,86 @@ export class VoiceService {
       where: { channelId, isActive: true },
       order: { createdAt: 'DESC' },
     });
+  }
+
+  /**
+   * Discord-style sidebar: active voice users per channel.
+   * Only channels the user belongs to; avatars/names come from your users API using `userId`.
+   */
+  async listVoiceActivityForOrg(
+    userId: string,
+    orgId: string,
+  ): Promise<{
+    channels: Array<{
+      channelId: string;
+      participants: Array<{
+        userId: string;
+        roomId: string;
+        isMuted: boolean;
+        isVideo: boolean;
+      }>;
+    }>;
+  }> {
+    const userChannels = await this.channelService.listChannels(userId, orgId);
+    const allowedIds = userChannels.map((c) => c.id);
+    if (allowedIds.length === 0) {
+      return { channels: [] };
+    }
+
+    const rows = (await this.participantRepo.query(
+      `
+      SELECT vr.channel_id AS "channelId", vr.id AS "roomId", vp.user_id AS "userId",
+             vp.is_muted AS "isMuted", vp.is_video AS "isVideo"
+      FROM voice_participants vp
+      INNER JOIN voice_rooms vr ON vr.id = vp.room_id
+      WHERE vp.left_at IS NULL
+        AND vr.is_active = true
+        AND vr.organization_id = $1
+        AND vr.channel_id = ANY($2::uuid[])
+      `,
+      [orgId, allowedIds],
+    )) as Array<{
+      channelId: string;
+      roomId: string;
+      userId: string;
+      isMuted: boolean;
+      isVideo: boolean;
+    }>;
+
+    const byChannel = new Map<
+      string,
+      Map<
+        string,
+        {
+          userId: string;
+          roomId: string;
+          isMuted: boolean;
+          isVideo: boolean;
+        }
+      >
+    >();
+
+    for (const r of rows) {
+      if (!byChannel.has(r.channelId)) {
+        byChannel.set(r.channelId, new Map());
+      }
+      const um = byChannel.get(r.channelId)!;
+      if (!um.has(r.userId)) {
+        um.set(r.userId, {
+          userId: r.userId,
+          roomId: r.roomId,
+          isMuted: r.isMuted,
+          isVideo: r.isVideo,
+        });
+      }
+    }
+
+    const channels = [...byChannel.entries()].map(([channelId, um]) => ({
+      channelId,
+      participants: [...um.values()],
+    }));
+
+    return { channels };
   }
 
   async endRoom(roomId: string, requesterId: string, role: string): Promise<{ success: boolean }> {
