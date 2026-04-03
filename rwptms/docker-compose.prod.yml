@@ -257,22 +257,26 @@ services:
   livekit:
     image: ${LIVEKIT_IMAGE:-livekit/livekit-server:v1.10.1}
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "-lc"]
-    command: >
-      cat >/tmp/livekit.yaml <<EOF
-      port: 7880
-      rtc:
-        port_range_start: ${LIVEKIT_RTC_PORT_RANGE_START:-50000}
-        port_range_end: ${LIVEKIT_RTC_PORT_RANGE_END:-50100}
-        use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP:-true}
-      keys:
-        ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
-      webhook:
-        api_key: ${LIVEKIT_API_KEY}
-        urls:
-          - http://comm-svc:${COMM_HTTP_PORT:-3012}/livekit/webhook
-      EOF
-      exec livekit-server --config /tmp/livekit.yaml
+    # Use a block scalar (|) so the shell heredoc keeps newlines. YAML `>` folds newlines to spaces and breaks <<EOF.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cat >/tmp/livekit.yaml <<EOF
+        port: 7880
+        rtc:
+          port_range_start: ${LIVEKIT_RTC_PORT_RANGE_START:-50000}
+          port_range_end: ${LIVEKIT_RTC_PORT_RANGE_END:-50100}
+          use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP:-true}
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://comm-svc:${COMM_HTTP_PORT:-3012}/livekit/webhook
+        EOF
+        exec livekit-server --config /tmp/livekit.yaml
     depends_on:
       comm-svc:
         condition: service_started

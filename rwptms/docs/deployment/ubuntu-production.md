@@ -199,6 +199,28 @@ docker compose --env-file .env.production -f docker-compose.prod.yml ps
 docker compose --env-file .env.production -f docker-compose.prod.yml logs -f gateway
 ```
 
+### Verify the backend responds
+
+The gateway is bound to **loopback only** (`127.0.0.1:${GATEWAY_PORT:-3000}`), so test **on the server** first:
+
+```bash
+# Should print: Hello World!
+curl -sS http://127.0.0.1:3000/
+
+# OpenAPI JSON (for codegen / sanity check)
+curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3000/api/docs-json
+```
+
+Swagger UI (from a browser on the server, or via SSH port forward): `http://127.0.0.1:3000/api/docs`
+
+If you have not run migrations yet, auth and other routes may fail until you run:
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+```
+
+**From your laptop** (public IP), the API is **not** exposed on `3000` until Nginx (or another reverse proxy) forwards to `127.0.0.1:3000`. After Nginx is configured, test: `curl http://YOUR_PUBLIC_IP/` or your domain. You can also use an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 user@server` then open `http://localhost:3000` locally.
+
 The `package.json` shortcuts are also available:
 
 ```bash
@@ -258,6 +280,12 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 
 ## 11. Troubleshooting
 
+- **All app containers `Restarting` / `curl` to port 3000 fails:** Inspect logs first: `sudo docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=80 gateway` (and `auth-svc`, `ws-gateway`). Typical causes:
+  - **JWT files missing:** On the host, `rwptms/secrets/jwt-access-private.pem` and `jwt-access-public.pem` must exist (Compose mounts `./secrets` → `/run/secrets`). Paths in `.env.production` should be `/run/secrets/jwt-access-*.pem`.
+  - **`CORS_ORIGINS` empty:** With `NODE_ENV=production`, the gateway refuses to start without `CORS_ORIGINS`. Set it to your frontend origin(s), comma-separated. Set `WS_CORS_ORIGINS` the same way (or it falls back to `CORS_ORIGINS` in code for Socket.IO).
+  - **Database URLs still use `localhost`:** Inside Docker, use hostnames like `postgres-auth`, `postgres-users`, … and port `5432`, not `localhost:5433`. Must match `POSTGRES_PASSWORD` in the URL and in Compose.
+  - **LiveKit restarting:** Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are set in `.env.production`. Use an updated `docker-compose.prod.yml` where the LiveKit config is generated with a proper multiline shell script (older `>` YAML folded the heredoc and broke LiveKit).
+- **`ERR_PNPM_OUTDATED_LOCKFILE` / `pnpm-lock.yaml is not up to date with package.json` during `docker compose build`:** The server must have the **same** `pnpm-lock.yaml` as `package.json` (both are copied into the image; `pnpm install --frozen-lockfile` refuses a mismatch). Fix: `git pull` so you get the latest `pnpm-lock.yaml`, or copy both files from your dev machine together. Do **not** deploy only `package.json`. To verify before building: `grep -A1 '^      dotenv:' pnpm-lock.yaml` should list `dotenv` under `importers: .: dependencies`. If you develop on the server, run `pnpm install` in `rwptms/` once to refresh the lockfile, then rebuild.
 - **`failed to resolve reference ... minio/minio:... not found`:** The image tag must exist on [Docker Hub `minio/minio` tags](https://hub.docker.com/r/minio/minio/tags). Set `MINIO_IMAGE` in `.env.production` to a valid `RELEASE.*` tag (the repo default is pinned in `docker-compose.prod.yml`), then run `docker compose pull` and `up` again.
 - Browser blocked by CORS: verify `CORS_ORIGINS` and `WS_CORS_ORIGINS`.
 - Wrong links in emails: verify `PUBLIC_APP_URL`, `RESET_PASSWORD_BASE_URL`, and `GATEWAY_URL`.
