@@ -420,6 +420,8 @@ services:
     environment:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       TS_NODE_TRANSPILE_ONLY: "1"
+      # ts-node + TypeORM are memory-heavy; small VMs may thrash without a higher heap
+      NODE_OPTIONS: "--max-old-space-size=4096"
     restart: "no"
     profiles: ["ops"]
     depends_on:

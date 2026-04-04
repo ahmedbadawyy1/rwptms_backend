@@ -245,6 +245,8 @@ Run all database migrations:
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
+**Important:** `docker compose run migrations` uses the **Docker image** (`rwptms-backend:local`), not your host files. After `git pull`, run **`docker compose --env-file .env.production -f docker-compose.prod.yml build`** (or `build migrations`) so the image includes updated `Dockerfile`, `scripts/`, and lockfile. Then run migrations.
+
 First run can take **several minutes** (ten services × TypeORM + ts-node). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, give the VM enough **RAM** (TypeORM/ts-node is heavy), then rebuild the image so **pnpm** is pre-activated in the image (no Corepack prompt) and `scripts/run-all-migrations.sh` sets **`TS_NODE_TRANSPILE_ONLY=1`**. Re-run migrations after `git pull` + `docker compose ... build`.
 
 If Corepack asks `? Do you want to continue? [Y/n]`, type **`y`** or use an updated `docker-compose.prod.yml` where the **`migrations`** service sets **`COREPACK_ENABLE_DOWNLOAD_PROMPT=0`** (non-interactive).
