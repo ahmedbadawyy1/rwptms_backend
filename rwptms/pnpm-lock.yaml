@@ -89,6 +89,9 @@ importers:
       ioredis:
         specifier: ^5.10.0
         version: 5.10.1
+      jsonwebtoken:
+        specifier: ^9.0.3
+        version: 9.0.3
       livekit-server-sdk:
         specifier: ^2.15.0
         version: 2.15.0

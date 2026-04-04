@@ -257,10 +257,10 @@ services:
   livekit:
     image: ${LIVEKIT_IMAGE:-livekit/livekit-server:v1.10.1}
     restart: unless-stopped
+    # Image ENTRYPOINT is `/livekit-server`; without this, Compose `command` is passed as args to that binary and the shell never runs.
+    entrypoint: ["/bin/sh", "-c"]
     # Use a block scalar (|) so the shell heredoc keeps newlines. YAML `>` folds newlines to spaces and breaks <<EOF.
     command:
-      - /bin/sh
-      - -c
       - |
         set -e
         cat >/tmp/livekit.yaml <<EOF
