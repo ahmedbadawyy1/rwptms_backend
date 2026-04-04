@@ -247,7 +247,7 @@ services:
     <<: *backend-service
     command: ["node", "dist/apps/comm-svc/src/main"]
     ports:
-      - '127.0.0.1:${COMM_HTTP_PORT:-3012}:3012'
+      - '${COMM_BIND_ADDR:-127.0.0.1}:${COMM_HTTP_PORT:-3012}:3012'
     depends_on:
       postgres-comm:
         condition: service_healthy
@@ -281,7 +281,7 @@ services:
       comm-svc:
         condition: service_started
     ports:
-      - '127.0.0.1:7880:7880'
+      - '${LIVEKIT_BIND_ADDR:-127.0.0.1}:7880:7880'
       - '7881:7881/tcp'
       - '7882:7882/udp'
       - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50100}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50100}/udp'
@@ -292,7 +292,7 @@ services:
     <<: *backend-service
     command: ["node", "dist/apps/gateway/src/main"]
     ports:
-      - '127.0.0.1:${GATEWAY_PORT:-3000}:3000'
+      - '${GATEWAY_BIND_ADDR:-127.0.0.1}:${GATEWAY_PORT:-3000}:3000'
     depends_on:
       nats:
         condition: service_started
@@ -305,7 +305,7 @@ services:
     <<: *backend-service
     command: ["node", "dist/apps/ws-gateway/src/main"]
     ports:
-      - '127.0.0.1:${WS_PORT:-3011}:3011'
+      - '${WS_BIND_ADDR:-127.0.0.1}:${WS_PORT:-3011}:3011'
     depends_on:
       nats:
         condition: service_started

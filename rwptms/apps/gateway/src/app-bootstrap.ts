@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import {
   getConfigCsv,
   getConfigValue,
+  isPermissiveCorsList,
   isProductionEnv,
 } from '@rwptms/shared';
 import { AppModule } from './app.module';
@@ -21,6 +22,25 @@ async function bootstrap() {
   if (isProduction && corsOrigins.length === 0) {
     throw new Error('CORS_ORIGINS must be set in production.');
   }
+  const corsOriginOption:
+    | true
+    | string[]
+    | ((
+        origin: string | undefined,
+        cb: (err: Error | null, allow?: boolean) => void,
+      ) => void) = isPermissiveCorsList(corsOrigins)
+    ? true
+    : corsOrigins.length > 0
+      ? corsOrigins
+      : (
+          origin: string | undefined,
+          cb: (err: Error | null, allow?: boolean) => void,
+        ) => {
+          if (!origin) return cb(null, true);
+          if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin))
+            return cb(null, true);
+          cb(null, false);
+        };
   const publicGatewayUrl =
     getConfigValue(config, 'GATEWAY_URL') ??
     `http://localhost:${port}`;
@@ -28,18 +48,7 @@ async function bootstrap() {
   app.use(helmet());
   // CORS: for browser/Flutter web. Native Flutter desktop is not subject to CORS; "Connection failed" = server unreachable.
   app.enableCors({
-    origin:
-      corsOrigins.length > 0
-        ? corsOrigins
-        : (
-            origin: string | undefined,
-            cb: (err: Error | null, allow?: boolean) => void,
-          ) => {
-            if (!origin) return cb(null, true);
-            if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin))
-              return cb(null, true);
-            cb(null, false);
-          },
+    origin: corsOriginOption,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],

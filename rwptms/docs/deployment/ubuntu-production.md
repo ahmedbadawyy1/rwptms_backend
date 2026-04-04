@@ -41,7 +41,59 @@ sudo ufw allow 50000:50100/udp
 sudo ufw enable
 ```
 
-The production Compose file keeps the API, Socket.IO gateway, comm webhook, and MinIO admin ports bound to `127.0.0.1`, so they are not exposed directly.
+The production Compose file keeps the API, Socket.IO gateway, comm webhook, and MinIO webhooks bound to `127.0.0.1` by default, so they are not exposed directly on the public IP.
+
+### Public IP, no domain yet (temporary)
+
+Until you have DNS + Nginx + TLS, you can expose **Gateway**, **WebSocket (ws-gateway)**, and **LiveKit signaling** on `0.0.0.0` so browsers anywhere can reach **`http://YOUR_PUBLIC_IP:port`**. Replace `YOUR_PUBLIC_IP` (e.g. `20.109.33.156`).
+
+**1. Firewall on the VM** (in addition to section 2, or instead of only 80/443 while testing):
+
+```bash
+sudo ufw allow 3000/tcp
+sudo ufw allow 3011/tcp
+sudo ufw allow 7880/tcp
+sudo ufw allow 7881/tcp
+sudo ufw allow 7882/udp
+sudo ufw reload
+```
+
+**2. Cloud provider:** In Azure / AWS / etc., add inbound rules for the same ports (NSG / security group). `ufw` alone is not enough if the cloud blocks them.
+
+**3. `.env.production` — bind addresses and public URLs:**
+
+```env
+GATEWAY_BIND_ADDR=0.0.0.0
+WS_BIND_ADDR=0.0.0.0
+LIVEKIT_BIND_ADDR=0.0.0.0
+
+GATEWAY_URL=http://YOUR_PUBLIC_IP:3000
+RWPTMS_WS_URL=http://YOUR_PUBLIC_IP:3011
+LIVEKIT_WS_URL=ws://YOUR_PUBLIC_IP:7880
+
+PUBLIC_APP_URL=http://YOUR_PUBLIC_IP:5173
+RESET_PASSWORD_BASE_URL=http://YOUR_PUBLIC_IP:5173
+CORS_ORIGINS=http://YOUR_PUBLIC_IP:5173,http://YOUR_PUBLIC_IP:3000
+WS_CORS_ORIGINS=http://YOUR_PUBLIC_IP:5173
+```
+
+Use your real frontend origin in `CORS_ORIGINS` (Vite dev on port 5173, or another host/port if the SPA is deployed elsewhere).
+
+**4. Apply:**
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate gateway ws-gateway livekit
+```
+
+**5. Frontend (any machine):**
+
+| What | Point to |
+|------|----------|
+| REST API / Swagger | `http://YOUR_PUBLIC_IP:3000` (same as `GATEWAY_URL`) |
+| Socket.IO client | `http://YOUR_PUBLIC_IP:3011` (same as `RWPTMS_WS_URL`; Socket.IO uses HTTP URL + upgrade) |
+| LiveKit client | `ws://YOUR_PUBLIC_IP:7880` (same host/port as `LIVEKIT_WS_URL`) |
+
+Rebuild or configure your SPA env so the API base URL and WS URL match the table. This setup is **HTTP only** (no TLS); switch to **HTTPS/WSS + Nginx** (section 8) when you have a domain.
 
 ## 3. Clone the backend
 
@@ -66,8 +118,9 @@ NODE_ENV=production
 # Public URLs (emails, invite links, clients — match Nginx listeners)
 PUBLIC_APP_URL=http://20.109.33.156:5173
 RESET_PASSWORD_BASE_URL=http://20.109.33.156:5173
-GATEWAY_URL=http://20.109.33.156
-RWPTMS_WS_URL=ws://20.109.33.156
+# Use explicit ports when not using Nginx on 80/443 (see "Public IP, no domain yet" below)
+GATEWAY_URL=http://20.109.33.156:3000
+RWPTMS_WS_URL=http://20.109.33.156:3011
 LIVEKIT_WS_URL=ws://20.109.33.156:7880
 
 GATEWAY_PORT=3000
@@ -219,7 +272,9 @@ If you have not run migrations yet, auth and other routes may fail until you run
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
-**From your laptop** (public IP), the API is **not** exposed on `3000` until Nginx (or another reverse proxy) forwards to `127.0.0.1:3000`. After Nginx is configured, test: `curl http://YOUR_PUBLIC_IP/` or your domain. You can also use an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 user@server` then open `http://localhost:3000` locally.
+**From your laptop** (public IP), the API is **not** exposed on `3000` until Nginx (or another reverse proxy) forwards to `127.0.0.1:3000`. That is intentional: Compose maps the gateway as `127.0.0.1:${GATEWAY_PORT}` so nothing listens on the public interface—`curl http://127.0.0.1:3000` on the server works, but `http://YOUR_PUBLIC_IP:3000` from a browser gets **connection timed out** (opening the port in `ufw` does not change Docker’s bind address). After Nginx is configured, test: `curl http://YOUR_PUBLIC_IP/` or your domain. You can also use an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 user@server` then open `http://localhost:3000` locally.
+
+To expose the API directly on the public IP without Nginx (testing only), set in `.env.production`: `GATEWAY_BIND_ADDR=0.0.0.0` (and optionally `WS_BIND_ADDR=0.0.0.0` for Socket.IO), then `docker compose ... up -d --force-recreate gateway ws-gateway`.
 
 The `package.json` shortcuts are also available:
 
@@ -229,27 +284,81 @@ pnpm docker:prod:migrate
 pnpm docker:prod:logs
 ```
 
-## 8. Configure Nginx reverse proxy
+## 8. Configure Nginx reverse proxy (golden path)
 
-Use the sample file at `deploy/nginx/rwptms.conf.example` as your starting point.
+Traffic flow: **browser → Nginx (80/443 on the public IP) → `127.0.0.1:3000` / `3011` / `7880` (Docker on loopback)**. Keep **`GATEWAY_BIND_ADDR`** / **`WS_BIND_ADDR`** at the default **`127.0.0.1`**; do not rely on `0.0.0.0` for production.
 
-Install it:
+### 8.1 Order of operations
+
+1. **DNS (section 6):** Point `api`, `ws`, and `rtc` hostnames at this server’s **public** IP (A records). For TLS, names must resolve before Certbot runs.
+2. **Backend `.env.production`:** Set public URLs to **https / wss** and the **same hostnames** you will use in Nginx (see 8.3).
+3. **Docker stack running:** `curl http://127.0.0.1:3000/` works on the server (section 7).
+4. **Nginx:** Install site config, `nginx -t`, `reload`.
+5. **Certbot:** Issue certificates for those hostnames.
+6. **Restart backend** if you changed `.env.production` after Certbot: `docker compose ... up -d --force-recreate` for services that read `CORS_ORIGINS` / URLs at startup.
+7. **Frontend:** Build with env vars pointing at **https://api…** and **wss://ws…** (see 8.4).
+
+### 8.2 Install the sample vhosts
+
+The sample defines **three** `server_name` blocks: HTTP API (`api.example.com` → gateway `:3000`), Socket.IO (`ws.example.com` → `ws-gateway` `:3011`), LiveKit signaling (`rtc.example.com` → `:7880`). Copy it and **replace every `example.com` name** with yours.
 
 ```bash
+cd /path/to/rwptms-backend/rwptms
 sudo cp deploy/nginx/rwptms.conf.example /etc/nginx/sites-available/rwptms.conf
-sudo ln -s /etc/nginx/sites-available/rwptms.conf /etc/nginx/sites-enabled/rwptms.conf
+# Edit server_name values if needed:
+sudo nano /etc/nginx/sites-available/rwptms.conf
+sudo ln -sf /etc/nginx/sites-available/rwptms.conf /etc/nginx/sites-enabled/rwptms.conf
+sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-Replace the example domains with your real ones first.
+Test from your laptop (HTTP first, before TLS):
 
-Then add TLS. The usual approach is Certbot:
+```bash
+curl -sS -o /dev/null -w "%{http_code}\n" http://api.yourdomain.com/
+```
+
+You should see `200` (or the gateway’s root response). If this fails, fix DNS or Nginx before Certbot.
+
+### 8.3 Backend env must match the proxy
+
+Align **`.env.production`** with the hostnames and schemes Nginx exposes:
+
+| Variable | Typical production value |
+|----------|---------------------------|
+| `PUBLIC_APP_URL` | `https://app.yourdomain.com` (where users open the SPA) |
+| `RESET_PASSWORD_BASE_URL` | Same as `PUBLIC_APP_URL` unless the reset page lives elsewhere |
+| `GATEWAY_URL` | `https://api.yourdomain.com` (REST + Swagger under this host) |
+| `RWPTMS_WS_URL` | `wss://ws.yourdomain.com` (Socket.IO; must be **wss** after TLS) |
+| `LIVEKIT_WS_URL` | `wss://rtc.yourdomain.com` (LiveKit over TLS) |
+| `CORS_ORIGINS` | Comma-separated **exact** SPA origins, e.g. `https://app.yourdomain.com` |
+| `WS_CORS_ORIGINS` | Same as `CORS_ORIGINS` unless you have a reason to differ |
+
+After edits: `docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate` (at least `gateway`, `ws-gateway`, and any service that sends email links).
+
+### 8.4 What to set on the frontend
+
+The frontend must call the **public** API and WebSocket URLs (the Nginx hostnames), **not** `127.0.0.1` and not raw `:3000` on the VM.
+
+- **REST / axios / fetch base URL:** `https://api.yourdomain.com` (same origin as `GATEWAY_URL`).
+- **Socket.IO client URL:** `wss://ws.yourdomain.com` (same as `RWPTMS_WS_URL`). If your client library takes an HTTP URL, use `https://ws.yourdomain.com` and ensure the server answers WebSocket upgrades on that host (the sample Nginx block does).
+- **LiveKit / RTC:** Use `LIVEKIT_WS_URL` (or equivalent env in the frontend) as **`wss://rtc.yourdomain.com`**.
+
+How you inject these depends on the framework (e.g. Vite: `VITE_API_URL`, `VITE_WS_URL` in `.env.production` at **build** time). Rebuild the SPA after changing them.
+
+### 8.5 TLS with Certbot
 
 ```bash
 sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d api.example.com -d ws.example.com -d rtc.example.com
+sudo certbot --nginx -d api.yourdomain.com -d ws.yourdomain.com -d rtc.yourdomain.com
 ```
+
+Certbot edits the Nginx server blocks to listen on 443 and redirect HTTP. Renewals are automatic via systemd timer.
+
+### 8.6 Firewall
+
+Allow **80** and **443** (and SSH). You do **not** need to open **3000** or **3011** on the public interface when using loopback binding + Nginx (section 2).
 
 ## 9. LiveKit notes
 
@@ -288,7 +397,7 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
   - **`Cannot find module '/app/dist/apps/.../main'`:** Nest compiles to `dist/apps/<name>/src/main.js`. Compose should use `node dist/apps/<name>/src/main`. If logs still show `.../main` without `/src/`, your **`docker-compose.prod.yml` on the server is outdated** (Compose `command` overrides the image `CMD` — rebuilding the image alone does not fix a stale compose file). Fix: `git pull` in `rwptms/` **or** copy the updated compose from your repo, then `docker compose ... up -d --force-recreate gateway`. Alternatively, pull the latest `Dockerfile`: the build adds `dist/apps/<name>/main.js` → `src/main.js` symlinks so the old `.../main` command works after `docker compose ... build --no-cache`.
 - **`ERR_PNPM_OUTDATED_LOCKFILE` / `pnpm-lock.yaml is not up to date with package.json` during `docker compose build`:** The server must have the **same** `pnpm-lock.yaml` as `package.json` (both are copied into the image; `pnpm install --frozen-lockfile` refuses a mismatch). Fix: `git pull` so you get the latest `pnpm-lock.yaml`, or copy both files from your dev machine together. Do **not** deploy only `package.json`. To verify before building: `grep -A1 '^      dotenv:' pnpm-lock.yaml` should list `dotenv` under `importers: .: dependencies`. If you develop on the server, run `pnpm install` in `rwptms/` once to refresh the lockfile, then rebuild.
 - **`failed to resolve reference ... minio/minio:... not found`:** The image tag must exist on [Docker Hub `minio/minio` tags](https://hub.docker.com/r/minio/minio/tags). Set `MINIO_IMAGE` in `.env.production` to a valid `RELEASE.*` tag (the repo default is pinned in `docker-compose.prod.yml`), then run `docker compose pull` and `up` again.
-- Browser blocked by CORS: verify `CORS_ORIGINS` and `WS_CORS_ORIGINS`.
+- Browser blocked by CORS: verify `CORS_ORIGINS` and `WS_CORS_ORIGINS` list the **frontend page origin** (scheme + host + port), not the API port. For temporary wide-open testing, set both to `*` (the server reflects the request `Origin`, which works with cookies/credentials). Prefer explicit origins when you have a domain.
 - Wrong links in emails: verify `PUBLIC_APP_URL`, `RESET_PASSWORD_BASE_URL`, and `GATEWAY_URL`.
 - Password reset emails point to localhost: `RESET_PASSWORD_BASE_URL` is missing or wrong.
 - Socket.IO connection fails behind TLS: verify the `ws.example.com` Nginx block and `RWPTMS_WS_URL`.

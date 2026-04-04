@@ -11,6 +11,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, catchError, of } from 'rxjs';
 import Redis from 'ioredis';
 import {
+  isPermissiveCorsList,
   isProductionEnv,
   NATS_PATTERNS,
   parseCsvList,
@@ -25,8 +26,15 @@ if (isProductionEnv() && wsCorsOrigins.length === 0) {
   throw new Error('WS_CORS_ORIGINS or CORS_ORIGINS must be set in production.');
 }
 
-const wsCorsOrigin =
-  wsCorsOrigins.length > 0
+const wsCorsOrigin:
+  | true
+  | string[]
+  | ((
+      origin: string | undefined,
+      cb: (err: Error | null, allow?: boolean) => void,
+    ) => void) = isPermissiveCorsList(wsCorsOrigins)
+  ? true
+  : wsCorsOrigins.length > 0
     ? wsCorsOrigins
     : (
         origin: string | undefined,

@@ -59,6 +59,14 @@ export function getConfigCsv(config: ConfigLike, key: string): string[] {
   return parseCsvList(getConfigValue(config, key));
 }
 
+/**
+ * When the allowlist is exactly `*` (one CSV entry), callers should use CORS `origin: true`
+ * so the response reflects the request `Origin` — required when `credentials: true` (wildcard `*` is invalid).
+ */
+export function isPermissiveCorsList(origins: string[]): boolean {
+  return origins.length === 1 && origins[0] === '*';
+}
+
 export function getPublicAppUrl(config: ConfigLike): string | undefined {
   return (
     getConfigValue(config, 'PUBLIC_APP_URL') ??
