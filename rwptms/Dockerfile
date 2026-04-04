@@ -3,7 +3,9 @@ FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="${PNPM_HOME}:${PATH}"
 
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@9.0.0 --activate
+# Avoid interactive Corepack download when `docker compose run migrations` invokes pnpm
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
 
 FROM base AS deps

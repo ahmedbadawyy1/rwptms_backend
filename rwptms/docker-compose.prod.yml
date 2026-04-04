@@ -417,6 +417,9 @@ services:
   migrations:
     <<: *backend-service
     command: ["pnpm", "migrate:all"]
+    environment:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      TS_NODE_TRANSPILE_ONLY: "1"
     restart: "no"
     profiles: ["ops"]
     depends_on:
