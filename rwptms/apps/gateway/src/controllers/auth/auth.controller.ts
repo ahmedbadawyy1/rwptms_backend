@@ -42,16 +42,52 @@ export class AuthController {
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
   ) {}
 
+  /** NATS client errors often nest the RpcException payload under `error` or `response`. */
+  private mapAuthClientError(err: unknown): { code: string; message: string } {
+    if (!err || typeof err !== 'object') {
+      return {
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error ? err.message : 'An unexpected error occurred',
+      };
+    }
+    const e = err as Record<string, unknown>;
+    const nested =
+      (e.error as Record<string, unknown> | undefined) ??
+      (e.response as Record<string, unknown> | undefined);
+    if (nested && typeof nested === 'object') {
+      const code = nested.code as string | undefined;
+      const message = nested.message as string | undefined;
+      if (typeof message === 'string')
+        return { code: code ?? 'INTERNAL_ERROR', message };
+    }
+    const code = e.code as string | undefined;
+    const message = e.message as string | undefined;
+    if (typeof message === 'string')
+      return { code: code ?? 'INTERNAL_ERROR', message };
+    return {
+      code: 'INTERNAL_ERROR',
+      message:
+        err instanceof Error ? err.message : 'An unexpected error occurred',
+    };
+  }
+
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
   @ApiOperation({ summary: 'Register new org and admin user' })
   @ApiResponse({ status: 201, description: 'Created' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   async register(@Body() dto: RegisterDto) {
-    const data = await firstValueFrom(
-      this.authClient.send(NATS_PATTERNS.AUTH.REGISTER, dto),
-    );
-    return wrapResponse(data);
+    try {
+      const data = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.REGISTER, dto),
+      );
+      return wrapResponse(data);
+    } catch (err) {
+      this.logger.warn('Register RPC error', err);
+      const { code, message } = this.mapAuthClientError(err);
+      throw new RpcException({ code, message });
+    }
   }
 
   @Post('login')
@@ -93,15 +129,7 @@ export class AuthController {
       return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Login RPC error', err);
-      const payload =
-        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
-      const code =
-        (payload.code as string) ??
-        (payload.statusCode as string) ??
-        'INTERNAL_ERROR';
-      const message =
-        (payload.message as string) ??
-        (err instanceof Error ? err.message : 'An unexpected error occurred');
+      const { code, message } = this.mapAuthClientError(err);
       throw new RpcException({ code, message });
     }
   }
