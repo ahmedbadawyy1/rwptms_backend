@@ -247,9 +247,42 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 
 **Important:** `docker compose run migrations` uses the **Docker image** (`rwptms-backend:local`), not your host files. After `git pull`, run **`docker compose --env-file .env.production -f docker-compose.prod.yml build`** (or `build migrations`) so the image includes updated `Dockerfile`, `scripts/`, and lockfile. Then run migrations.
 
-First run can take **several minutes** (ten services × TypeORM + ts-node). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, give the VM enough **RAM** (TypeORM/ts-node is heavy), then rebuild the image so **pnpm** is pre-activated in the image (no Corepack prompt) and `scripts/run-all-migrations.sh` sets **`TS_NODE_TRANSPILE_ONLY=1`**. Re-run migrations after `git pull` + `docker compose ... build`.
+First run can take **several minutes** (ten services × TypeORM). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, and rebuild the image after `git pull` so **`pnpm`** / **`tsx`** / lockfile match the repo. Migrations run via **`tsx`** + the TypeORM CLI (much lower memory than the old **ts-node** wrapper). `scripts/run-all-migrations.sh` still sets **`TS_NODE_TRANSPILE_ONLY=1`** for any nested **ts-node** use.
 
 If Corepack asks `? Do you want to continue? [Y/n]`, type **`y`** or use an updated `docker-compose.prod.yml` where the **`migrations`** service sets **`COREPACK_ENABLE_DOWNLOAD_PROMPT=0`** (non-interactive).
+
+### Migrations without freezing the VM
+
+The **`migrations`** service is capped (**`mem_limit` / `cpus`**) and runs **`nice`** so a long **`migrate:all`** is less likely to starve Postgres or your app containers. Rebuild the image after **`git pull`** so **`tsx`** and the lockfile are inside the image.
+
+**If the server becomes unresponsive during migrations:** press **Ctrl+C** in that terminal, wait for the one-off container to exit, then either run **one database at a time** (see below) or temporarily stop heavy app containers, run migrations, and start them again:
+
+```bash
+cd /path/to/rwptms/rwptms
+docker compose --env-file .env.production -f docker-compose.prod.yml stop gateway ws-gateway auth-svc user-svc project-svc task-svc time-svc agent-svc screenshot-svc report-svc notif-svc admin-svc comm-svc
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d
+```
+
+**Run only some services** (comma-separated, no spaces):
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm -e MIGRATION_SERVICES=auth-svc,agent-svc migrations
+```
+
+**Single service** (override the default command):
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations pnpm migration:run:agent-svc
+```
+
+**Clean up stuck one-off containers** (safe; does not remove volumes):
+
+```bash
+docker container prune -f
+```
+
+If a migration exits with **JavaScript heap out of memory**, raise **`NODE_OPTIONS`** (e.g. `--max-old-space-size=3072`) and/or **`mem_limit`** on the **`migrations`** service in **`docker-compose.prod.yml`**, rebuild, and retry.
 
 Check status:
 

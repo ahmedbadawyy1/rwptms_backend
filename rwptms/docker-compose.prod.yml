@@ -416,12 +416,16 @@ services:
 
   migrations:
     <<: *backend-service
-    command: ["pnpm", "migrate:all"]
+    # Lower CPU priority so a long migrate:all does not starve Postgres / app containers.
+    command: ["nice", "-n", "15", "pnpm", "migrate:all"]
     environment:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       TS_NODE_TRANSPILE_ONLY: "1"
-      # ts-node + TypeORM are memory-heavy; small VMs may thrash without a higher heap
-      NODE_OPTIONS: "--max-old-space-size=4096"
+      # tsx + TypeORM; cap heap so one process cannot grow past the cgroup below
+      NODE_OPTIONS: "--max-old-space-size=2048"
+    # Prevent migration runs from consuming all host RAM/CPU (avoids “deadlock” / thrashing).
+    mem_limit: 3g
+    cpus: "2.0"
     restart: "no"
     profiles: ["ops"]
     depends_on:
