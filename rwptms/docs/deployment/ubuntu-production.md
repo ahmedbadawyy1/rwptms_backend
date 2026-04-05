@@ -245,6 +245,28 @@ Run all database migrations:
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
+### First deploy: create tables when there are no migration files
+
+`migration:run` only applies **checked-in** migration SQL. If the repo has **no** migration files (only empty `migrations/` folders), `migrate:all` will finish quickly with “No migrations are pending” and leave **only** the `migrations` bookkeeping table—**not** `auth_users`, `organizations`, etc. Symptom: register/login may appear to work (or partially), while most APIs return **500** (missing relations).
+
+For a **one-time bootstrap** on **empty** databases, run TypeORM **`schema:sync`** for every service (creates tables from entities). **Do not** use this on databases you already manage with real migrations; prefer generating migrations from entities for ongoing changes.
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml build migrations
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations pnpm schema:sync:all
+```
+
+Optional: limit to a few services: `-e SCHEMA_SYNC_SERVICES=auth-svc,user-svc` on the `run` command.
+
+Verify (example):
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml exec postgres-auth \
+  psql -U rwptms -d rwptms_auth -c '\dt'
+```
+
+You should see entity tables, not only `migrations`.
+
 **Important:** `docker compose run migrations` uses the **Docker image** (`rwptms-backend:local`), not your host `git` tree. **`git pull` alone does nothing inside the container.** After every pull, rebuild before migrating:
 
 ```bash
@@ -321,6 +343,8 @@ If you have not run migrations yet, auth and other routes may fail until you run
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
+If migrations report “No migrations are pending” but `\dt` in Postgres still shows almost no tables, run the **initial schema bootstrap** (`schema:sync:all`) as in the subsection above.
+
 **From your laptop** (public IP), the API is **not** exposed on `3000` until Nginx (or another reverse proxy) forwards to `127.0.0.1:3000`. That is intentional: Compose maps the gateway as `127.0.0.1:${GATEWAY_PORT}` so nothing listens on the public interface—`curl http://127.0.0.1:3000` on the server works, but `http://YOUR_PUBLIC_IP:3000` from a browser gets **connection timed out** (opening the port in `ufw` does not change Docker’s bind address). After Nginx is configured, test: `curl http://YOUR_PUBLIC_IP/` or your domain. You can also use an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 user@server` then open `http://localhost:3000` locally.
 
 To expose the API directly on the public IP without Nginx (testing only), set in `.env.production`: `GATEWAY_BIND_ADDR=0.0.0.0` (and optionally `WS_BIND_ADDR=0.0.0.0` for Socket.IO), then `docker compose ... up -d --force-recreate gateway ws-gateway`.
@@ -330,6 +354,7 @@ The `package.json` shortcuts are also available:
 ```bash
 pnpm docker:prod:up
 pnpm docker:prod:migrate
+pnpm docker:prod:schema-sync
 pnpm docker:prod:logs
 ```
 
@@ -438,6 +463,7 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 
 ## 11. Troubleshooting
 
+- **Login works but many `/v1/...` routes return 500:** Often the service databases have no entity tables (only `migrations`). Confirm with `psql ... \dt` on `postgres-auth`, `postgres-users`, etc. If tables are missing, run **`pnpm schema:sync:all`** once inside the ops migrations container (see “First deploy: create tables when there are no migration files”), then retry the app.
 - **All app containers `Restarting` / `curl` to port 3000 fails:** Inspect logs first: `sudo docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=80 gateway` (and `auth-svc`, `ws-gateway`). Typical causes:
   - **JWT files missing:** On the host, `rwptms/secrets/jwt-access-private.pem` and `jwt-access-public.pem` must exist (Compose mounts `./secrets` → `/run/secrets`). Paths in `.env.production` should be `/run/secrets/jwt-access-*.pem`.
   - **`CORS_ORIGINS` empty:** With `NODE_ENV=production`, the gateway refuses to start without `CORS_ORIGINS`. Set it to your frontend origin(s), comma-separated. Set `WS_CORS_ORIGINS` the same way (or it falls back to `CORS_ORIGINS` in code for Socket.IO).
