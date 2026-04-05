@@ -276,7 +276,8 @@ services:
           urls:
             - http://comm-svc:${COMM_HTTP_PORT:-3012}/livekit/webhook
         EOF
-        exec livekit-server --config /tmp/livekit.yaml
+        # Official image binary is /livekit-server (not on PATH when entrypoint is sh -c); 127 = command not found
+        exec /livekit-server --config /tmp/livekit.yaml
     depends_on:
       comm-svc:
         condition: service_started
