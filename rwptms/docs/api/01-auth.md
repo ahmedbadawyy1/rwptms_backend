@@ -100,20 +100,55 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 ---
 ## POST /v1/auth/invite/accept
 
+**Auth:** none (public).
+
 **Request body:** `AcceptInviteRequest`
 
 ```ts
 {
   token: string;
-  password: string;
-  firstName?: string;
-  lastName?: string;
+  password: string; // min 8 characters (gateway validation)
+  firstName: string;
+  lastName: string;
 }
 ```
 
-**Response:** `IApiResponse<{ user: User; organization: Organization }>`
+**Response:** `IApiResponse<AcceptInviteResponse>`
 
+```ts
+{
+  valid: true;
+  orgId: string;
+  email: string;
+  role: string;
+}
+```
 
+The API does **not** return JWTs here. After success, call **`POST /v1/auth/login`** with the same `email` and `password` (or redirect to your login page).
+
+---
+
+### Frontend: invitation landing page
+
+The invitation email links to your **SPA** at:
+
+`{PUBLIC_APP_URL}/invite?token=<invitation_token>`
+
+(`PUBLIC_APP_URL` is configured for **notif-svc**; local dev often falls back to `http://localhost:5173`.)
+
+| What to build | Details |
+|----------------|---------|
+| **Route** | e.g. `/invite` — must match the path used in the email (`…/invite?token=…`). |
+| **Token** | Read from the **query string**: `token` (e.g. `useSearchParams()` in React Router, `route.query.token` in Vue, etc.). Do **not** put the token in the path unless you change the email template / notif-svc. |
+| **If `token` is missing** | Show an error: “Invalid invitation link.” |
+| **Form** | Password (+ confirm), first name, last name. |
+| **Submit** | `POST /v1/auth/invite/accept` with JSON body `{ token, password, firstName, lastName }`. |
+| **On success** | Call `POST /v1/auth/login` with `{ email: data.email, password }` (use email from accept response or from your form state), then store `access_token` / `refresh_token` and redirect to the app home (or onboarding). |
+| **On error** | Show server message (e.g. expired or invalid token, validation). |
+
+**Flow summary:** Email link → open `/invite?token=…` → user sets password and name → **invite/accept** → **login** → app.
+
+---
 
 ## POST /v1/auth/mfa/setup
 

@@ -86,8 +86,16 @@ export interface ResetPasswordRequest {
 export interface AcceptInviteRequest {
   token: string;
   password: string;
-  firstName?: string;
-  lastName?: string;
+  firstName: string;
+  lastName: string;
+}
+
+/** POST /v1/auth/invite/accept — success body in `data` */
+export interface AcceptInviteResponse {
+  valid: true;
+  orgId: string;
+  email: string;
+  role: string;
 }
 
 // --- Users ---
