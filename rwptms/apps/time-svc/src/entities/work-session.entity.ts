@@ -6,7 +6,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { WorkSessionBreak } from './work-session-break.entity.js';
+import { WorkSessionBreak } from './work-session-break.entity';
 
 export const WORK_SESSION_STATUS_VALUES = [
   'active',

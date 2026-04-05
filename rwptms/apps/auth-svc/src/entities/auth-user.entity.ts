@@ -6,9 +6,9 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import type { RefreshToken } from './refresh-token.entity.js';
-import type { MfaSecret } from './mfa-secret.entity.js';
-import type { PasswordResetToken } from './password-reset-token.entity.js';
+import type { RefreshToken } from './refresh-token.entity';
+import type { MfaSecret } from './mfa-secret.entity';
+import type { PasswordResetToken } from './password-reset-token.entity';
 
 export enum AuthUserStatus {
   ACTIVE = 'active',

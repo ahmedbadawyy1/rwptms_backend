@@ -13,7 +13,7 @@ import { NATS_PATTERNS } from '@rwptms/shared';
 import { ColumnService } from './services/column.service';
 import { ProjectService } from './services/project.service';
 import { KanbanColumn, Project, ProjectMember, ProjectTeam } from './entities';
-import { ProjectStatus } from './constants/enums.js';
+import { ProjectStatus } from './constants/enums';
 
 const PROJECT_PATTERNS = {
   CREATE: 'project.create',

@@ -5,7 +5,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { ProjectStatus } from '../constants/enums.js';
+import { ProjectStatus } from '../constants/enums';
 
 @Entity('projects')
 export class Project {

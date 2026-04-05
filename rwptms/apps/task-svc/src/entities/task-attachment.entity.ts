@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   JoinColumn,
 } from 'typeorm';
-import { Task } from './task.entity.js';
+import { Task } from './task.entity';
 
 @Entity('task_attachments')
 export class TaskAttachment {

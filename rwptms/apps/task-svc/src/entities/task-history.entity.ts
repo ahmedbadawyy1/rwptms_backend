@@ -5,7 +5,7 @@ import {
   PrimaryGeneratedColumn,
   JoinColumn,
 } from 'typeorm';
-import { Task } from './task.entity.js';
+import { Task } from './task.entity';
 
 /** Append-only: never update or delete rows. */
 @Entity('task_history')

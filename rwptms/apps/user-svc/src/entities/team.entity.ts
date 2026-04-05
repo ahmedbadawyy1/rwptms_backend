@@ -7,8 +7,8 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Organization } from './organization.entity.js';
-import { User } from './user.entity.js';
+import { Organization } from './organization.entity';
+import { User } from './user.entity';
 
 @Entity('teams')
 export class Team {

@@ -9,10 +9,10 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { TaskDependency } from './task-dependency.entity.js';
-import { TaskComment } from './task-comment.entity.js';
-import { TaskAttachment } from './task-attachment.entity.js';
-import { TaskHistory } from './task-history.entity.js';
+import { TaskDependency } from './task-dependency.entity';
+import { TaskComment } from './task-comment.entity';
+import { TaskAttachment } from './task-attachment.entity';
+import { TaskHistory } from './task-history.entity';
 
 export const TASK_STATUS_VALUES = [
   'todo',

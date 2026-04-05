@@ -7,8 +7,8 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import { Project } from './project.entity.js';
-import { ProjectMemberRole } from '../constants/enums.js';
+import { Project } from './project.entity';
+import { ProjectMemberRole } from '../constants/enums';
 
 @Entity('project_members')
 @Unique(['projectId', 'userId'])

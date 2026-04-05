@@ -8,7 +8,7 @@ import {
   Unique,
   UpdateDateColumn,
 } from 'typeorm';
-import { Organization } from './organization.entity.js';
+import { Organization } from './organization.entity';
 import type { UserRole, UserStatus } from '@rwptms/shared';
 
 @Entity('users')

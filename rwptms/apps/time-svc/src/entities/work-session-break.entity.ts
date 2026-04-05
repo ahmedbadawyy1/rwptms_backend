@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   JoinColumn,
 } from 'typeorm';
-import { WorkSession } from './work-session.entity.js';
+import { WorkSession } from './work-session.entity';
 
 export const BREAK_TYPE_VALUES = ['break', 'lunch', 'other'] as const;
 export type BreakType = (typeof BREAK_TYPE_VALUES)[number];

@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import type { AppCategory } from './activity-log.entity.js';
+import type { AppCategory } from './activity-log.entity';
 
 @Entity('app_classifications')
 @Index(['organizationId', 'appName'], { unique: true })

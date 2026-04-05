@@ -2,8 +2,8 @@ import { Injectable, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
 import Redis from 'ioredis';
-import { AppClassification } from '../entities/app-classification.entity.js';
-import type { AppCategory } from '../entities/activity-log.entity.js';
+import { AppClassification } from '../entities/app-classification.entity';
+import type { AppCategory } from '../entities/activity-log.entity';
 
 const CACHE_TTL = 3600; // 1 hour
 const CACHE_KEY_PREFIX = 'appcat:';

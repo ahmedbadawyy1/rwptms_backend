@@ -8,7 +8,7 @@ import {
   JoinColumn,
   Unique,
 } from 'typeorm';
-import { Task } from './task.entity.js';
+import { Task } from './task.entity';
 
 @Entity('task_dependencies')
 @Unique(['taskId', 'dependsOnId'])

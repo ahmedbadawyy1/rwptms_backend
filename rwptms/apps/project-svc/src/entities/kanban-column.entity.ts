@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import { Project } from './project.entity.js';
+import { Project } from './project.entity';
 
 @Entity('kanban_columns')
 @Unique(['projectId', 'position'])

@@ -7,7 +7,7 @@ import {
   UpdateDateColumn,
   JoinColumn,
 } from 'typeorm';
-import { Task } from './task.entity.js';
+import { Task } from './task.entity';
 
 @Entity('task_comments')
 export class TaskComment {

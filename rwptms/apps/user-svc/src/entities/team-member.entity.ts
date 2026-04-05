@@ -7,8 +7,8 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import { Team } from './team.entity.js';
-import { User } from './user.entity.js';
+import { Team } from './team.entity';
+import { User } from './user.entity';
 
 @Entity('team_members')
 @Unique(['teamId', 'userId'])
