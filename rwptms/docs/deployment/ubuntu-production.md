@@ -245,7 +245,17 @@ Run all database migrations:
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
-**Important:** `docker compose run migrations` uses the **Docker image** (`rwptms-backend:local`), not your host files. After `git pull`, run **`docker compose --env-file .env.production -f docker-compose.prod.yml build`** (or `build migrations`) so the image includes updated `Dockerfile`, `scripts/`, and lockfile. Then run migrations.
+**Important:** `docker compose run migrations` uses the **Docker image** (`rwptms-backend:local`), not your host `git` tree. **`git pull` alone does nothing inside the container.** After every pull, rebuild before migrating:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml build migrations
+# If you suspect stale layers (migrations still look “old”):
+docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache migrations
+```
+
+**Sanity check:** when the first service runs, the log must show **`tsx ./node_modules/typeorm/cli.js`**. If you still see **`typeorm-ts-node-commonjs`**, the image was not rebuilt (or an old tag is in use)—**stop** and run **`build`** again.
+
+**Exit code 137** (`Killed`) means **SIGKILL**, usually **out-of-memory** (cgroup **`mem_limit`** or the whole host). The migration service defaults to **`mem_limit: 4g`** and **`NODE_OPTIONS=--max-old-space-size=3072`**. After switching to **`tsx`**, usage should stay well below that; if 137 persists, raise both values together or free RAM on the VM.
 
 First run can take **several minutes** (ten services × TypeORM). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, and rebuild the image after `git pull` so **`pnpm`** / **`tsx`** / lockfile match the repo. Migrations run via **`tsx`** + the TypeORM CLI (much lower memory than the old **ts-node** wrapper). `scripts/run-all-migrations.sh` still sets **`TS_NODE_TRANSPILE_ONLY=1`** for any nested **ts-node** use.
 
@@ -282,7 +292,7 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 docker container prune -f
 ```
 
-If a migration exits with **JavaScript heap out of memory**, raise **`NODE_OPTIONS`** (e.g. `--max-old-space-size=3072`) and/or **`mem_limit`** on the **`migrations`** service in **`docker-compose.prod.yml`**, rebuild, and retry.
+If a migration exits with **JavaScript heap out of memory** or **137**, raise **`NODE_OPTIONS`** and **`mem_limit`** together in **`docker-compose.prod.yml`** (defaults are already **3072** / **4g**), rebuild **`migrations`**, and retry.
 
 Check status:
 
