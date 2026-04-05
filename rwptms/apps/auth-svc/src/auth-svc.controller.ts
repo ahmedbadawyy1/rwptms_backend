@@ -15,7 +15,7 @@ import { MfaService } from './services/mfa.service';
 import { MailService } from './services/mail.service';
 import { RedisService } from './services/redis.service';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -123,57 +123,87 @@ export class AuthSvcController {
 
   @MessagePattern(NATS_PATTERNS.AUTH.REGISTER)
   async register(@Payload() payload: RegisterPayload) {
-    const { email, password, orgName, firstName, lastName, timezone } = payload;
-    const existing = await this.authUserRepo.findOne({
-      where: { email: email.toLowerCase() },
-    });
-    if (existing) {
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Email already registered',
+    try {
+      const { email, password, orgName, firstName, lastName, timezone } =
+        payload;
+      const existing = await this.authUserRepo.findOne({
+        where: { email: email.toLowerCase() },
       });
-    }
-    const passwordHash = await this.passwordService.hashPassword(password);
-    const user = await this.authUserRepo.save({
-      email: email.toLowerCase(),
-      passwordHash,
-      status: AuthUserStatus.ACTIVE,
-    });
-    this.eventClient.emit('user.registered', {
-      userId: user.id,
-      email: user.email,
-      status: user.status,
-    });
-
-    if (orgName?.trim()) {
-      const created = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
-          orgName: orgName.trim(),
-          userId: user.id,
-          email: user.email,
-          firstName: firstName?.trim(),
-          lastName: lastName?.trim(),
-          timezone: timezone?.trim() || undefined,
-        }),
-      );
-      const pair = await this.tokenService.generateTokenPair(
-        user.id,
-        created.orgId,
-        'org_admin' as UserRole,
-        undefined,
-        undefined,
-      );
-      return {
+      if (existing) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Email already registered',
+        });
+      }
+      const passwordHash = await this.passwordService.hashPassword(password);
+      const user = await this.authUserRepo.save({
+        email: email.toLowerCase(),
+        passwordHash,
+        status: AuthUserStatus.ACTIVE,
+      });
+      this.eventClient.emit('user.registered', {
         userId: user.id,
         email: user.email,
         status: user.status,
-        accessToken: pair.accessToken,
-        refreshToken: pair.refreshToken,
-        expiresIn: pair.expiresIn,
-      };
-    }
+      });
 
-    return { userId: user.id, email: user.email, status: user.status };
+      if (orgName?.trim()) {
+        const created = (await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
+            orgName: orgName.trim(),
+            userId: user.id,
+            email: user.email,
+            firstName: firstName?.trim(),
+            lastName: lastName?.trim(),
+            timezone: timezone?.trim() || undefined,
+          }),
+        )) as { orgId: string };
+        const pair = await this.tokenService.generateTokenPair(
+          user.id,
+          created.orgId,
+          'org_admin' as UserRole,
+          undefined,
+          undefined,
+        );
+        return {
+          userId: user.id,
+          email: user.email,
+          status: user.status,
+          accessToken: pair.accessToken,
+          refreshToken: pair.refreshToken,
+          expiresIn: pair.expiresIn,
+        };
+      }
+
+      return { userId: user.id, email: user.email, status: user.status };
+    } catch (e) {
+      if (e instanceof RpcException) throw e;
+      if (e instanceof QueryFailedError) {
+        const msg = e.message;
+        if (/relation .* does not exist/i.test(msg)) {
+          throw new RpcException({
+            code: 'SERVICE_UNAVAILABLE',
+            message:
+              'Database schema is missing (tables not created). Generate and run TypeORM migrations, or use a database that already has the auth/user schema.',
+          });
+        }
+        throw new RpcException({
+          code: 'INTERNAL_ERROR',
+          message:
+            process.env.NODE_ENV === 'production'
+              ? 'Database error during registration'
+              : msg,
+        });
+      }
+      if (e instanceof Error && /relation .* does not exist/i.test(e.message)) {
+        throw new RpcException({
+          code: 'SERVICE_UNAVAILABLE',
+          message:
+            'Database schema is missing (tables not created). Generate and run TypeORM migrations for the user service, or provision the schema.',
+        });
+      }
+      throw e;
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.AUTH.LOGIN)

@@ -42,8 +42,56 @@ export class AuthController {
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
   ) {}
 
-  /** NATS client errors often nest the RpcException payload under `error` or `response`. */
+  /**
+   * NATS / Nest client errors nest payloads under `error`, `response`, `err`, or RpcException#getError().
+   * Prefer the innermost object that defines both `code` and `message`.
+   */
   private mapAuthClientError(err: unknown): { code: string; message: string } {
+    const stringifyMsg = (m: unknown): string | undefined => {
+      if (typeof m === 'string' && m.trim()) return m;
+      if (Array.isArray(m)) return m.map(String).join('; ');
+      return undefined;
+    };
+
+    const walk = (
+      o: unknown,
+      depth: number,
+    ): { code: string; message: string } | null => {
+      if (depth > 12 || !o || typeof o !== 'object') return null;
+      const r = o as Record<string, unknown>;
+      const child = r.error ?? r.response ?? r.err ?? r.data;
+      if (child && child !== o) {
+        const inner = walk(child, depth + 1);
+        if (inner) return inner;
+      }
+      const msg = stringifyMsg(r.message);
+      const code = typeof r.code === 'string' ? r.code : undefined;
+      if (msg && code) return { code, message: msg };
+      return null;
+    };
+
+    if (err instanceof RpcException) {
+      const payload = err.getError();
+      if (typeof payload === 'string') {
+        return { code: 'INTERNAL_ERROR', message: payload };
+      }
+      if (payload && typeof payload === 'object') {
+        const nested = walk(payload, 0);
+        if (nested) return nested;
+        const p = payload as Record<string, unknown>;
+        const msg = stringifyMsg(p.message);
+        if (msg) {
+          return {
+            code: (p.code as string) ?? 'INTERNAL_ERROR',
+            message: msg,
+          };
+        }
+      }
+    }
+
+    const fromWalk = walk(err, 0);
+    if (fromWalk) return fromWalk;
+
     if (!err || typeof err !== 'object') {
       return {
         code: 'INTERNAL_ERROR',
@@ -52,23 +100,12 @@ export class AuthController {
       };
     }
     const e = err as Record<string, unknown>;
-    const nested =
-      (e.error as Record<string, unknown> | undefined) ??
-      (e.response as Record<string, unknown> | undefined);
-    if (nested && typeof nested === 'object') {
-      const code = nested.code as string | undefined;
-      const message = nested.message as string | undefined;
-      if (typeof message === 'string')
-        return { code: code ?? 'INTERNAL_ERROR', message };
-    }
-    const code = e.code as string | undefined;
-    const message = e.message as string | undefined;
-    if (typeof message === 'string')
-      return { code: code ?? 'INTERNAL_ERROR', message };
+    const fallback = stringifyMsg(e.message);
     return {
-      code: 'INTERNAL_ERROR',
+      code: (e.code as string) ?? 'INTERNAL_ERROR',
       message:
-        err instanceof Error ? err.message : 'An unexpected error occurred',
+        fallback ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred'),
     };
   }
 
