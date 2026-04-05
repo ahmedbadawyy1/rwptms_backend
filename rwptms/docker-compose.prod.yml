@@ -420,8 +420,8 @@ services:
     command: ["nice", "-n", "15", "pnpm", "migrate:all"]
     environment:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-      TS_NODE_TRANSPILE_ONLY: "1"
-      # tsx + TypeORM; keep heap below mem_limit so native/rss + V8 does not trigger OOM (exit 137)
+      # Do not set TS_NODE_TRANSPILE_ONLY: migrations need full ts-node compile (emitDecoratorMetadata).
+      # ts-node + TypeORM; keep heap below mem_limit so native/rss + V8 does not trigger OOM (exit 137)
       NODE_OPTIONS: "--max-old-space-size=3072"
     # Cap migration RSS without killing ts-node/tsx spikes (137 = OOM; rebuild image if log still shows typeorm-ts-node-commonjs).
     mem_limit: 4g

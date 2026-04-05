@@ -253,17 +253,17 @@ docker compose --env-file .env.production -f docker-compose.prod.yml build migra
 docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache migrations
 ```
 
-**Sanity check:** when the first service runs, the log must show **`tsx ./node_modules/typeorm/cli.js`**. If you still see **`typeorm-ts-node-commonjs`**, the image was not rebuilt (or an old tag is in use)—**stop** and run **`build`** again.
+**Sanity check:** when the first service runs, the log must show **`bash ./scripts/typeorm-cli.sh`** (which runs **ts-node** with **`tsconfig.typeorm.json`** so TypeORM can read **`@Column()`** metadata). If you still see **`tsx`** or **`typeorm-ts-node-commonjs`** in the printed command, the image was not rebuilt—**stop** and run **`build`** again.
 
-**Exit code 137** (`Killed`) means **SIGKILL**, usually **out-of-memory** (cgroup **`mem_limit`** or the whole host). The migration service defaults to **`mem_limit: 4g`** and **`NODE_OPTIONS=--max-old-space-size=3072`**. After switching to **`tsx`**, usage should stay well below that; if 137 persists, raise both values together or free RAM on the VM.
+**Exit code 137** (`Killed`) means **SIGKILL**, usually **out-of-memory** (cgroup **`mem_limit`** or the whole host). The migration service defaults to **`mem_limit: 4g`** and **`NODE_OPTIONS=--max-old-space-size=3072`**. **ts-node** uses more RAM than **tsx** but is required for decorator metadata; if 137 persists, raise both values together or free RAM on the VM.
 
-First run can take **several minutes** (ten services × TypeORM). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, and rebuild the image after `git pull` so **`pnpm`** / **`tsx`** / lockfile match the repo. Migrations run via **`tsx`** + the TypeORM CLI (much lower memory than the old **ts-node** wrapper). `scripts/run-all-migrations.sh` still sets **`TS_NODE_TRANSPILE_ONLY=1`** for any nested **ts-node** use.
+First run can take **several minutes** (ten services × TypeORM + **ts-node** compile). **Not** 30+ minutes — if it hangs that long, press **Ctrl+C**, ensure **`AUTH_DB_URL`** / other `*_DB_URL` values use Docker hostnames (`postgres-auth`, …) not `localhost`, and rebuild the image after `git pull` so **`pnpm`**, **`scripts/typeorm-cli.sh`**, **`tsconfig.typeorm.json`**, and the lockfile match the repo. Do **not** set **`TS_NODE_TRANSPILE_ONLY=1`** for migrations: TypeORM needs **`emitDecoratorMetadata`** from a full TypeScript compile.
 
 If Corepack asks `? Do you want to continue? [Y/n]`, type **`y`** or use an updated `docker-compose.prod.yml` where the **`migrations`** service sets **`COREPACK_ENABLE_DOWNLOAD_PROMPT=0`** (non-interactive).
 
 ### Migrations without freezing the VM
 
-The **`migrations`** service is capped (**`mem_limit` / `cpus`**) and runs **`nice`** so a long **`migrate:all`** is less likely to starve Postgres or your app containers. Rebuild the image after **`git pull`** so **`tsx`** and the lockfile are inside the image.
+The **`migrations`** service is capped (**`mem_limit` / `cpus`**) and runs **`nice`** so a long **`migrate:all`** is less likely to starve Postgres or your app containers. Rebuild the image after **`git pull`** so **`typeorm-cli.sh`**, **`tsconfig.typeorm.json`**, and the lockfile are inside the image.
 
 **If the server becomes unresponsive during migrations:** press **Ctrl+C** in that terminal, wait for the one-off container to exit, then either run **one database at a time** (see below) or temporarily stop heavy app containers, run migrations, and start them again:
 

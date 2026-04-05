@@ -2,8 +2,7 @@
 
 set -euo pipefail
 
-# Migration scripts use `tsx` + TypeORM CLI (see package.json). Kept for any nested ts-node use.
-export TS_NODE_TRANSPILE_ONLY=1
+# Migrations use `bash ./scripts/typeorm-cli.sh` → ts-node with emitDecoratorMetadata (see tsconfig.typeorm.json).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"

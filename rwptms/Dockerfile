@@ -11,7 +11,7 @@ WORKDIR /app
 FROM base AS deps
 
 COPY package.json pnpm-lock.yaml nest-cli.json ./
-COPY tsconfig.json tsconfig.build.json tsconfig.runtime.json ./
+COPY tsconfig.json tsconfig.build.json tsconfig.runtime.json tsconfig.typeorm.json ./
 COPY apps ./apps
 COPY libs ./libs
 COPY scripts ./scripts
@@ -42,6 +42,7 @@ COPY --from=deps /app/nest-cli.json ./nest-cli.json
 COPY --from=deps /app/tsconfig.json ./tsconfig.json
 COPY --from=deps /app/tsconfig.build.json ./tsconfig.build.json
 COPY --from=deps /app/tsconfig.runtime.json ./tsconfig.runtime.json
+COPY --from=deps /app/tsconfig.typeorm.json ./tsconfig.typeorm.json
 COPY --from=deps /app/apps ./apps
 COPY --from=deps /app/libs ./libs
 COPY --from=deps /app/scripts ./scripts
