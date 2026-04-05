@@ -107,7 +107,7 @@ describe('AuthSvcController', () => {
       generateTokenPair: jest.fn().mockResolvedValue({
         accessToken: 'at',
         refreshToken: 'rt',
-        expiresIn: 900,
+        expiresIn: 2 * 24 * 60 * 60,
       }),
       generateMfaToken: jest.fn().mockReturnValue('mfa-token'),
       verifyAccessToken: jest.fn(),

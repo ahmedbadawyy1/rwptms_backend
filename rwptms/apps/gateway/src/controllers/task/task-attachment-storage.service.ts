@@ -13,6 +13,8 @@ import type { Readable } from 'stream';
 import { resolveS3Config } from '@rwptms/shared';
 
 const UPLOAD_PREFIX = 'uploads/task-attachments/';
+/** Chat message files (images, PDF, Office, etc.) — same bucket as task attachments. */
+export const CHAT_ATTACHMENT_PREFIX = 'uploads/chat-attachments/';
 
 @Injectable()
 export class TaskAttachmentStorageService {
@@ -40,6 +42,19 @@ export class TaskAttachmentStorageService {
   /** True if this storagePath is stored in MinIO (new uploads). */
   static isMinioPath(storagePath: string): boolean {
     return storagePath.startsWith(UPLOAD_PREFIX);
+  }
+
+  /** Chat attachments uploaded via POST /v1/channels/:id/messages/upload */
+  static isChatAttachmentPath(storagePath: string): boolean {
+    return storagePath.startsWith(CHAT_ATTACHMENT_PREFIX);
+  }
+
+  /** Stream from S3/MinIO (task or chat prefix). */
+  static isObjectStoragePath(storagePath: string): boolean {
+    return (
+      TaskAttachmentStorageService.isMinioPath(storagePath) ||
+      TaskAttachmentStorageService.isChatAttachmentPath(storagePath)
+    );
   }
 
   private async ensureBucket(): Promise<void> {

@@ -405,6 +405,68 @@ export interface UpdatePolicyRequest {
   employeesCanViewOwn?: boolean;
 }
 
+// --- Communication / chat (see docs/api/26-communication-frontend-integration.md §4.1–4.2) ---
+export interface ChatMessageAttachment {
+  id: string;
+  messageId: string;
+  fileName: string;
+  fileSize: number | null;
+  fileType: string | null;
+  /** Internal path; use download endpoint for clients */
+  storagePath: string | null;
+  thumbnail: string | null;
+  createdAt: string;
+}
+
+/** Message row from comm-svc; list endpoints wrap in IApiResponse.data */
+export interface ChatMessage {
+  id: string;
+  channelId: string;
+  userId: string;
+  organizationId: string;
+  content: string | null;
+  contentType: 'text' | 'system' | 'file';
+  /** null = root message in channel feed; set for replies */
+  parentId: string | null;
+  isEdited: boolean;
+  isDeleted: boolean;
+  /** emoji -> user ids who reacted */
+  reactions: Record<string, string[]>;
+  mentions: string[] | null;
+  isPinned: boolean;
+  createdAt: string;
+  editedAt: string | null;
+  /** Present on list/replies/send/upload responses when the message has files */
+  attachments?: ChatMessageAttachment[];
+}
+
+/** POST /v1/channels/:channelId/messages */
+export interface SendChannelMessageRequest {
+  content?: string;
+  /** Top-level message id in this channel (reply only). Must not be another reply’s id. */
+  parentId?: string;
+  mentions?: string[];
+}
+
+/** POST /v1/messages/:messageId/reactions */
+export interface ToggleMessageReactionRequest {
+  emoji: string;
+}
+
+/** data for POST /v1/messages/:id/reactions */
+export interface MessageReactionsResponse {
+  reactions: Record<string, string[]>;
+}
+
+/** data for GET /v1/channels/:id/messages */
+export interface ChannelMessagesPage {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+}
+
+/** data for GET /v1/messages/:parentMessageId/replies */
+export type MessageThreadRepliesResponse = ChatMessage[];
+
 // --- Super Admin ---
 export interface UpdateOrgPlanRequest {
   plan?: string;

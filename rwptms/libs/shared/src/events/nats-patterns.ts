@@ -207,7 +207,11 @@ export const NATS_PATTERNS = {
     MESSAGE_PIN: 'comm.message.pin',
     MESSAGE_SEARCH: 'comm.message.search',
     MESSAGE_UPLOAD: 'comm.message.upload',
+    /** Attachment row for download (channel membership checked). */
+    MESSAGE_GET_ATTACHMENT: 'comm.message.get_attachment',
     MESSAGE_GET_PINNED: 'comm.message.get_pinned',
+    /** List replies for a top-level message (thread). */
+    MESSAGE_THREAD_REPLIES: 'comm.message.thread_replies',
     VOICE_CREATE_ROOM: 'comm.voice.create_room',
     VOICE_JOIN: 'comm.voice.join',
     VOICE_LEAVE: 'comm.voice.leave',

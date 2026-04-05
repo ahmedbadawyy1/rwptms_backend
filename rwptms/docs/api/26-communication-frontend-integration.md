@@ -99,13 +99,116 @@ For `#announcements`:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/channels/:id/messages` | Cursor-based history |
-| `POST` | `/v1/channels/:id/messages` | Send message |
+| `GET` | `/v1/channels/:id/messages` | Cursor-based history (**top-level messages only**; no thread replies) |
+| `POST` | `/v1/channels/:id/messages` | Send message (optional **`parentId`** for a reply — see §4.1) |
+| `GET` | `/v1/messages/:parentMessageId/replies` | Load all replies in a thread |
 | `PUT` | `/v1/messages/:id` | Edit own message |
 | `DELETE` | `/v1/messages/:id` | Delete own message (or manager) |
-| `POST` | `/v1/messages/:id/reactions` | Toggle reaction |
+| `POST` | `/v1/messages/:id/reactions` | Toggle emoji reaction |
 | `POST` | `/v1/messages/:id/pin` | Pin message (manager+) |
 | `GET` | `/v1/messages/search?q=...&channelId?=...` | Search messages |
+| `POST` | `/v1/channels/:id/messages/upload` | Upload a file and post as a message (**multipart** — see §4.2) |
+| `GET` | `/v1/messages/:messageId/attachments/:attachmentId/download` | Download a chat attachment (member of channel) |
+
+### Chat attachments (images, PDF, Office, markdown, etc.)
+
+**Upload (create message with file)**
+
+| Action | Method | Path | Body |
+|---|---|---|---|
+| Attach a file | `POST` | `/v1/channels/{channelId}/messages/upload` | `multipart/form-data`: field **`file`** = binary file; optional field **`parentId`** = UUID of root message if this is a **thread reply** with an attachment |
+
+- **Auth:** `Authorization: Bearer <access_token>` (same as other chat calls).
+- **Storage:** Files go to the same S3/MinIO bucket as task attachments (`MINIO_*` / `S3_*` on the gateway). Path prefix: `uploads/chat-attachments/{orgId}/{channelId}/…`.
+- **Types:** The API does **not** whitelist MIME types — you can send images, PDF, `.docx`, `.xlsx`, `.md`, etc. Enforce size/type in the UI if you need limits (e.g. max 25 MB) before uploading.
+- **Response `data`:** The created **message** plus **`attachments`** array (usually one row with `fileName`, `fileType`, `id`). `content` is often `null` for file-only posts; `contentType` is `"file"`.
+
+**Frontend (browser)**
+
+1. Use `<input type="file" />` or drag-and-drop; keep a `File` reference.
+2. Build `FormData`, append the file as **`file`** (must match the field name the server expects):
+
+   ```ts
+   const form = new FormData();
+   form.append('file', file, file.name);
+   if (replyToRootMessageId) form.append('parentId', replyToRootMessageId);
+   await fetch(`${API_BASE}/v1/channels/${channelId}/messages/upload`, {
+     method: 'POST',
+     headers: { Authorization: `Bearer ${accessToken}` },
+     body: form, // do not set Content-Type — browser sets boundary
+   });
+   ```
+
+3. On success, append `data` to the message list (or rely on **`message:new`** Socket.IO if wired).
+4. **Listing history:** `GET /v1/channels/:id/messages` and `GET /v1/messages/:id/replies` now include an **`attachments`** array on each message when present — use it to render chips, icons, or thumbnails.
+
+**Download (open or save)**
+
+| Action | Method | Path |
+|---|---|---|
+| Download file | `GET` | `/v1/messages/{messageId}/attachments/{attachmentId}/download` |
+
+- Use the **`messageId`** and **`attachmentId`** from the message payload (or attachment row). Returns the raw file stream with `Content-Disposition: attachment` and `Content-Type` when known.
+- **Frontend:** `window.open(urlWithBearer)` does not send the header — use `fetch` with `Authorization`, then `blob()` and an object URL, or a short-lived signed URL if you add one later.
+
+Example pattern:
+
+```ts
+const res = await fetch(
+  `${API_BASE}/v1/messages/${messageId}/attachments/${attachmentId}/download`,
+  { headers: { Authorization: `Bearer ${accessToken}` } },
+);
+const blob = await res.blob();
+const url = URL.createObjectURL(blob);
+window.open(url); // or <a download href={url}>
+```
+
+### Threads, replies, and emoji reactions (frontend)
+
+**Model**
+
+- **`GET /v1/channels/:channelId/messages`** returns only **root** messages (`parentId` is null). Each row may still carry `reactions` and other fields.
+- A **reply** is a message with **`parentId`** set to the **root** message’s `id` (same channel). The API allows **one level** of threading: do not set `parentId` to another reply’s id.
+- **`reactions`** on a message is `Record<string, string[]>`: keys are emoji strings (e.g. `"👍"`), values are lists of **`userId`** who added that emoji. The same user can appear under multiple emojis.
+
+**Reply — create**
+
+| Action | Method | Path | JSON body |
+|---|---|---|---|
+| Send a reply | `POST` | `/v1/channels/{channelId}/messages` | `{ "content": "...", "parentId": "<root-message-uuid>" }` |
+
+- `content` can be omitted only if you send attachments via the upload flow elsewhere; for plain text replies, send `content`.
+- On success, `data` is the created **`Message`** (includes `parentId`). Merge it into local state: either append to the thread list for that `parentId`, or refetch **`GET /v1/messages/:parentMessageId/replies`**.
+- Errors: **`INVALID_INPUT`** if `parentId` is wrong channel, missing, deleted, or points to another reply (not a root message).
+
+**Emoji — toggle**
+
+| Action | Method | Path | JSON body |
+|---|---|---|---|
+| React / remove own reaction | `POST` | `/v1/messages/{messageId}/reactions` | `{ "emoji": "👍" }` |
+
+- **Toggle behavior:** first `POST` adds the current user under that emoji; a second `POST` with the same emoji **removes** them. Empty emoji arrays are omitted from `reactions` server-side.
+- Response `data`: `{ "reactions": { "👍": ["userId1", ...], ... } }` — replace the message’s `reactions` in your store with this object.
+- Realtime: listen for **`message:reaction`** on Socket.IO (see §6) and patch the same field when events arrive.
+
+**Thread — load**
+
+| Action | Method | Path |
+|---|---|---|
+| Load thread | `GET` | `/v1/messages/{parentMessageId}/replies` |
+
+- `parentMessageId` is the **root** message id (the one shown in the main channel feed).
+- Response `data`: **`Message[]`**, ordered oldest → newest (ASC). Use this when the user expands a thread or opens a thread view.
+- If the user is not a member of the channel, the API returns **`FORBIDDEN`**.
+
+**Suggested UI patterns (React or any SPA)**
+
+1. **Channel feed** — Map `GET .../messages` to a list of root messages. Optionally show a “N replies” badge if you track reply counts (backend does not expose count on the root row today; you can derive from thread fetch or extend later).
+2. **Expand thread** — On “View thread”, call **`GET /v1/messages/:rootId/replies`** and render below the root or in a side panel.
+3. **Reply composer** — Set local state `replyToMessageId = rootMessage.id` and send `POST .../messages` with `{ content, parentId: replyToMessageId }`, then clear `replyToMessageId`.
+4. **Reactions row** — For each emoji key, show the emoji and `users.length`; highlight if `currentUserId` is in the array. On click, `POST .../reactions` and apply optimistic updates, reconciling with the response or `message:reaction` event.
+
+TypeScript shapes for these payloads are in **[frontend-types.ts](./frontend-types.ts)** (`ChatMessage`, `SendChannelMessageRequest`, etc.).
 
 ### Voice / Livekit
 

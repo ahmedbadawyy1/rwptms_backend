@@ -217,6 +217,11 @@ export class CommSvcController {
     );
   }
 
+  @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_THREAD_REPLIES)
+  async messageThreadReplies(@Payload() payload: { userId: string; messageId: string }) {
+    return this.messageService.getThreadReplies(payload.messageId, payload.userId);
+  }
+
   @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_EDIT)
   async messageEdit(
     @Payload() payload: { userId: string; id: string; content: string },
@@ -268,12 +273,15 @@ export class CommSvcController {
       fileType?: string;
       storagePath: string;
       thumbnail?: string;
+      /** Reply thread: root message id in this channel (optional). */
+      parentId?: string;
     },
   ) {
     return this.messageService.sendMessage({
       channelId: payload.channelId,
       userId: payload.userId,
       organizationId: payload.orgId,
+      parentId: payload.parentId,
       attachments: [
         {
           fileName: payload.fileName,
@@ -284,6 +292,17 @@ export class CommSvcController {
         },
       ],
     });
+  }
+
+  @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_GET_ATTACHMENT)
+  async messageGetAttachment(
+    @Payload() payload: { userId: string; messageId: string; attachmentId: string },
+  ) {
+    return this.messageService.getAttachmentForDownload(
+      payload.attachmentId,
+      payload.messageId,
+      payload.userId,
+    );
   }
 
   // ─── Voice MessagePatterns ────────────────────────────────────────────────

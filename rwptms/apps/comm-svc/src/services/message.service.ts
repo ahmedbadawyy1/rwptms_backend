@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { Message } from '../entities/message.entity';
@@ -38,7 +38,9 @@ export class MessageService {
     private readonly eventClient: ClientProxy,
   ) {}
 
-  async sendMessage(dto: SendMessageDto): Promise<Message> {
+  async sendMessage(
+    dto: SendMessageDto,
+  ): Promise<Message & { attachments: MessageAttachment[] }> {
     if (!dto.content && (!dto.attachments || dto.attachments.length === 0)) {
       throw new RpcException({ code: 'INVALID_INPUT', message: 'Message must have content or attachments' });
     }
@@ -48,6 +50,16 @@ export class MessageService {
     });
     if (!member) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
+    }
+
+    if (dto.parentId) {
+      const parent = await this.messageRepo.findOne({ where: { id: dto.parentId } });
+      if (!parent || parent.channelId !== dto.channelId || parent.isDeleted) {
+        throw new RpcException({ code: 'INVALID_INPUT', message: 'Invalid parent message' });
+      }
+      if (parent.parentId) {
+        throw new RpcException({ code: 'INVALID_INPUT', message: 'Can only reply to a top-level message' });
+      }
     }
 
     const message = await this.messageRepo.save(
@@ -71,8 +83,14 @@ export class MessageService {
       }
     }
 
+    const attachments = await this.attachmentRepo.find({
+      where: { messageId: message.id },
+      order: { createdAt: 'ASC' },
+    });
+    const messagePayload = { ...message, attachments };
+
     this.eventClient.emit('comm.message.sent', {
-      message,
+      message: messagePayload,
       channelId: dto.channelId,
       organizationId: dto.organizationId,
     });
@@ -80,7 +98,7 @@ export class MessageService {
     if (dto.mentions?.length) {
       for (const mentionedUserId of dto.mentions) {
         this.eventClient.emit('comm.mention.created', {
-          message,
+          message: messagePayload,
           channelId: dto.channelId,
           toUserId: mentionedUserId,
           fromUserId: dto.userId,
@@ -88,7 +106,7 @@ export class MessageService {
       }
     }
 
-    return message;
+    return messagePayload;
   }
 
   async listMessages(
@@ -96,7 +114,10 @@ export class MessageService {
     userId: string,
     cursor?: string,
     limit = 50,
-  ): Promise<{ messages: Message[]; nextCursor: string | null }> {
+  ): Promise<{
+    messages: Array<Message & { attachments: MessageAttachment[] }>;
+    nextCursor: string | null;
+  }> {
     const member = await this.memberRepo.findOne({ where: { channelId, userId } });
     if (!member) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
@@ -119,10 +140,16 @@ export class MessageService {
     const messages = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? messages[messages.length - 1].createdAt.toISOString() : null;
 
-    return { messages: messages.reverse(), nextCursor };
+    return {
+      messages: await this.attachAttachments(messages.reverse()),
+      nextCursor,
+    };
   }
 
-  async getThreadReplies(parentId: string, userId: string): Promise<Message[]> {
+  async getThreadReplies(
+    parentId: string,
+    userId: string,
+  ): Promise<Array<Message & { attachments: MessageAttachment[] }>> {
     const parent = await this.messageRepo.findOne({ where: { id: parentId } });
     if (!parent) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Message not found' });
@@ -133,10 +160,29 @@ export class MessageService {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
     }
 
-    return this.messageRepo.find({
+    const replies = await this.messageRepo.find({
       where: { parentId, isDeleted: false },
       order: { createdAt: 'ASC' },
     });
+    return this.attachAttachments(replies);
+  }
+
+  private async attachAttachments(
+    messages: Message[],
+  ): Promise<Array<Message & { attachments: MessageAttachment[] }>> {
+    if (!messages.length) return [];
+    const ids = messages.map((m) => m.id);
+    const all = await this.attachmentRepo.find({
+      where: { messageId: In(ids) },
+      order: { createdAt: 'ASC' },
+    });
+    const by = new Map<string, MessageAttachment[]>();
+    for (const a of all) {
+      const list = by.get(a.messageId) ?? [];
+      list.push(a);
+      by.set(a.messageId, list);
+    }
+    return messages.map((m) => ({ ...m, attachments: by.get(m.id) ?? [] }));
   }
 
   async editMessage(id: string, userId: string, content: string): Promise<Message> {
@@ -190,6 +236,13 @@ export class MessageService {
     const message = await this.messageRepo.findOne({ where: { id: messageId } });
     if (!message) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Message not found' });
+    }
+
+    const member = await this.memberRepo.findOne({
+      where: { channelId: message.channelId, userId },
+    });
+    if (!member) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
     }
 
     const reactions = { ...(message.reactions ?? {}) };
@@ -259,5 +312,29 @@ export class MessageService {
 
   async getAttachments(messageId: string): Promise<MessageAttachment[]> {
     return this.attachmentRepo.find({ where: { messageId } });
+  }
+
+  async getAttachmentForDownload(
+    attachmentId: string,
+    messageId: string,
+    userId: string,
+  ): Promise<MessageAttachment> {
+    const att = await this.attachmentRepo.findOne({
+      where: { id: attachmentId, messageId },
+    });
+    if (!att?.storagePath) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Attachment not found' });
+    }
+    const message = await this.messageRepo.findOne({ where: { id: messageId } });
+    if (!message) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Message not found' });
+    }
+    const member = await this.memberRepo.findOne({
+      where: { channelId: message.channelId, userId },
+    });
+    if (!member) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
+    }
+    return att;
   }
 }

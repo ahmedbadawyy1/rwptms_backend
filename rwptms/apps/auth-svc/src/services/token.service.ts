@@ -11,7 +11,8 @@ import { RefreshToken } from '../entities/refresh-token.entity';
 import { RedisService } from './redis.service';
 import type { UserRole } from '@rwptms/shared';
 
-const ACCESS_TTL_SEC = 15 * 60;
+/** Access JWT lifetime (refresh token remains 7 days). */
+const ACCESS_TTL_SEC = 2 * 24 * 60 * 60;
 const REFRESH_TTL_SEC = 7 * 24 * 60 * 60;
 const BLACKLIST_PREFIX = 'blacklist:';
 const USER_JTIS_KEY = (userId: string) => `user:${userId}:jtis`;

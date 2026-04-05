@@ -264,14 +264,16 @@ All communication API calls go through the existing API Gateway and are routed t
 
 | NATS Pattern | Called By | Returns |
 |---|---|---|
-| `comm.message.send` | `POST /channels/:id/messages` | `Message` |
-| `comm.message.list` | `GET /channels/:id/messages` | `Message[]` paginated |
+| `comm.message.send` | `POST /channels/:id/messages` | `Message` + `attachments` |
+| `comm.message.list` | `GET /channels/:id/messages` | `Message[]` paginated + `attachments` per row |
+| `comm.message.thread_replies` | `GET /messages/:id/replies` | `Message[]` (thread, ASC) + `attachments` |
+| `comm.message.upload` | `POST /channels/:id/messages/upload` | `Message` + `attachments` |
+| `comm.message.get_attachment` | `GET /messages/:mid/attachments/:aid/download` | stream |
 | `comm.message.edit` | `PUT /messages/:id` | Updated `Message` |
 | `comm.message.delete` | `DELETE /messages/:id` | `{ success: true }` |
 | `comm.message.react` | `POST /messages/:id/reactions` | Updated `reactions {}` |
 | `comm.message.pin` | `POST /messages/:id/pin` | `{ pinned: true }` |
 | `comm.message.search` | `GET /messages/search?q=` | `Message[]` matching |
-| `comm.message.upload` | `POST /messages/upload` | Attachment URL |
 
 ### 4.3 Voice Rooms
 
@@ -457,9 +459,11 @@ All endpoints are prefixed with `/api/v1/` and pass through the existing API Gat
 
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
-| `GET` | `/channels/:id/messages` | Get messages (paginated, cursor-based) | JWT (member) |
-| `POST` | `/channels/:id/messages` | Send a message | JWT (member) |
-| `POST` | `/channels/:id/messages/upload` | Send file/image attachment | JWT (member) |
+| `GET` | `/channels/:id/messages` | Get messages (paginated, cursor-based; top-level only) | JWT (member) |
+| `POST` | `/channels/:id/messages` | Send a message (optional `parentId` = root message id for a reply) | JWT (member) |
+| `GET` | `/messages/:id/replies` | List replies for a thread (parent must be top-level) | JWT (member) |
+| `POST` | `/channels/:id/messages/upload` | Upload file(s) as multipart (`file`, optional `parentId`) — see comm frontend doc §4.2 | JWT (member) |
+| `GET` | `/messages/:messageId/attachments/:attachmentId/download` | Download chat attachment | JWT (member) |
 | `PUT` | `/messages/:id` | Edit own message | JWT (author) |
 | `DELETE` | `/messages/:id` | Delete own message (or manager) | JWT |
 | `POST` | `/messages/:id/reactions` | Add/remove emoji reaction | JWT |

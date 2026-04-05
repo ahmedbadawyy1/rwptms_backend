@@ -1,18 +1,32 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   Post,
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { UploadedFile } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
+import { createReadStream, existsSync } from 'fs';
+import { join } from 'path';
+import { v4 as uuidv4 } from 'uuid';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiOperation,
   ApiResponse,
   ApiTags,
@@ -24,6 +38,10 @@ import { CurrentUser } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import {
+  CHAT_ATTACHMENT_PREFIX,
+  TaskAttachmentStorageService,
+} from '../task/task-attachment-storage.service';
 
 @ApiTags('Communication — Messages')
 @ApiBearerAuth('access-token')
@@ -32,6 +50,8 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 export class MessageController {
   constructor(
     @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
+    private readonly attachmentStorage: TaskAttachmentStorageService,
+    private readonly config: ConfigService,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -74,6 +94,146 @@ export class MessageController {
         orgId: user.orgId,
         channelId: id,
         ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('channels/:id/messages/upload')
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary', description: 'Any allowed file (image, PDF, Office, markdown, etc.)' },
+        parentId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Optional — root message id if this upload is a thread reply',
+        },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({
+    summary: 'Upload a file and post it as a chat message (multipart)',
+    description:
+      'Stores the file in object storage and creates a message with a single attachment. Same auth as sending a message.',
+  })
+  @ApiResponse({ status: 201 })
+  async uploadMessageFile(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') channelId: string,
+    @Body() body: { parentId?: string },
+    @UploadedFile()
+    file: {
+      buffer?: Buffer;
+      originalname?: string;
+      mimetype?: string;
+      size?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException(
+        'File is required. Use multipart/form-data with field name "file".',
+      );
+    }
+    const safeName = (file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filename = `${uuidv4()}-${safeName}`;
+    const storagePath = `${CHAT_ATTACHMENT_PREFIX}${user.orgId}/${channelId}/${filename}`;
+
+    await this.attachmentStorage.upload(
+      file.buffer,
+      storagePath,
+      file.mimetype ?? undefined,
+    );
+
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_UPLOAD, {
+        userId: user.userId,
+        orgId: user.orgId,
+        channelId,
+        fileName: file.originalname || 'file',
+        fileSize: file.size,
+        fileType: file.mimetype ?? undefined,
+        storagePath,
+        parentId: body.parentId?.trim() || undefined,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('messages/:messageId/attachments/:attachmentId/download')
+  @ApiOperation({ summary: 'Download a chat message attachment (member of channel)' })
+  @ApiResponse({ status: 200, description: 'File stream' })
+  @ApiResponse({ status: 404, description: 'Not found' })
+  async downloadMessageAttachment(
+    @CurrentUser() user: IAuthUser,
+    @Param('messageId') messageId: string,
+    @Param('attachmentId') attachmentId: string,
+    @Res() res: Response,
+  ) {
+    const attachment = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_GET_ATTACHMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        messageId,
+        attachmentId,
+      }),
+    );
+    const raw = String(attachment.fileName ?? 'download').trim();
+    const safeAscii =
+      raw
+        .replace(/[^\x20-\x7e]/g, '_')
+        .replace(/["\\]/g, '_')
+        .replace(/^\.+/, '') || 'download';
+    res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"`);
+    if (attachment.fileType) {
+      res.setHeader('Content-Type', attachment.fileType);
+    }
+
+    if (TaskAttachmentStorageService.isObjectStoragePath(attachment.storagePath)) {
+      const stream = await this.attachmentStorage.getStream(attachment.storagePath);
+      if (!stream) {
+        res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'File not found in storage' },
+        });
+        return;
+      }
+      stream.pipe(res);
+      return;
+    }
+
+    const uploadDir =
+      this.config.get<string>('UPLOAD_DIR') ?? join(process.cwd(), 'uploads');
+    const absolutePath = join(uploadDir, attachment.storagePath);
+    if (!existsSync(absolutePath)) {
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'File not found on server' },
+      });
+      return;
+    }
+    createReadStream(absolutePath).pipe(res);
+  }
+
+  @Get('messages/:id/replies')
+  @ApiOperation({ summary: 'List replies in a message thread (parent must be top-level)' })
+  @ApiResponse({ status: 200 })
+  async threadReplies(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_THREAD_REPLIES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        messageId: id,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
