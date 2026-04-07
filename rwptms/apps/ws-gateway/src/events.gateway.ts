@@ -177,6 +177,39 @@ export class EventsGateway
       });
     });
 
+    // ─── Screen sharing (Socket.io signalling — no media passes through here) ───
+    client.on(
+      'screen-share:start',
+      (data: { roomId: string; channelId: string }) => {
+        if (!data?.roomId || !data?.channelId) return;
+        // Broadcast immediately to channel for low-latency UI update
+        this.server
+          .to(`channel:${data.channelId}`)
+          .emit('voice:screen_share_started', { userId, roomId: data.roomId });
+        // Persist state to DB via comm-svc
+        this.commClient.emit(NATS_PATTERNS.COMM.VOICE_SCREEN_SHARE_UPDATE, {
+          userId,
+          roomId: data.roomId,
+          isSharing: true,
+        });
+      },
+    );
+
+    client.on(
+      'screen-share:stop',
+      (data: { roomId: string; channelId: string }) => {
+        if (!data?.roomId || !data?.channelId) return;
+        this.server
+          .to(`channel:${data.channelId}`)
+          .emit('voice:screen_share_stopped', { userId, roomId: data.roomId });
+        this.commClient.emit(NATS_PATTERNS.COMM.VOICE_SCREEN_SHARE_UPDATE, {
+          userId,
+          roomId: data.roomId,
+          isSharing: false,
+        });
+      },
+    );
+
     client.on('pong', () => {
       const timeout = this.pendingPings.get(client.id);
       if (timeout) {

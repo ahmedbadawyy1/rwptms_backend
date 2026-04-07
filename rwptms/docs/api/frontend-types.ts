@@ -413,6 +413,13 @@ export interface UpdatePolicyRequest {
   employeesCanViewOwn?: boolean;
 }
 
+// --- Voice / screen sharing (see docs/api/29-screen-sharing-implementation.md) ---
+/** Socket.IO payload for voice:screen_share_started / stopped */
+export interface VoiceScreenShareEvent {
+  userId: string;
+  roomId: string;
+}
+
 // --- Communication / chat (see docs/api/26-communication-frontend-integration.md §4.1–4.2) ---
 export interface ChatMessageAttachment {
   id: string;

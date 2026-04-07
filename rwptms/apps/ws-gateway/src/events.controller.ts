@@ -253,4 +253,32 @@ export class EventsController {
       .to(`channel:${event.channelId}`)
       .emit('voice:room_ended', { roomId: event.roomId });
   }
+
+  @EventPattern('comm.voice.screen_share_started')
+  handleScreenShareStarted(
+    @Payload() event: { userId: string; roomId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    // Already broadcast in events.gateway.ts on first socket emit;
+    // this handler covers participants not yet connected via Socket.io (e.g. reconnections)
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:screen_share_started', {
+        userId: event.userId,
+        roomId: event.roomId,
+      });
+  }
+
+  @EventPattern('comm.voice.screen_share_stopped')
+  handleScreenShareStopped(
+    @Payload() event: { userId: string; roomId: string; channelId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('voice:screen_share_stopped', {
+        userId: event.userId,
+        roomId: event.roomId,
+      });
+  }
 }

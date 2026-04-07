@@ -222,5 +222,7 @@ export const NATS_PATTERNS = {
     /** Per-channel voice participants for org (Discord-style sidebar). */
     VOICE_ACTIVITY_ORG: 'comm.voice.activity_org',
     VOICE_START_DM: 'comm.voice.start_dm',
+    /** Toggle screen sharing state for a participant — updates DB + emits Socket.io event to channel. */
+    VOICE_SCREEN_SHARE_UPDATE: 'comm.voice.screen_share_update',
   },
 } as const;

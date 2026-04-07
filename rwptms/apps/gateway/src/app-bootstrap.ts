@@ -30,6 +30,8 @@ async function bootstrap() {
         cb: (err: Error | null, allow?: boolean) => void,
       ) => void) = isPermissiveCorsList(corsOrigins)
     ? true
+    : !isProduction && corsOrigins.length === 0
+      ? true
     : corsOrigins.length > 0
       ? corsOrigins
       : (

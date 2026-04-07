@@ -4,8 +4,13 @@ rtc:
   # Keep this range in sync with UDP ports published for `livekit` in docker-compose.yml.
   port_range_start: 50000
   port_range_end: 50100
-  # Local Docker: true often advertises a wrong IP and breaks ICE; false is safer for dev on one machine.
+  # IMPORTANT (local dev): Docker Desktop + LiveKit auto-detection may pick your public WAN IP
+  # (e.g. 92.x.x.x) which is not reachable from your LAN clients and breaks ICE (pc connection fails).
+  # Keep this false for local dev and explicitly set `node_ip` when you need LAN access.
   use_external_ip: false
+  # For local dev where the browser connects to LiveKit via localhost, advertise localhost for ICE.
+  # For LAN testing, change this to your machine LAN IP (e.g. 192.168.0.101).
+  node_ip: 127.0.0.1
 keys:
   devkey: devkey_secret_change_me
 webhook:

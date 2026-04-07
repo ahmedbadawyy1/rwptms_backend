@@ -375,6 +375,17 @@ export class CommSvcController {
     );
   }
 
+  @MessagePattern(NATS_PATTERNS.COMM.VOICE_SCREEN_SHARE_UPDATE)
+  async voiceScreenShareUpdate(
+    @Payload() payload: { userId: string; roomId: string; isSharing: boolean },
+  ) {
+    return this.voiceService.updateScreenShare(
+      payload.roomId,
+      payload.userId,
+      payload.isSharing,
+    );
+  }
+
   @MessagePattern(NATS_PATTERNS.COMM.VOICE_START_DM)
   async voiceStartDm(
     @Payload() payload: { userId: string; orgId: string; userName: string; authRole: string; targetUserId: string },

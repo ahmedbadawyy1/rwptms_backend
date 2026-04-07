@@ -366,6 +366,54 @@ export class VoiceService {
     return { success: true };
   }
 
+  /**
+   * Toggle the isScreenSharing flag for a participant.
+   * Only one active screen share is enforced: if isSharing=true, all other
+   * participants in the same room are cleared first.
+   */
+  async updateScreenShare(
+    roomId: string,
+    userId: string,
+    isSharing: boolean,
+  ): Promise<{ roomId: string; userId: string; isScreenSharing: boolean; channelId: string }> {
+    const room = await this.roomRepo.findOne({ where: { id: roomId } });
+    if (!room) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Voice room not found' });
+    }
+    if (!room.isActive) {
+      throw new RpcException({ code: 'ROOM_ENDED', message: 'Voice room has ended' });
+    }
+
+    if (isSharing) {
+      // Clear any existing screen sharer in this room before setting the new one
+      await this.participantRepo
+        .createQueryBuilder()
+        .update()
+        .set({ isScreenSharing: false })
+        .where('room_id = :roomId AND is_screen_sharing = true AND user_id != :userId', {
+          roomId,
+          userId,
+        })
+        .execute();
+    }
+
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ isScreenSharing: isSharing })
+      .where('room_id = :roomId AND user_id = :userId AND left_at IS NULL', { roomId, userId })
+      .execute();
+
+    const event = isSharing ? 'comm.voice.screen_share_started' : 'comm.voice.screen_share_stopped';
+    this.eventClient.emit(event, {
+      userId,
+      roomId,
+      channelId: room.channelId,
+    });
+
+    return { roomId, userId, isScreenSharing: isSharing, channelId: room.channelId };
+  }
+
   async listParticipants(roomId: string): Promise<VoiceParticipant[]> {
     return this.participantRepo.find({
       where: { roomId },

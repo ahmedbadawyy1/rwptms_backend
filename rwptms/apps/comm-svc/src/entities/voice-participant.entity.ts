@@ -27,4 +27,7 @@ export class VoiceParticipant {
 
   @Column({ name: 'is_video', type: 'boolean', default: false })
   isVideo!: boolean;
+
+  @Column({ name: 'is_screen_sharing', type: 'boolean', default: false })
+  isScreenSharing!: boolean;
 }
