@@ -292,6 +292,8 @@ export interface ActivityBatchRecord {
   windowTitle?: string;
   /** Browser tab URL when the OS/agent can read it (e.g. macOS AppleScript). */
   activeTabUrl?: string;
+  /** Optional hash linking this record to previous ones (agent-side integrity / chaining). */
+  chainHash?: string;
   activityType: 'active' | 'idle';
   startedAt: string;
   endedAt?: string;

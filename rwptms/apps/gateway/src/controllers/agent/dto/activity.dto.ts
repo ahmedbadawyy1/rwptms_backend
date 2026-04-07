@@ -21,6 +21,15 @@ export class ActivityRecordDto {
   @IsString()
   windowTitle?: string;
 
+  /**
+   * Optional hash linking this record to previous ones (agent-side integrity / chaining).
+   * Backwards/forwards compatible: the server currently accepts but does not enforce it.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  chainHash?: string;
+
   @IsIn(ACTIVITY_TYPE_VALUES)
   activityType!: ActivityType;
 
