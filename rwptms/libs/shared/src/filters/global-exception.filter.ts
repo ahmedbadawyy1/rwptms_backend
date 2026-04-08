@@ -22,20 +22,29 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<{
+      headers?: { 'x-request-id'?: string };
+      requestId?: string;
+      originalUrl?: string;
+      method?: string;
+    }>();
+    const requestId =
+      request?.requestId ??
+      (request?.headers && request.headers['x-request-id']) ??
+      undefined;
 
     // If the response was already sent by a route handler or another filter, don't try to write again
     if (response.headersSent) {
+      const msg = (exception as Error)?.message ?? 'Unknown error';
+      const stack = (exception as Error)?.stack;
       this.logger.error(
-        `INTERNAL_ERROR: Response headers already sent for exception: ${
-          (exception as Error)?.message ?? 'Unknown error'
-        }`,
+        `INTERNAL_ERROR: Response headers already sent for exception: ${msg}${
+          requestId ? ` (requestId=${requestId})` : ''
+        }${request?.method && request?.originalUrl ? ` ${request.method} ${request.originalUrl}` : ''}`,
+        stack,
       );
       return;
     }
-
-    const request = ctx.getRequest<{ headers?: { 'x-request-id'?: string } }>();
-    const requestId =
-      (request?.headers && request.headers['x-request-id']) ?? undefined;
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code = 'INTERNAL_ERROR';
