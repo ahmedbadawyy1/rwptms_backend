@@ -41,6 +41,8 @@ type ListPayload = {
   filterUserId?: string;
   /** JWT subject; used with user-svc to include legacy rows where organization_id was stored empty. */
   requesterUserId?: string;
+  /** Caller role; non-privileged users are always restricted to their own rows (defense in depth). */
+  requesterRole?: string;
   page?: number;
   limit?: number;
   startDate?: string;
@@ -465,10 +467,24 @@ export class ScreenshotSvcController {
       }),
     ).andWhere('s.status != :delStatus', { delStatus: 'deleted' });
 
-    if (payload.filterUserId)
-      qb.andWhere('s.user_id = :filterUserId', {
-        filterUserId: payload.filterUserId,
+    const privilegedRoles = ['manager', 'org_admin', 'super_admin'];
+    const isPrivileged = privilegedRoles.includes(
+      (payload.requesterRole ?? '').toLowerCase(),
+    );
+    const effectiveUserFilter = isPrivileged
+      ? payload.filterUserId?.trim() || undefined
+      : payload.requesterUserId?.trim() || undefined;
+    if (!isPrivileged && !effectiveUserFilter) {
+      throw new RpcException({
+        code: 'BAD_REQUEST',
+        message: 'User context required to list screenshots.',
       });
+    }
+    if (effectiveUserFilter) {
+      qb.andWhere('s.user_id = :listUserFilter', {
+        listUserFilter: effectiveUserFilter,
+      });
+    }
     const st = payload.status?.toLowerCase();
     if (st === 'pending' || st === 'uploaded') {
       qb.andWhere('s.status = :listStatus', { listStatus: st });

@@ -122,11 +122,15 @@ export class ScreenshotController {
     },
     @Req() req: { requestId?: string },
   ) {
-    const canViewAllInOrg = [
+    // Normalize role: JWT may not match enum identity; screenshot-svc also keys off these strings.
+    const privilegedRoles = [
       UserRole.MANAGER,
       UserRole.ORG_ADMIN,
       UserRole.SUPER_ADMIN,
-    ].includes(user.role);
+    ].map((r) => String(r).toLowerCase());
+    const canViewAllInOrg = privilegedRoles.includes(
+      String(user.role ?? '').toLowerCase(),
+    );
     const requestedUserId = query.userId?.trim();
     if (
       !canViewAllInOrg &&
@@ -146,6 +150,7 @@ export class ScreenshotController {
       this.screenshotClient.send(NATS_PATTERNS.SCREENSHOT.LIST, {
         orgId: user.orgId,
         requesterUserId: user.userId,
+        requesterRole: user.role,
         filterUserId,
         page: query.page,
         limit: query.limit,
