@@ -318,6 +318,8 @@ export class ScreenshotController {
         userId: user.userId,
         orgId: user.orgId,
         id,
+        role: user.role,
+        requesterUserId: user.userId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

@@ -49,7 +49,13 @@ type ListPayload = {
   status?: string;
 };
 
-type DeletePayload = { userId: string; orgId: string; id: string };
+type DeletePayload = {
+  userId: string;
+  orgId: string;
+  id: string;
+  role?: string;
+  requesterUserId?: string;
+};
 
 type UploadMetadataPayload = {
   userId: string;
@@ -557,12 +563,34 @@ export class ScreenshotSvcController {
         message: 'Screenshot not found.',
       });
     }
-    if (
-      screenshot.organizationId !== payload.orgId ||
-      screenshot.userId !== payload.userId
-    ) {
+
+    // Org scope: must match current org, except legacy rows where organization_id was stored empty/NULL.
+    if (screenshot.organizationId !== payload.orgId) {
+      const legacyEmpty =
+        !screenshot.organizationId ||
+        (typeof screenshot.organizationId === 'string' &&
+          screenshot.organizationId.trim() === '');
+      if (!legacyEmpty) {
+        throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
+      }
+      // Legacy NULL-org row: allow only if the screenshot owner is a current org member.
+      const members = await this.orgMemberUserIds(
+        payload.requesterUserId ?? payload.userId,
+        payload.orgId,
+      );
+      if (!members.includes(screenshot.userId)) {
+        throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
+      }
+    }
+
+    const isOwner = screenshot.userId === payload.userId;
+    const isManager = ['manager', 'org_admin', 'super_admin'].includes(
+      (payload.role ?? '').toLowerCase(),
+    );
+    if (!isOwner && !isManager) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
+
     try {
       if (screenshot.storagePath)
         await this.storageService.deleteFromS3(screenshot.storagePath);
