@@ -83,9 +83,9 @@ export class UserSvcController {
   async getOrgIdForUser(@Payload() payload: { userId: string }) {
     const user = await this.userRepo.findOne({
       where: { id: payload.userId },
-      select: ['organizationId'],
+      select: ['organizationId', 'role'],
     });
-    return { orgId: user?.organizationId ?? null };
+    return { orgId: user?.organizationId ?? null, role: user?.role ?? null };
   }
 
   @MessagePattern(NATS_PATTERNS.USER.GET_INVITED_USER_FOR_ACCEPT)

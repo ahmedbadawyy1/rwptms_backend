@@ -515,7 +515,9 @@ export class AuthSvcController {
       ).catch(() => ({ orgId: null }));
       if (res?.orgId) {
         orgId = res.orgId;
-        role = 'org_admin' as UserRole;
+        // IMPORTANT: role must come from user-svc (DB), never hardcode org_admin.
+        // Otherwise all users become org_admin as soon as they belong to an org.
+        role = (res as { role?: UserRole | null }).role ?? role;
       } else {
         const created = await firstValueFrom(
           this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
@@ -526,6 +528,7 @@ export class AuthSvcController {
         ).catch(() => null);
         if (created?.orgId) {
           orgId = created.orgId;
+          // First user of a brand new org is org_admin by definition.
           role = 'org_admin' as UserRole;
         }
       }
