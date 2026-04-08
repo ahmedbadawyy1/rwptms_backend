@@ -169,3 +169,52 @@ _________________________
 ____________________
 docker compose up postgres-comm livekit -d
 pnpm run start:dev:comm-svc
+
+
+
+cd /opt/rwptms-backend/rwptms
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml build migrations
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+________
+
+Status (know what’s running / healthy)
+# containers status (Up / Restarting / Healthy)
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+# show all containers (even one-off runs)
+docker ps -a
+# live resources (cpu/ram)
+docker stats
+# check one service logs (replace gateway)
+docker compose --env-file .env.production -f docker-compose.prod.yml logs -f --tail=200 gateway
+# see why something is restarting
+docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=200 livekit
+Build (after git pull)
+# rebuild all app images used by compose
+docker compose --env-file .env.production -f docker-compose.prod.yml build
+# rebuild only migrations image (recommended before running migrations)
+docker compose --env-file .env.production -f docker-compose.prod.yml build migrations
+# if you suspect “old code still running”
+docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache migrations
+Start / Stop / Restart
+# start everything
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d
+# start + build (most common)
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+# restart a service (replace gateway)
+docker compose --env-file .env.production -f docker-compose.prod.yml restart gateway
+# stop services (keeps volumes/data)
+docker compose --env-file .env.production -f docker-compose.prod.yml stop
+# stop + remove containers (keeps volumes/data)
+docker compose --env-file .env.production -f docker-compose.prod.yml down
+Migrations / Schema
+# run ops migrations container (migrate:all)
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+# first-time empty DB only: create tables
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations pnpm schema:sync:all
+Cleanup (safe)
+
+# remove stopped one-off containers
+docker container prune -f
+# remove unused images (free disk)
+docker image prune -f

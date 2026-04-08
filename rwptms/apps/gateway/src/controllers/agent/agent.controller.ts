@@ -15,7 +15,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, catchError, throwError, timeout } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { CurrentUser } from '@rwptms/shared';
@@ -24,6 +24,8 @@ import { validate as validateUuid } from 'uuid';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { ActivityBatchDto, HeartbeatDto } from './dto';
+
+const AGENT_SVC_TIMEOUT_MS = 15_000;
 
 @ApiTags('Agent')
 @ApiBearerAuth('access-token')
@@ -66,7 +68,10 @@ export class AgentController {
         userId: user.userId,
         orgId: this.requireOrgId(user),
         ...body,
-      }),
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
@@ -82,7 +87,10 @@ export class AgentController {
       this.agentClient.send(NATS_PATTERNS.AGENT.GET_CONFIG, {
         userId: user.userId,
         orgId: this.requireOrgId(user),
-      }),
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
@@ -98,7 +106,10 @@ export class AgentController {
       this.agentClient.send(NATS_PATTERNS.AGENT.SESSION_SYNC, {
         userId: user.userId,
         orgId: this.requireOrgId(user),
-      }),
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
@@ -116,7 +127,10 @@ export class AgentController {
         userId: user.userId,
         orgId: this.requireOrgId(user),
         ...dto,
-      }),
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
@@ -137,7 +151,10 @@ export class AgentController {
         activityType: dto.activityType,
         workSessionId: dto.workSessionId,
         activeTabUrl: dto.activeTabUrl,
-      }),
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
