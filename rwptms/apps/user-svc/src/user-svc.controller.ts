@@ -76,7 +76,22 @@ export class UserSvcController {
         timezone: payload.timezone ?? 'UTC',
       }),
     );
+
+    this.eventClient.emit('org.registered', {
+      orgId: org.id,
+      adminUserId: user.id,
+      memberIds: [user.id],
+    });
+
     return { orgId: org.id, user, organization: org };
+  }
+
+  /** Literal subject avoids BAD_SUBJECT if `dist/libs/shared` is stale (run `nest build shared`). */
+  @MessagePattern('user.resolve_mention_labels')
+  async resolveMentionLabels(
+    @Payload() payload: { orgId: string; labels: string[] },
+  ): Promise<Record<string, string | null>> {
+    return this.userService.resolveMentionLabels(payload.orgId, payload.labels ?? []);
   }
 
   @MessagePattern(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER)
@@ -140,6 +155,23 @@ export class UserSvcController {
     if (payload.firstName?.trim()) user.firstName = payload.firstName.trim();
     if (payload.lastName?.trim()) user.lastName = payload.lastName.trim();
     const updated = await this.userRepo.save(user);
+
+    const peerUserIds = await this.userService.listActiveUserIdsInOrgExcluding(
+      payload.orgId,
+      payload.userId,
+    );
+    const display = [updated.firstName, updated.lastName]
+      .map((s) => s?.trim())
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    this.eventClient.emit('user.registered', {
+      userId: payload.userId,
+      orgId: payload.orgId,
+      userName: display || undefined,
+      peerUserIds,
+    });
+
     return { user: updated };
   }
 
@@ -275,6 +307,24 @@ export class UserSvcController {
       },
       { page: payload.page, limit: payload.limit },
     );
+  }
+
+  /** Literal subject avoids BAD_SUBJECT if `dist/libs/shared` is stale (run `nest build shared`). */
+  @MessagePattern('user.list_org_peers')
+  async listOrgPeers(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      search?: string;
+      limit?: number;
+    },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.userService.listOrgPeers(payload.orgId, payload.userId, {
+      search: payload.search,
+      limit: payload.limit,
+    });
   }
 
   @MessagePattern(NATS_PATTERNS.USER.INVITE_USER)
@@ -511,13 +561,25 @@ export class UserSvcController {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
     const managerId = payload.managerId ?? payload.userId;
     await this.userService.assertSameOrg(managerId, payload.orgId);
-    return this.teamService.createTeam(payload.orgId, {
+    const team = await this.teamService.createTeam(payload.orgId, {
       name: payload.name,
       description: payload.description,
       managerId,
       creatorUserId: payload.userId,
       color: payload.color,
     });
+
+    const memberIds = await this.teamService.listMemberUserIds(team.id);
+    this.eventClient.emit('team.created', {
+      teamId: team.id,
+      teamName: team.name,
+      orgId: payload.orgId,
+      memberIds,
+      managerIds: team.managerId ? [team.managerId] : [],
+      createdBy: payload.userId,
+    });
+
+    return team;
   }
 
   @MessagePattern(NATS_PATTERNS.USER.UPDATE_TEAM)
@@ -530,7 +592,21 @@ export class UserSvcController {
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
     const { id, orgId, ...dto } = payload;
-    return this.teamService.updateTeam(id, orgId, dto as never);
+    const before = await this.teamService.getTeam(id, orgId);
+    const updated = await this.teamService.updateTeam(id, orgId, dto as never);
+    if (
+      typeof dto.name === 'string' &&
+      dto.name.trim() !== '' &&
+      dto.name !== before.name
+    ) {
+      this.eventClient.emit('team.renamed', {
+        teamId: id,
+        oldName: before.name,
+        newName: updated.name,
+        orgId,
+      });
+    }
+    return updated;
   }
 
   @MessagePattern(NATS_PATTERNS.USER.DELETE_TEAM)
@@ -538,6 +614,10 @@ export class UserSvcController {
     @Payload() payload: { userId: string; orgId: string; id: string },
   ) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    this.eventClient.emit('team.deleted', {
+      teamId: payload.id,
+      orgId: payload.orgId,
+    });
     await this.teamService.deleteTeam(payload.id, payload.orgId);
     return { success: true };
   }
@@ -583,6 +663,11 @@ export class UserSvcController {
       payload.memberUserId,
       payload.orgId,
     );
+    this.eventClient.emit('team.member_removed', {
+      teamId: payload.teamId,
+      userId: payload.memberUserId,
+      orgId: payload.orgId,
+    });
     return { success: true };
   }
 

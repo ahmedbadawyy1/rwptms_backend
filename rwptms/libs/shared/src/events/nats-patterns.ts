@@ -32,6 +32,8 @@ export const NATS_PATTERNS = {
     UPDATE_ORG: 'user.update_org',
     GET_ORG_STATS: 'user.get_org_stats',
     LIST_USERS: 'user.list_users',
+    /** Active org members (excl. self) for DM picker; any org member may call. */
+    LIST_ORG_PEERS: 'user.list_org_peers',
     INVITE_USER: 'user.invite_user',
     INVITE_BULK: 'user.invite_bulk',
     GET_USER: 'user.get_user',
@@ -48,6 +50,8 @@ export const NATS_PATTERNS = {
     LIST_ORGS: 'user.list_orgs',
     UPDATE_ORG_PLAN: 'user.update_org_plan',
     PLATFORM_STATS: 'user.platform_stats',
+    /** Resolve @mention tokens to user ids (comm-svc). Returns Record<label, userId | null>. */
+    RESOLVE_MENTION_LABELS: 'user.resolve_mention_labels',
   },
   PROJECT: {
     CREATE: 'project.create',
@@ -199,6 +203,9 @@ export const NATS_PATTERNS = {
     CHANNEL_ADD_MEMBER: 'comm.channel.add_member',
     CHANNEL_REMOVE_MEMBER: 'comm.channel.remove_member',
     CHANNEL_MARK_READ: 'comm.channel.mark_read',
+    CHANNEL_MUTE: 'comm.channel.mute',
+    CHANNEL_MUTE_TOGGLE: 'comm.channel.mute_toggle',
+    CHANNEL_GET_DM: 'comm.channel.get_dm',
     MESSAGE_SEND: 'comm.message.send',
     MESSAGE_LIST: 'comm.message.list',
     MESSAGE_EDIT: 'comm.message.edit',
@@ -210,6 +217,7 @@ export const NATS_PATTERNS = {
     /** Attachment row for download (channel membership checked). */
     MESSAGE_GET_ATTACHMENT: 'comm.message.get_attachment',
     MESSAGE_GET_PINNED: 'comm.message.get_pinned',
+    MESSAGE_UNPIN: 'comm.message.unpin',
     /** List replies for a top-level message (thread). */
     MESSAGE_THREAD_REPLIES: 'comm.message.thread_replies',
     VOICE_CREATE_ROOM: 'comm.voice.create_room',
@@ -224,5 +232,6 @@ export const NATS_PATTERNS = {
     VOICE_START_DM: 'comm.voice.start_dm',
     /** Toggle screen sharing state for a participant — updates DB + emits Socket.io event to channel. */
     VOICE_SCREEN_SHARE_UPDATE: 'comm.voice.screen_share_update',
+    VOICE_MUTE_PARTICIPANT: 'comm.voice.mute_participant',
   },
 } as const;

@@ -5,7 +5,7 @@ import { getRequiredConfig } from '@rwptms/shared';
 import { CommSvcModule } from './comm-svc.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(CommSvcModule);
+  const app = await NestFactory.create(CommSvcModule, { rawBody: true });
   const config = app.get(ConfigService);
   const httpPort = Number(config.get<number>('COMM_HTTP_PORT') ?? 3012);
 

@@ -4,8 +4,8 @@ import {
   ExecutionContext,
   CallHandler,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Observable } from 'rxjs';
-import { tap } from 'rxjs/operators';
 import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
@@ -15,20 +15,18 @@ export class RequestIdInterceptor implements NestInterceptor {
       headers: Record<string, string>;
       requestId?: string;
     }>();
+    const response = context.switchToHttp().getResponse<Response>();
     const existing = request.headers['x-request-id'];
     const requestId = existing ?? uuidv4();
     request.requestId = requestId;
     request.headers['x-request-id'] = requestId;
 
-    return next.handle().pipe(
-      tap(() => {
-        const response = context.switchToHttp().getResponse<{
-          setHeader?: (name: string, value: string) => void;
-        }>();
-        if (response?.setHeader) {
-          response.setHeader('X-Request-ID', requestId);
-        }
-      }),
-    );
+    // Set before the handler so streaming routes (e.g. avatar pipe) do not
+    // throw ERR_HTTP_HEADERS_SENT when the interceptor's teardown runs late.
+    if (!response.headersSent) {
+      response.setHeader('X-Request-ID', requestId);
+    }
+
+    return next.handle();
   }
 }

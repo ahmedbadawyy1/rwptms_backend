@@ -9,6 +9,8 @@ import {
   Put,
   Req,
   UseGuards,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -24,6 +26,20 @@ import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 
+type ChannelPeerInfo = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  displayName: string;
+};
+
+type CommChannelLike = {
+  type?: string;
+  peerUserId?: string | null;
+  [key: string]: unknown;
+};
+
 @ApiTags('Communication — Channels')
 @ApiBearerAuth('access-token')
 @Controller({ path: 'channels', version: '1' })
@@ -31,10 +47,112 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 export class ChannelController {
   constructor(
     @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  private async resolveOrgId(user: IAuthUser): Promise<string> {
+    let orgId = user.orgId ?? '';
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    return orgId;
+  }
+
+  private peerFromUser(u: {
+    id: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+  }): ChannelPeerInfo {
+    const displayName =
+      [u.firstName, u.lastName]
+        .map((s) => s?.trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim() || u.email?.trim() || u.id;
+    return {
+      id: u.id,
+      firstName: u.firstName ?? '',
+      lastName: u.lastName ?? '',
+      email: u.email ?? '',
+      displayName,
+    };
+  }
+
+  private async fetchPeerMap(
+    user: IAuthUser,
+    orgId: string,
+    peerIds: string[],
+  ): Promise<Map<string, ChannelPeerInfo>> {
+    const map = new Map<string, ChannelPeerInfo>();
+    const unique = [...new Set(peerIds)].filter(Boolean);
+    await Promise.all(
+      unique.map(async (id) => {
+        try {
+          const raw = await firstValueFrom(
+            this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
+              userId: user.userId,
+              orgId,
+              id,
+            }),
+          );
+          const row = raw as {
+            id: string;
+            firstName?: string | null;
+            lastName?: string | null;
+            email?: string | null;
+          };
+          if (row?.id) map.set(id, this.peerFromUser(row));
+        } catch {
+          /* user missing or RPC error */
+        }
+      }),
+    );
+    return map;
+  }
+
+  private async enrichDirectChannel(
+    user: IAuthUser,
+    payload: CommChannelLike,
+  ): Promise<CommChannelLike & { peer: ChannelPeerInfo | null }> {
+    if (payload.type !== 'direct' || !payload.peerUserId) {
+      return { ...payload, peer: null };
+    }
+    const orgId = await this.resolveOrgId(user);
+    if (!orgId) return { ...payload, peer: null };
+    const m = await this.fetchPeerMap(user, orgId, [payload.peerUserId]);
+    return { ...payload, peer: m.get(payload.peerUserId) ?? null };
+  }
+
+  private async enrichDirectChannelList(
+    user: IAuthUser,
+    list: CommChannelLike[],
+  ): Promise<Array<CommChannelLike & { peer: ChannelPeerInfo | null }>> {
+    const peerIds = list
+      .filter((c) => c.type === 'direct' && c.peerUserId)
+      .map((c) => c.peerUserId as string);
+    const orgId = await this.resolveOrgId(user);
+    if (!orgId) {
+      return list.map((c) => ({ ...c, peer: null }));
+    }
+    const peerMap = peerIds.length
+      ? await this.fetchPeerMap(user, orgId, peerIds)
+      : new Map<string, ChannelPeerInfo>();
+    return list.map((c) => {
+      if (c.type !== 'direct' || !c.peerUserId) {
+        return { ...c, peer: null };
+      }
+      return { ...c, peer: peerMap.get(c.peerUserId) ?? null };
+    });
   }
 
   @Get()
@@ -47,7 +165,9 @@ export class ChannelController {
         orgId: user.orgId,
       }),
     );
-    return wrapResponse(data, undefined, this.reqId(req));
+    const rows = Array.isArray(data) ? data : [];
+    const enriched = await this.enrichDirectChannelList(user, rows as CommChannelLike[]);
+    return wrapResponse(enriched, undefined, this.reqId(req));
   }
 
   @Post()
@@ -105,7 +225,8 @@ export class ChannelController {
         id,
       }),
     );
-    return wrapResponse(data, undefined, this.reqId(req));
+    const enriched = await this.enrichDirectChannel(user, data as CommChannelLike);
+    return wrapResponse(enriched, undefined, this.reqId(req));
   }
 
   @Put(':id')
@@ -220,5 +341,45 @@ export class ChannelController {
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Put(':id/mute')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mute or unmute a channel for the current user' })
+  @ApiResponse({ status: 200 })
+  async mute(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: { isMuted: boolean },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_MUTE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        channelId: id,
+        isMuted: body.isMuted,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('dm/:targetUserId')
+  @ApiOperation({ summary: 'Get or create a DM channel with another user' })
+  @ApiResponse({ status: 200 })
+  async getDm(
+    @CurrentUser() user: IAuthUser,
+    @Param('targetUserId') targetUserId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_GET_DM, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId,
+      }),
+    );
+    const enriched = await this.enrichDirectChannel(user, data as CommChannelLike);
+    return wrapResponse(enriched, undefined, this.reqId(req));
   }
 }

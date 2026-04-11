@@ -2,10 +2,13 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
 @Entity('voice_participants')
+/** Non-unique: legacy DBs may have duplicate (room_id, user_id) rows; dedupe then add a UNIQUE migration if needed. */
+@Index(['roomId', 'userId'])
 export class VoiceParticipant {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

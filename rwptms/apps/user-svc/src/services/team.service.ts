@@ -107,6 +107,14 @@ export class TeamService {
     await this.teamMemberRepo.delete({ teamId, userId });
   }
 
+  async listMemberUserIds(teamId: string): Promise<string[]> {
+    const rows = await this.teamMemberRepo.find({
+      where: { teamId },
+      select: ['userId'],
+    });
+    return rows.map((r) => r.userId);
+  }
+
   async listTeams(
     orgId: string,
     pagination: { page?: number; limit?: number },

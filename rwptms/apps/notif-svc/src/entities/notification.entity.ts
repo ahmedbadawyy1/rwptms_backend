@@ -16,6 +16,7 @@ export const NOTIFICATION_TYPES = [
   'daily_summary',
   'system_alert',
   'deactivation',
+  'chat_message',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

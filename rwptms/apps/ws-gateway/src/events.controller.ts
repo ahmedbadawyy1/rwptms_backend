@@ -160,6 +160,73 @@ export class EventsController {
     return { joined: true };
   }
 
+  // ─── Communication: channel lifecycle events ─────────────────────────────
+
+  @EventPattern('comm.channel.created')
+  handleChannelCreated(
+    @Payload() event: { channel: unknown; orgId: string },
+  ): void {
+    if (!event?.orgId) return;
+    this.gateway.server
+      .to(`org:${event.orgId}`)
+      .emit('channel:created', { channel: event.channel });
+  }
+
+  @EventPattern('comm.channel.updated')
+  handleChannelUpdated(
+    @Payload() event: { channelId: string; channel: unknown; orgId: string },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('channel:updated', { channelId: event.channelId, channel: event.channel });
+    if (event.orgId) {
+      this.gateway.server
+        .to(`org:${event.orgId}`)
+        .emit('channel:updated', { channelId: event.channelId, channel: event.channel });
+    }
+  }
+
+  @EventPattern('comm.channel.archived')
+  handleChannelArchived(
+    @Payload() event: { channelId: string; orgId: string },
+  ): void {
+    if (!event?.orgId) return;
+    this.gateway.server
+      .to(`org:${event.orgId}`)
+      .emit('channel:archived', { channelId: event.channelId });
+  }
+
+  @EventPattern('comm.member.added')
+  async handleMemberAdded(
+    @Payload() event: { channelId: string; userId: string; role: string; orgId: string },
+  ): Promise<void> {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('member:added', { userId: event.userId, role: event.role });
+
+    const socketId = await this.redis.get(`socket:${event.userId}`);
+    if (socketId) {
+      this.gateway.server.in(socketId).socketsJoin(`channel:${event.channelId}`);
+    }
+  }
+
+  @EventPattern('comm.member.removed')
+  async handleMemberRemoved(
+    @Payload() event: { channelId: string; userId: string; orgId: string },
+  ): Promise<void> {
+    if (!event?.channelId) return;
+    this.gateway.server
+      .to(`channel:${event.channelId}`)
+      .emit('member:removed', { userId: event.userId });
+
+    const socketId = await this.redis.get(`socket:${event.userId}`);
+    if (socketId) {
+      this.gateway.server.in(socketId).socketsLeave(`channel:${event.channelId}`);
+    }
+  }
+
   // ─── Communication: text chat events ─────────────────────────────────────
 
   @EventPattern('comm.message.sent')
@@ -212,6 +279,28 @@ export class EventsController {
       .emit('mention:new', { message: event.message, channelId: event.channelId, fromUser: event.fromUserId });
   }
 
+  /** Alias used by comm-svc when emitting mention notifications (spec: `comm.mention.new`). */
+  @EventPattern('comm.mention.new')
+  handleMentionNew(
+    @Payload()
+    event: {
+      mentionedUserId?: string;
+      toUserId?: string;
+      message?: unknown;
+      channelId?: string;
+      senderUserId?: string;
+      fromUserId?: string;
+    },
+  ): void {
+    const uid = event?.mentionedUserId ?? event?.toUserId;
+    if (!uid) return;
+    this.gateway.server.to(`user:${uid}`).emit('mention:new', {
+      message: event.message,
+      channelId: event.channelId,
+      fromUser: event.senderUserId ?? event.fromUserId,
+    });
+  }
+
   // ─── Communication: voice events ─────────────────────────────────────────
 
   @EventPattern('comm.voice.room_created')
@@ -226,12 +315,15 @@ export class EventsController {
 
   @EventPattern('comm.voice.user_joined')
   handleVoiceUserJoined(
-    @Payload() event: { userId: string; roomId: string; channelId: string },
+    @Payload()
+    event: { userId: string; roomId: string; channelId: string; userName?: string },
   ): void {
     if (!event?.channelId) return;
-    this.gateway.server
-      .to(`channel:${event.channelId}`)
-      .emit('voice:user_joined', { userId: event.userId, roomId: event.roomId });
+    this.gateway.server.to(`channel:${event.channelId}`).emit('voice:user_joined', {
+      userId: event.userId,
+      roomId: event.roomId,
+      ...(event.userName != null ? { userName: event.userName } : {}),
+    });
   }
 
   @EventPattern('comm.voice.user_left')
@@ -252,6 +344,24 @@ export class EventsController {
     this.gateway.server
       .to(`channel:${event.channelId}`)
       .emit('voice:room_ended', { roomId: event.roomId });
+  }
+
+  @EventPattern('comm.voice.user_muted')
+  handleVoiceUserMuted(
+    @Payload()
+    event: {
+      userId: string;
+      roomId: string;
+      channelId: string;
+      isMuted?: boolean;
+    },
+  ): void {
+    if (!event?.channelId) return;
+    this.gateway.server.to(`channel:${event.channelId}`).emit('voice:user_muted', {
+      userId: event.userId,
+      roomId: event.roomId,
+      isMuted: event.isMuted ?? true,
+    });
   }
 
   @EventPattern('comm.voice.screen_share_started')

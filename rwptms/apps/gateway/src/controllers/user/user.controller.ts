@@ -394,7 +394,13 @@ export class UserController {
   async listUsers(
     @CurrentUser() user: IAuthUser,
     @Query()
-    query: PaginationDto & { search?: string; role?: string; status?: string },
+    query: PaginationDto & {
+      search?: string;
+      role?: string;
+      status?: string;
+      /** Filter to members of this team (user-svc joins `team_members`). */
+      teamId?: string;
+    },
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -406,6 +412,7 @@ export class UserController {
         search: query.search,
         role: query.role,
         status: query.status,
+        teamId: query.teamId,
       }),
     );
     return wrapResponse(
@@ -413,6 +420,39 @@ export class UserController {
       (data as { meta?: IPaginationMeta }).meta,
       this.reqId(req),
     );
+  }
+
+  @Get('users/org-peers')
+  @ApiOperation({
+    summary: 'Search organization members (for starting a DM)',
+    description:
+      'Returns active users in the same org except the current user. Filter by optional search on email or name.',
+  })
+  @ApiResponse({ status: 200 })
+  async listOrgPeers(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: { search?: string; limit?: number },
+    @Req() req: { requestId?: string },
+  ) {
+    let orgId = user.orgId;
+    if (!orgId) {
+      const orgResult = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
+          userId: user.userId,
+        }),
+      );
+      orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
+    }
+    const data = await firstValueFrom(
+      // Literal subject stays valid if @rwptms/shared dist is behind source
+      this.userClient.send('user.list_org_peers', {
+        userId: user.userId,
+        orgId,
+        search: query.search,
+        limit: query.limit,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Post('users/invite')

@@ -98,6 +98,83 @@ export class NotifSvcController {
     }
   }
 
+  /**
+   * New chat / DM message — comm-svc excludes muted channel members (`is_muted`) from `recipientUserIds`.
+   * Preferences: `chatMessages` (channels) vs `dmMessages` (direct).
+   */
+  @EventPattern('comm.notification.needed')
+  async onCommNotificationNeeded(
+    @Payload()
+    payload: {
+      type: string;
+      channelId: string;
+      channelType?: string;
+      channelName?: string;
+      senderId: string;
+      orgId: string;
+      messageId: string;
+      recipientUserIds: string[];
+      preview?: string;
+    },
+  ): Promise<void> {
+    if (payload.type !== 'message' || !payload.orgId || !payload.channelId) return;
+    const ids = payload.recipientUserIds ?? [];
+    if (ids.length === 0) return;
+
+    let senderLabel = 'Someone';
+    try {
+      const u = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId: ids[0],
+            orgId: payload.orgId,
+            id: payload.senderId,
+          })
+          .pipe(catchError(() => of(null))),
+      );
+      const row = u as {
+        firstName?: string;
+        lastName?: string;
+        email?: string;
+      } | null;
+      const fn = row?.firstName?.trim() ?? '';
+      const ln = row?.lastName?.trim() ?? '';
+      if (fn || ln) senderLabel = [fn, ln].filter(Boolean).join(' ').trim();
+      else if (row?.email) senderLabel = row.email.split('@')[0] ?? senderLabel;
+    } catch {
+      // ignore
+    }
+
+    const isDm = payload.channelType === 'direct';
+    const place = isDm
+      ? 'Direct message'
+      : `#${(payload.channelName ?? 'channel').replace(/^#/, '')}`;
+
+    const title = isDm
+      ? `New message from ${senderLabel}`
+      : `New message in ${place}`;
+
+    const body =
+      (payload.preview && payload.preview.trim()) ||
+      (isDm ? `${senderLabel} sent a message` : 'Open the channel to read');
+
+    for (const userId of ids) {
+      const pref = await this.notifService.getOrCreatePreferences(userId);
+      const allow = isDm ? pref.dmMessages : pref.chatMessages;
+      if (!pref.inAppEnabled || !allow) continue;
+
+      await this.notifService.create(
+        userId,
+        payload.orgId,
+        'chat_message',
+        title,
+        body,
+        'message',
+        payload.messageId,
+      );
+    }
+  }
+
   // —— EventPattern: task.created ——
   @EventPattern('task.created')
   async onTaskCreated(
@@ -598,6 +675,8 @@ export class NotifSvcController {
       kpiBreach?: boolean;
       reportReady?: boolean;
       dailySummary?: boolean;
+      chatMessages?: boolean;
+      dmMessages?: boolean;
     },
   ) {
     return this.notifService.updatePreferences(

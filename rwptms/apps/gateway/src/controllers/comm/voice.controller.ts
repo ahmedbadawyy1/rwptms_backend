@@ -173,6 +173,26 @@ export class VoiceController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('voice/:roomId/mute/:targetId')
+  @ApiOperation({ summary: 'Mute a participant in a voice room (manager+)' })
+  @ApiResponse({ status: 200 })
+  async muteParticipant(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Param('targetId') targetId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_MUTE_PARTICIPANT, {
+        roomId,
+        targetUserId: targetId,
+        requesterId: user.userId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post('voice/dm/:targetUserId')
   @ApiOperation({ summary: 'Start a DM voice call with a user' })
   @ApiResponse({ status: 200 })

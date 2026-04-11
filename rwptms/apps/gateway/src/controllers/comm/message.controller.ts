@@ -273,6 +273,7 @@ export class MessageController {
         orgId: user.orgId,
         id,
         content: body.content,
+        authRole: user.role,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -328,6 +329,26 @@ export class MessageController {
   ) {
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_PIN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        channelId: body.channelId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('messages/:id/pin')
+  @ApiOperation({ summary: 'Unpin message in channel (manager+)' })
+  @ApiResponse({ status: 200 })
+  async unpin(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: { channelId: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_UNPIN, {
         userId: user.userId,
         orgId: user.orgId,
         id,

@@ -34,6 +34,14 @@ export class NotificationPreference {
   @Column({ name: 'daily_summary', type: 'boolean', default: true })
   dailySummary!: boolean;
 
+  /** In-app + push routing for non-DM channels (general, team, custom). */
+  @Column({ name: 'chat_messages', type: 'boolean', default: true })
+  chatMessages!: boolean;
+
+  /** Direct / DM conversations — can stay on while muting noisy channels in preferences. */
+  @Column({ name: 'dm_messages', type: 'boolean', default: true })
+  dmMessages!: boolean;
+
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
 }

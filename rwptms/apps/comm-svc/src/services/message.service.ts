@@ -3,9 +3,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom, timeout } from 'rxjs';
+import { NATS_PATTERNS } from '@rwptms/shared';
 import { Message } from '../entities/message.entity';
 import { MessageAttachment } from '../entities/message-attachment.entity';
 import { ChannelMember } from '../entities/channel-member.entity';
+import { Channel } from '../entities/channel.entity';
+
+/** Reserved UUID used as the sender for system-generated messages (welcome messages, join/leave notices, etc.). */
+export const SYSTEM_USER_UUID = '00000000-0000-0000-0000-000000000000';
 
 export interface SendMessageDto {
   channelId: string;
@@ -34,8 +40,12 @@ export class MessageService {
     private readonly attachmentRepo: Repository<MessageAttachment>,
     @InjectRepository(ChannelMember)
     private readonly memberRepo: Repository<ChannelMember>,
+    @InjectRepository(Channel)
+    private readonly channelRepo: Repository<Channel>,
     @Inject('EVENT_CLIENT')
     private readonly eventClient: ClientProxy,
+    @Inject('USER_SERVICE')
+    private readonly userClient: ClientProxy,
   ) {}
 
   async sendMessage(
@@ -51,6 +61,51 @@ export class MessageService {
     if (!member) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
     }
+
+    const channel = await this.channelRepo.findOne({ where: { id: dto.channelId } });
+    if (!channel) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Channel not found' });
+    }
+
+    const hasWritablePayload =
+      !!(dto.content && dto.content.trim()) || !!(dto.attachments && dto.attachments.length > 0);
+    if (channel.isReadonly && hasWritablePayload) {
+      const canWrite = ['owner', 'manager'].includes(member.role);
+      if (!canWrite) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Only managers and channel owners can post in this read-only channel',
+        });
+      }
+    }
+
+    let mentionIds = [...(dto.mentions ?? [])];
+    if (dto.content) {
+      const labels = new Set<string>();
+      const re = /@([a-zA-Z0-9_\u0600-\u06FF]+)/g;
+      let mm: RegExpExecArray | null;
+      while ((mm = re.exec(dto.content)) !== null) {
+        labels.add(mm[1]);
+      }
+      if (labels.size > 0) {
+        try {
+          const resolved = (await firstValueFrom(
+            this.userClient
+              .send('user.resolve_mention_labels', {
+                orgId: dto.organizationId,
+                labels: [...labels],
+              })
+              .pipe(timeout(5000)),
+          )) as Record<string, string | null>;
+          for (const uid of Object.values(resolved)) {
+            if (uid) mentionIds.push(uid);
+          }
+        } catch (err) {
+          this.logger.warn(`Mention resolution failed: ${(err as Error).message}`);
+        }
+      }
+    }
+    mentionIds = [...new Set(mentionIds)];
 
     if (dto.parentId) {
       const parent = await this.messageRepo.findOne({ where: { id: dto.parentId } });
@@ -70,7 +125,7 @@ export class MessageService {
         content: dto.content ?? null,
         contentType: dto.attachments?.length ? 'file' : 'text',
         parentId: dto.parentId ?? null,
-        mentions: dto.mentions ?? null,
+        mentions: mentionIds.length ? mentionIds : null,
         reactions: {},
       }),
     );
@@ -95,14 +150,41 @@ export class MessageService {
       organizationId: dto.organizationId,
     });
 
-    if (dto.mentions?.length) {
-      for (const mentionedUserId of dto.mentions) {
-        this.eventClient.emit('comm.mention.created', {
+    const members = await this.memberRepo.find({
+      where: { channelId: dto.channelId },
+    });
+    const recipientUserIds = members
+      .filter((m) => m.userId !== dto.userId && !m.isMuted)
+      .map((m) => m.userId);
+
+    const preview =
+      (dto.content && dto.content.trim()) ||
+      (dto.attachments?.length ? 'Sent a file' : '');
+
+    this.eventClient.emit('comm.notification.needed', {
+      type: 'message',
+      channelId: dto.channelId,
+      channelType: channel.type,
+      channelName: channel.name,
+      senderId: dto.userId,
+      orgId: dto.organizationId,
+      messageId: message.id,
+      recipientUserIds,
+      preview,
+    });
+
+    if (mentionIds.length) {
+      for (const mentionedUserId of mentionIds) {
+        const mentionPayload = {
           message: messagePayload,
           channelId: dto.channelId,
           toUserId: mentionedUserId,
+          mentionedUserId,
           fromUserId: dto.userId,
-        });
+          organizationId: dto.organizationId,
+        };
+        this.eventClient.emit('comm.mention.created', mentionPayload);
+        this.eventClient.emit('comm.mention.new', mentionPayload);
       }
     }
 
@@ -185,13 +267,28 @@ export class MessageService {
     return messages.map((m) => ({ ...m, attachments: by.get(m.id) ?? [] }));
   }
 
-  async editMessage(id: string, userId: string, content: string): Promise<Message> {
+  async editMessage(
+    id: string,
+    userId: string,
+    content: string,
+    authRole?: string,
+  ): Promise<Message> {
     const message = await this.messageRepo.findOne({ where: { id } });
     if (!message) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Message not found' });
     }
     if (message.userId !== userId) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Can only edit your own messages' });
+    }
+
+    if (authRole === 'employee') {
+      const limit = new Date(message.createdAt.getTime() + 24 * 60 * 60 * 1000);
+      if (new Date() > limit) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Employees can only edit messages within 24 hours',
+        });
+      }
     }
 
     message.content = content;
@@ -222,7 +319,7 @@ export class MessageService {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Cannot delete this message' });
     }
 
-    await this.messageRepo.update(id, { isDeleted: true });
+    await this.messageRepo.update(id, { isDeleted: true, content: null });
 
     this.eventClient.emit('comm.message.deleted', {
       messageId: id,
@@ -261,6 +358,8 @@ export class MessageService {
       messageId,
       reactions,
       channelId: message.channelId,
+      emoji,
+      reactorId: userId,
     });
 
     return { reactions };
@@ -312,6 +411,32 @@ export class MessageService {
 
   async getAttachments(messageId: string): Promise<MessageAttachment[]> {
     return this.attachmentRepo.find({ where: { messageId } });
+  }
+
+  /** Send an automated system message (join/leave notice, rename, etc.) into a channel.
+   *  Uses SYSTEM_USER_UUID as sender — shown as gray italic text in UI with no avatar. */
+  async sendSystem(channelId: string, text: string, organizationId: string): Promise<void> {
+    const message = await this.messageRepo.save(
+      this.messageRepo.create({
+        channelId,
+        userId: SYSTEM_USER_UUID,
+        organizationId,
+        content: text,
+        contentType: 'system',
+        reactions: {},
+      }),
+    );
+
+    this.eventClient.emit('comm.message.sent', {
+      message: { ...message, attachments: [] },
+      channelId,
+      organizationId,
+    });
+  }
+
+  async unpinMessage(messageId: string, channelId: string): Promise<{ pinned: boolean }> {
+    await this.messageRepo.update(messageId, { isPinned: false });
+    return { pinned: false };
   }
 
   async getAttachmentForDownload(

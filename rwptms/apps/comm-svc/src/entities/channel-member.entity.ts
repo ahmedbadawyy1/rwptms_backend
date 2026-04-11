@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
-export const CHANNEL_MEMBER_ROLES = ['owner', 'member'] as const;
+export const CHANNEL_MEMBER_ROLES = ['owner', 'manager', 'member'] as const;
 export type ChannelMemberRole = (typeof CHANNEL_MEMBER_ROLES)[number];
 
 @Entity('channel_members')

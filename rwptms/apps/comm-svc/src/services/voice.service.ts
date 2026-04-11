@@ -31,6 +31,9 @@ export class VoiceService {
   private readonly livekitApiKey: string;
   private readonly livekitApiSecret: string;
   private readonly livekitWsUrl: string;
+  private readonly livekitHttpUrl: string;
+  /** When the last participant leaves, the room auto-ends after 30s unless someone joins. */
+  private readonly autoEndTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly config: ConfigService,
@@ -60,6 +63,8 @@ export class VoiceService {
         productionOnly: true,
         fallback: 'ws://localhost:7880',
       });
+    this.livekitHttpUrl =
+      pickNonEmpty(this.config, 'LIVEKIT_HTTP_URL', '') || 'http://localhost:7880';
 
     if (
       this.livekitApiSecret === LIVEKIT_DEV_SECRET &&
@@ -138,7 +143,9 @@ export class VoiceService {
         userId,
         roomId: rid,
         channelId: r.channelId,
+        organizationId: r.organizationId,
       });
+      void this.scheduleAutoEndIfEmpty(rid);
     }
 
     return roomIds;
@@ -163,21 +170,37 @@ export class VoiceService {
       throw new RpcException({ code: 'ROOM_ENDED', message: 'Voice room has ended' });
     }
 
+    const alreadyActive = await this.participantRepo.findOne({
+      where: { roomId, userId, leftAt: IsNull() },
+    });
+    const activeCount = await this.participantRepo.count({
+      where: { roomId, leftAt: IsNull() },
+    });
+    if (!alreadyActive && activeCount >= room.maxParticipants) {
+      throw new RpcException({ code: 'ROOM_FULL', message: 'Voice room is full' });
+    }
+
     const leftRoomIds = await this.leaveOtherActiveVoiceRooms(userId, room.id);
 
     const token = await this.generateLivekitToken(room.livekitRoom!, userId, userName, role);
 
-    const existing = await this.participantRepo.findOne({ where: { roomId, userId } });
-    if (!existing || existing.leftAt !== null) {
-      await this.participantRepo.save(
-        this.participantRepo.create({ roomId, userId }),
-      );
+    let participant = await this.participantRepo.findOne({ where: { roomId, userId } });
+    if (participant) {
+      participant.leftAt = null;
+      participant.joinedAt = new Date();
+      await this.participantRepo.save(participant);
+    } else {
+      await this.participantRepo.save(this.participantRepo.create({ roomId, userId }));
     }
+
+    this.clearAutoEndTimer(roomId);
 
     this.eventClient.emit('comm.voice.user_joined', {
       userId,
       roomId,
       channelId: room.channelId,
+      userName,
+      organizationId: room.organizationId,
     });
 
     return {
@@ -204,10 +227,10 @@ export class VoiceService {
       userId,
       roomId,
       channelId: room.channelId,
+      organizationId: room.organizationId,
     });
 
-    // Discord-style: do not auto-end the room when the last person leaves.
-    // Refresh / tab close would otherwise end the room for everyone. End only via `endRoom`.
+    void this.scheduleAutoEndIfEmpty(roomId);
 
     return { success: true };
   }
@@ -239,7 +262,9 @@ export class VoiceService {
         userId,
         roomId: rid,
         channelId: r.channelId,
+        organizationId: r.organizationId,
       });
+      void this.scheduleAutoEndIfEmpty(rid);
     }
 
     return { leftRoomIds: roomIds };
@@ -349,21 +374,117 @@ export class VoiceService {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Voice room not found' });
     }
 
+    const isSystem = requesterId === 'system' && role === 'system';
     const isManager = ['manager', 'org_admin', 'super_admin'].includes(role);
     const isCreator = room.createdBy === requesterId;
 
-    if (!isManager && !isCreator) {
+    if (!isSystem && !isManager && !isCreator) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Only the creator or a manager can end this room' });
     }
 
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ leftAt: new Date() })
+      .where('room_id = :roomId AND left_at IS NULL', { roomId })
+      .execute();
+
     await this.roomRepo.update(roomId, { isActive: false, endedAt: new Date() });
+    this.clearAutoEndTimer(roomId);
+
+    await this.deleteLivekitRoom(room.livekitRoom);
 
     this.eventClient.emit('comm.voice.room_ended', {
       roomId,
       channelId: room.channelId,
+      orgId: room.organizationId,
     });
 
     return { success: true };
+  }
+
+  async muteParticipant(
+    roomId: string,
+    targetUserId: string,
+    requesterId: string,
+    role: string,
+  ): Promise<{ success: boolean }> {
+    if (!['manager', 'org_admin', 'super_admin'].includes(role)) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Only managers can mute other participants' });
+    }
+    const room = await this.roomRepo.findOne({ where: { id: roomId } });
+    if (!room) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Voice room not found' });
+    }
+
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ isMuted: true })
+      .where('room_id = :roomId AND user_id = :targetUserId AND left_at IS NULL', {
+        roomId,
+        targetUserId,
+      })
+      .execute();
+
+    this.eventClient.emit('comm.voice.user_muted', {
+      roomId,
+      userId: targetUserId,
+      channelId: room.channelId,
+      orgId: room.organizationId,
+      mutedBy: requesterId,
+      isMuted: true,
+    });
+
+    return { success: true };
+  }
+
+  private clearAutoEndTimer(roomId: string): void {
+    const t = this.autoEndTimers.get(roomId);
+    if (t) {
+      clearTimeout(t);
+      this.autoEndTimers.delete(roomId);
+    }
+  }
+
+  private async scheduleAutoEndIfEmpty(roomId: string): Promise<void> {
+    const n = await this.participantRepo.count({ where: { roomId, leftAt: IsNull() } });
+    if (n > 0) return;
+    this.clearAutoEndTimer(roomId);
+    const timer = setTimeout(() => {
+      void (async () => {
+        this.autoEndTimers.delete(roomId);
+        const still = await this.participantRepo.count({ where: { roomId, leftAt: IsNull() } });
+        if (still === 0) {
+          try {
+            await this.endRoom(roomId, 'system', 'system');
+          } catch (err) {
+            this.logger.warn(`Auto end voice room ${roomId} failed: ${(err as Error).message}`);
+          }
+        }
+      })();
+    }, 30_000);
+    this.autoEndTimers.set(roomId, timer);
+  }
+
+  private async deleteLivekitRoom(livekitRoom: string | null): Promise<void> {
+    if (!livekitRoom) return;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { RoomServiceClient } = require('livekit-server-sdk') as {
+        RoomServiceClient: new (host: string, key: string, secret: string) => {
+          deleteRoom: (name: string) => Promise<void>;
+        };
+      };
+      const client = new RoomServiceClient(
+        this.livekitHttpUrl,
+        this.livekitApiKey,
+        this.livekitApiSecret,
+      );
+      await client.deleteRoom(livekitRoom);
+    } catch (err) {
+      this.logger.warn(`LiveKit deleteRoom skipped: ${(err as Error).message}`);
+    }
   }
 
   /**
@@ -421,18 +542,54 @@ export class VoiceService {
     });
   }
 
-  async handleWebhook(event: {
-    event: string;
-    room?: { name: string };
-    participant?: { identity: string };
-  }): Promise<void> {
-    if (!event.room?.name) return;
+  async handleWebhook(
+    rawBody: string,
+    authHeader: string | undefined,
+    parsedFallback?: Record<string, unknown>,
+  ): Promise<void> {
+    let event: {
+      event: string;
+      room?: { name: string };
+      participant?: { identity: string };
+    };
 
-    const room = await this.roomRepo.findOne({ where: { livekitRoom: event.room.name } });
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { WebhookReceiver } = require('livekit-server-sdk') as {
+        WebhookReceiver: new (key: string, secret: string) => {
+          receive: (body: string, auth: string) => Promise<{ event: string; room: { name: string }; participant?: { identity: string } }>;
+        };
+      };
+      const receiver = new WebhookReceiver(this.livekitApiKey, this.livekitApiSecret);
+      event = await receiver.receive(rawBody, authHeader ?? '');
+    } catch {
+      event = parsedFallback as typeof event;
+      if (!event?.room?.name) return;
+    }
+
+    const room = await this.roomRepo.findOne({ where: { livekitRoom: event.room!.name } });
     if (!room) return;
+
+    if (event.event === 'participant_left' && event.participant?.identity) {
+      await this.participantRepo
+        .createQueryBuilder()
+        .update()
+        .set({ leftAt: new Date() })
+        .where('room_id = :rid AND user_id = :uid AND left_at IS NULL', {
+          rid: room.id,
+          uid: event.participant.identity,
+        })
+        .execute();
+      void this.scheduleAutoEndIfEmpty(room.id);
+    }
 
     if (event.event === 'room_finished') {
       await this.roomRepo.update(room.id, { isActive: false, endedAt: new Date() });
+      this.eventClient.emit('comm.voice.room_ended', {
+        roomId: room.id,
+        channelId: room.channelId,
+        orgId: room.organizationId,
+      });
     }
   }
 

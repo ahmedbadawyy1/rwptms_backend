@@ -218,3 +218,58 @@ Cleanup (safe)
 docker container prune -f
 # remove unused images (free disk)
 docker image prune -f
+
+
+
+
+
+____________
+front in sever 
+Clean and build:
+
+rm -rf dist
+npm ci
+npm run build
+Prove the bundle has the new API (no IP):
+
+grep -R "20.109.33.156" dist/ || echo "OK: IP not in bundle"
+grep -R "api.taskio.digital" dist/ | head -1
+Publish that dist to the folder Caddy serves (you used /var/www/rwptms-portal):
+
+sudo rsync -a --delete dist/ /var/www/rwptms-portal/
+# or: sudo cp -a dist/. /var/www/rwptms-portal/
+Browser: hard refresh or empty cache (Ctrl+Shift+R), or try incognito. Old JS is often cached.
+
+You do not need Nginx for this; Caddy reads files from disk, so updating /var/www/rwptms-portal is enough (no Caddy reload required for static files).
+
+______
+
+Note: This builds a full mesh of 1:1 channels: 
+N
+N users ⇒ 
+N
+(
+N
+−
+1
+)
+/
+2
+N(N−1)/2 DM channels. Large orgs mean many rows and more work on each new member; that matches an “all chats pre-created” style product.
+
+Orgs created before this change never received org.registered; they may still have no comm channels until you backfill or run a one-off script. I can outline that migration if you want.
+
+
+
+_______________
+# Preview only (no DB writes)
+pnpm run backfill:comm-orgs -- --dry-run
+
+# Apply for all orgs
+pnpm run backfill:comm-orgs
+
+# Single org
+pnpm run backfill:comm-orgs -- --org-id=<ORG_UUID>
+
+# Include team channels (see above)
+pnpm run backfill:comm-orgs -- --with-teams

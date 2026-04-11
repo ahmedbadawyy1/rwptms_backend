@@ -33,6 +33,8 @@ export class NotificationService {
         kpiBreach: true,
         reportReady: true,
         dailySummary: true,
+        chatMessages: true,
+        dmMessages: true,
       });
       await this.prefRepo.save(pref);
     }
@@ -149,6 +151,8 @@ export class NotificationService {
       kpiBreach: boolean;
       reportReady: boolean;
       dailySummary: boolean;
+      chatMessages: boolean;
+      dmMessages: boolean;
     }>,
   ): Promise<NotificationPreference> {
     const pref = await this.getOrCreatePreferences(userId);
@@ -159,6 +163,8 @@ export class NotificationService {
     if (data.kpiBreach != null) pref.kpiBreach = data.kpiBreach;
     if (data.reportReady != null) pref.reportReady = data.reportReady;
     if (data.dailySummary != null) pref.dailySummary = data.dailySummary;
+    if (data.chatMessages != null) pref.chatMessages = data.chatMessages;
+    if (data.dmMessages != null) pref.dmMessages = data.dmMessages;
     return this.prefRepo.save(pref);
   }
 }
