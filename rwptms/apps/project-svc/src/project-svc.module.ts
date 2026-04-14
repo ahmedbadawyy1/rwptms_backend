@@ -1,15 +1,36 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
+import { Queue, Worker } from 'bullmq';
 import { ProjectSvcController } from './project-svc.controller';
-import { KanbanColumn, Project, ProjectMember, ProjectTeam } from './entities';
+import { AutomationEventsController } from './automation/automation-events.controller';
+import {
+  KanbanColumn,
+  Project,
+  ProjectBoard,
+  ProjectKeySequence,
+  ProjectLabel,
+  ProjectMember,
+  ProjectTeam,
+  ProjectVersion,
+  Sprint,
+  SprintSnapshot,
+  AutomationRule,
+  Workflow,
+} from './entities';
 import { ProjectService } from './services/project.service';
 import { ColumnService } from './services/column.service';
+import { AutomationService } from './services/automation.service';
+import { AutomationSeedService } from './services/automation-seed.service';
+import { AutomationCronService } from './automation/automation-cron.service';
+import { ProjectPermissionService } from './services/project-permission.service';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
@@ -17,23 +38,86 @@ import { ColumnService } from './services/column.service';
         url:
           config.get<string>('PROJECTS_DB_URL') ??
           'postgresql://rwptms:rwptms_secret@localhost:5435/rwptms_projects',
-        entities: [Project, ProjectMember, ProjectTeam, KanbanColumn],
+        entities: [
+          Project,
+          ProjectKeySequence,
+          ProjectBoard,
+          Sprint,
+          SprintSnapshot,
+          ProjectVersion,
+          ProjectLabel,
+          ProjectMember,
+          ProjectTeam,
+          KanbanColumn,
+          AutomationRule,
+          Workflow,
+        ],
         autoLoadEntities: true,
-        synchronize: process.env.NODE_ENV !== 'production',
+        /** Use migrations (`pnpm migration:run:project-svc`). Set DATABASE_SYNC=true only for local experiments. */
+        synchronize:
+          process.env.DATABASE_SYNC === 'true' &&
+          process.env.NODE_ENV !== 'production',
       }),
       inject: [ConfigService],
     }),
     TypeOrmModule.forFeature([
       Project,
+      ProjectKeySequence,
+      ProjectBoard,
+      Sprint,
+      SprintSnapshot,
+      ProjectVersion,
+      ProjectLabel,
       ProjectMember,
       ProjectTeam,
       KanbanColumn,
+      AutomationRule,
+      Workflow,
     ]),
   ],
-  controllers: [ProjectSvcController],
+  controllers: [ProjectSvcController, AutomationEventsController],
   providers: [
     ProjectService,
     ColumnService,
+    ProjectPermissionService,
+    AutomationService,
+    AutomationSeedService,
+    AutomationCronService,
+    {
+      provide: 'AUTOMATION_QUEUE',
+      useFactory: (config: ConfigService) => {
+        const url = config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+        const u = new URL(url);
+        return new Queue(AutomationService.queueName(), {
+          connection: {
+            host: u.hostname || 'localhost',
+            port: parseInt(u.port || '6379', 10),
+          },
+        });
+      },
+      inject: [ConfigService],
+    },
+    {
+      provide: 'AUTOMATION_WORKER',
+      useFactory: (config: ConfigService, automation: AutomationService) => {
+        const url = config.get<string>('REDIS_URL') ?? 'redis://localhost:6379';
+        const u = new URL(url);
+        const worker = new Worker(
+          AutomationService.queueName(),
+          async (job) => {
+            await automation.processJob(job.data);
+          },
+          {
+            connection: {
+              host: u.hostname || 'localhost',
+              port: parseInt(u.port || '6379', 10),
+            },
+          },
+        );
+        return worker;
+      },
+      inject: [ConfigService, AutomationService],
+    },
     {
       provide: 'TASK_SERVICE',
       useFactory: (config: ConfigService) =>

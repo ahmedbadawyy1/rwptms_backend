@@ -2,5 +2,8 @@ export * from './create-task.dto';
 export * from './update-task.dto';
 export * from './status.dto';
 export * from './reorder-task.dto';
+export * from './rank-task.dto';
+export * from './bulk-update-tasks.dto';
 export * from './comment.dto';
 export * from './dependency.dto';
+export * from './advanced-task.dto';

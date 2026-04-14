@@ -9,6 +9,7 @@ import {
 import { RpcException } from '@nestjs/microservices';
 import { Response } from 'express';
 import { HTTP_STATUS_MAP } from '../constants/error-codes.constants';
+import { extractStructuredRpcError } from '../utils/rpc-client-error';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -53,14 +54,25 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof RpcException) {
       const err = exception.getError();
-      const body =
-        typeof err === 'object' && err !== null
-          ? (err as Record<string, unknown>)
-          : { message: String(err) };
-      code = (body.code as string) ?? 'INTERNAL_ERROR';
-      message = (body.message as string) ?? message;
-      details = body.details as Record<string, unknown> | undefined;
-      status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      const nested =
+        extractStructuredRpcError(err) ??
+        extractStructuredRpcError(exception);
+      if (nested) {
+        code = nested.code;
+        message = nested.message;
+        status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      } else {
+        const body =
+          typeof err === 'object' && err !== null
+            ? (err as Record<string, unknown>)
+            : { message: String(err) };
+        code = (body.code as string) ?? 'INTERNAL_ERROR';
+        message =
+          (typeof body.message === 'string' ? body.message : undefined) ??
+          message;
+        details = body.details as Record<string, unknown> | undefined;
+        status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      }
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const res = exception.getResponse();
@@ -80,6 +92,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         message = exception.message;
       }
     } else if (exception instanceof Error) {
+      const nestedErr = extractStructuredRpcError(exception);
+      if (nestedErr) {
+        code = nestedErr.code;
+        message = nestedErr.message;
+        status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      } else {
       message = exception.message;
       // RPC errors from microservices: check response, error, or parse message as JSON
       const errObj = exception as Error & {
@@ -116,6 +134,19 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         this.logger.error(
           `INTERNAL_ERROR: ${exception.message}`,
           exception.stack,
+        );
+      }
+      }
+    } else {
+      const nestedUnk = extractStructuredRpcError(exception);
+      if (nestedUnk) {
+        code = nestedUnk.code;
+        message = nestedUnk.message;
+        status = HTTP_STATUS_MAP[code] ?? HttpStatus.INTERNAL_SERVER_ERROR;
+      } else {
+        this.logger.error(
+          `Unhandled exception type: ${typeof exception}`,
+          exception instanceof Error ? exception.stack : undefined,
         );
       }
     }

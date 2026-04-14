@@ -22,8 +22,10 @@ export class CreateTaskDto {
   @IsUUID()
   projectId!: string;
 
+  /** Omit to use first non-done column (typically “To Do”). */
+  @IsOptional()
   @IsUUID()
-  columnId!: string;
+  columnId?: string;
 
   @IsString()
   @MinLength(1)
@@ -60,4 +62,19 @@ export class CreateTaskDto {
   @IsOptional()
   @IsUUID()
   parentTaskId?: string;
+
+  /** JP-074 — fix version / release */
+  @IsOptional()
+  @IsUUID()
+  versionId?: string;
+
+  /** Optional sprint; null/omit = product backlog */
+  @IsOptional()
+  @IsUUID()
+  sprintId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  storyPoints?: number;
 }

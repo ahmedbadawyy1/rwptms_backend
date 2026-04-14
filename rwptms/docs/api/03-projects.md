@@ -376,3 +376,30 @@ Send only the fields you want to change.
 | Delete column | — | success | Remove column from state |
 
 All success responses use `IApiResponse<T>`: check `response.success === true` and use `response.data`; on error use `response.error` (see [00-common-types.md](./00-common-types.md)).
+
+---
+
+## 14. Real-time collaboration (Socket.io, ws-gateway)
+
+Connect to the WebSocket URL (see `RWPTMS_WS_URL`) with the same Bearer token in `auth.token`. For project routes (`/projects/:projectId/...`), join the project room so you receive issue and sprint events.
+
+**Client → server**
+
+| Event | Payload | Effect |
+|-------|---------|--------|
+| `project:join` | `{ projectId: string }` | `socket.join('project:' + projectId)` |
+| `project:leave` | `{ projectId: string }` | Leave that room |
+
+**Server → client** (broadcast to room `project:{projectId}`)
+
+| Event | When | Typical React Query action |
+|-------|------|------------------------------|
+| `issue:created` | New issue | Invalidate `['issues', projectId]` (or append) |
+| `issue:updated` | Fields / status changed | Patch issue in cache by `issueId` |
+| `issue:deleted` | Issue archived | Remove from cache / invalidate list |
+| `issue:commented` | New comment | Invalidate thread or issue detail |
+| `issue:ranked` | `{ issueId, newRank, sprintId }` | Update `rank` on that issue → board reorders |
+| `sprint:started` | Sprint started | Invalidate sprints / board |
+| `sprint:completed` | Sprint completed | Same |
+
+**Example (React):** in `ProjectLayout` (or a hook used by it), on mount `socket.emit('project:join', { projectId })`, on unmount `project:leave`. Subscribe once with `socket.on('issue:updated', ...)` etc., and call `queryClient.setQueryData` / `invalidateQueries` as above.

@@ -1,26 +1,41 @@
 import { Controller, Inject } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import {
+  DataSource,
+  IsNull,
+  QueryFailedError,
+  QueryDeepPartialEntity,
+  Repository,
+} from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import {
-  Task,
-  TaskComment,
-  TaskDependency,
-  TaskHistory,
-  TaskAttachment,
+  Issue,
+  IssueComment,
+  IssueLink,
+  IssueStatusHistory,
+  IssueAttachment,
+  IssueWatcher,
+  Worklog,
 } from './entities';
-import type { TaskStatus } from './entities/task.entity';
+import type { IssueWorkflowStatus, IssueLinkType } from './constants/issue.enums';
 import { TaskService } from './services/task.service';
-import { TaskStateMachineService } from './services/task-state-machine.service';
+import { IssueService } from './services/issue.service';
+import { IssueActivityService } from './services/issue-activity.service';
+import {
+  assertLinkBusinessRules,
+  normalizeIssueLink,
+} from './services/issue-link.utils';
+import { rankBetween } from './services/rank.utils';
 
 type CreatePayload = {
   userId: string;
   orgId: string;
   projectId: string;
-  columnId: string;
+  /** Defaults to first non-done column when omitted */
+  columnId?: string;
   title: string;
   description?: string;
   assigneeId?: string;
@@ -29,19 +44,45 @@ type CreatePayload = {
   estimatedHours?: number;
   tags?: string[];
   parentTaskId?: string;
+  issueType?: string;
+  /** JP-074 — fix version / release id */
+  versionId?: string | null;
+  sprintId?: string | null;
+  storyPoints?: number | null;
   authRole?: string;
 };
 
-type UpdatePayload = CreatePayload & { id: string };
+type UpdatePayload = {
+  userId: string;
+  orgId: string;
+  id: string;
+  projectId?: string;
+  title?: string;
+  description?: string;
+  assigneeId?: string | null;
+  priority?: string;
+  dueDate?: string;
+  estimatedHours?: number;
+  tags?: string[];
+  parentTaskId?: string | null;
+  issueType?: string;
+  versionId?: string | null;
+  sprintId?: string | null;
+  storyPoints?: number | null;
+  resolution?: string | null;
+  authRole?: string;
+  status?: IssueWorkflowStatus;
+  role?: string;
+};
 
 type ChangeStatusPayload = {
   userId: string;
   orgId: string;
   id: string;
-  status: TaskStatus;
-  /** JWT role (state machine) */
+  status: IssueWorkflowStatus;
+  resolution?: string | null;
+  transitionNote?: string | null;
   role?: string;
-  /** Same as role when sent from gateway; used for project access */
   authRole?: string;
 };
 
@@ -51,6 +92,7 @@ type ReorderPayload = {
   id: string;
   columnId: string;
   position: number;
+  expectedUpdatedAt?: string;
   authRole?: string;
 };
 
@@ -78,18 +120,21 @@ type DependencyPayload = IdPayload & { dependsOnId?: string; depId?: string };
 @Controller()
 export class TaskSvcController {
   constructor(
-    @InjectRepository(Task) private readonly taskRepo: Repository<Task>,
-    @InjectRepository(TaskComment)
-    private readonly commentRepo: Repository<TaskComment>,
-    @InjectRepository(TaskDependency)
-    private readonly depRepo: Repository<TaskDependency>,
-    @InjectRepository(TaskHistory)
-    private readonly historyRepo: Repository<TaskHistory>,
-    @InjectRepository(TaskAttachment)
-    private readonly attachmentRepo: Repository<TaskAttachment>,
+    @InjectRepository(Issue) private readonly issueRepo: Repository<Issue>,
+    @InjectRepository(IssueComment)
+    private readonly commentRepo: Repository<IssueComment>,
+    @InjectRepository(IssueLink) private readonly linkRepo: Repository<IssueLink>,
+    @InjectRepository(IssueStatusHistory)
+    private readonly statusHistoryRepo: Repository<IssueStatusHistory>,
+    @InjectRepository(IssueAttachment)
+    private readonly attachmentRepo: Repository<IssueAttachment>,
+    @InjectRepository(Worklog) private readonly worklogRepo: Repository<Worklog>,
+    @InjectRepository(IssueWatcher)
+    private readonly watcherRepo: Repository<IssueWatcher>,
     private readonly dataSource: DataSource,
     private readonly taskService: TaskService,
-    private readonly stateMachine: TaskStateMachineService,
+    private readonly issueService: IssueService,
+    private readonly issueActivityService: IssueActivityService,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
@@ -108,6 +153,12 @@ export class TaskSvcController {
       assigneeId?: string;
       status?: string;
       priority?: string;
+      /** Filter by sprint; omit for all */
+      sprintId?: string;
+      /** When true, only issues with sprint_id IS NULL (product backlog) */
+      inBacklog?: boolean;
+      /** Single label must be present in issue.labels */
+      label?: string;
       page?: number;
       limit?: number;
       authRole?: string;
@@ -126,105 +177,165 @@ export class TaskSvcController {
       payload.authRole,
     );
 
+    const columns = await this.taskService.getColumnsForProject(
+      payload.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
     const skip = (page - 1) * limit;
 
-    const qb = this.taskRepo
-      .createQueryBuilder('t')
-      .where('t.project_id = :projectId', { projectId: payload.projectId })
-      .andWhere('t.is_archived = false');
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.deleted_at IS NULL');
 
     if (payload.assigneeId !== undefined) {
-      if (payload.assigneeId === '') qb.andWhere('t.assignee_id IS NULL');
+      if (payload.assigneeId === '') qb.andWhere('i.assignee_id IS NULL');
       else
-        qb.andWhere('t.assignee_id = :assigneeId', {
+        qb.andWhere('i.assignee_id = :assigneeId', {
           assigneeId: payload.assigneeId,
         });
     }
     if (payload.status)
-      qb.andWhere('t.status = :status', { status: payload.status });
+      qb.andWhere('i.status = :status', { status: payload.status });
     if (payload.priority)
-      qb.andWhere('t.priority = :priority', { priority: payload.priority });
+      qb.andWhere('i.priority = :priority', { priority: payload.priority });
+    if (payload.inBacklog === true) {
+      qb.andWhere('i.sprint_id IS NULL');
+    } else if (payload.sprintId) {
+      qb.andWhere('i.sprint_id = :sprintId', { sprintId: payload.sprintId });
+    }
+    if (payload.label?.trim()) {
+      qb.andWhere(':lbl = ANY(i.labels)', { lbl: payload.label.trim() });
+    }
 
-    const [tasks, total] = await qb
-      .orderBy('t.column_id')
-      .addOrderBy('t.position', 'ASC')
+    const [issues, total] = await qb
+      .orderBy('i.rank', 'ASC')
       .skip(skip)
       .take(limit)
       .getManyAndCount();
 
     return {
-      data: tasks,
+      data: issues.map((i) => this.issueService.toTaskLike(i, columns)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
 
-  @MessagePattern(NATS_PATTERNS.TASK.CREATE)
-  async create(@Payload() payload: CreatePayload) {
+  /** project-svc automation cron — no end-user JWT; scoped by project + org */
+  @MessagePattern(NATS_PATTERNS.TASK.AUTOMATION_CANDIDATES)
+  async automationCandidates(
+    @Payload()
+    payload: {
+      projectId: string;
+      orgId: string;
+      dueOn?: string;
+      kind: 'due_tomorrow' | 'overdue';
+    },
+  ) {
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere("i.status NOT IN ('done', 'cancelled')");
+
+    if (payload.kind === 'due_tomorrow' && payload.dueOn) {
+      qb.andWhere('i.due_date = :dueOn', { dueOn: payload.dueOn });
+    } else if (payload.kind === 'overdue') {
+      qb.andWhere('i.due_date IS NOT NULL').andWhere(
+        'i.due_date < CURRENT_DATE',
+      );
+    }
+
+    const rows = await qb.select(['i.id']).getMany();
+    return { issues: rows.map((r) => ({ id: r.id })) };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_EPICS)
+  async listEpics(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
       payload.projectId,
       payload.authRole,
     );
+    const data = await this.issueService.listEpicsForProject(payload.projectId);
+    return { data, meta: { total: data.length } };
+  }
 
-    const status = await this.taskService.resolveStatusFromColumnId(
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_ISSUE_ACTIVITY)
+  async listIssueActivity(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      issueId: string;
+      limit?: number;
+      offset?: number;
+      authRole?: string;
+    },
+  ) {
+    const issue = await this.taskService.findOneOrThrow(payload.issueId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    const { rows, total } = await this.issueActivityService.listForIssue(
+      payload.issueId,
+      payload.limit,
+      payload.offset,
+    );
+    return { data: rows, meta: { total } };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.SPRINT_COMPLETE_RESOLVE)
+  async sprintCompleteResolve(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      sprintId: string;
+      strategy: 'backlog' | 'next_sprint' | 'keep';
+      nextSprintId?: string | null;
+      authRole?: string;
+    },
+  ) {
+    return this.issueService.resolveSprintIncompleteIssues({
+      sprintId: payload.sprintId,
+      projectId: payload.projectId,
+      orgId: payload.orgId,
+      userId: payload.userId,
+      strategy: payload.strategy,
+      nextSprintId: payload.nextSprintId,
+      authRole: payload.authRole,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.CREATE)
+  async create(@Payload() payload: CreatePayload) {
+    const issue = await this.issueService.createIssue(payload);
+    const columns = await this.taskService.getColumnsForProject(
       payload.projectId,
-      payload.columnId,
       payload.userId,
       payload.orgId,
       payload.authRole,
     );
-
-    const maxPos = await this.taskRepo
-      .createQueryBuilder('t')
-      .select('COALESCE(MAX(t.position), 0)', 'max')
-      .where('t.column_id = :columnId', { columnId: payload.columnId })
-      .getRawOne<{ max: string }>();
-    const position = Number(maxPos?.max ?? 0) + 1;
-
-    const task = await this.taskRepo.save(
-      this.taskRepo.create({
-        projectId: payload.projectId,
-        columnId: payload.columnId,
-        parentTaskId: payload.parentTaskId ?? null,
-        title: payload.title.trim(),
-        description: payload.description ?? null,
-        assigneeId: payload.assigneeId ?? null,
-        createdBy: payload.userId,
-        status,
-        priority:
-          (payload.priority as 'critical' | 'high' | 'medium' | 'low') ??
-          'medium',
-        dueDate: payload.dueDate ?? null,
-        estimatedHours:
-          payload.estimatedHours != null
-            ? String(payload.estimatedHours)
-            : null,
-        actualHours: '0',
-        position,
-        tags: payload.tags ?? [],
-        completedAt: status === 'done' ? new Date() : null,
-        isArchived: false,
-      }),
-    );
-
-    await this.taskService.recordHistory(
-      task.id,
-      payload.userId,
-      'status',
-      null,
-      status,
-    );
-    this.emit('task.created', {
-      taskId: task.id,
-      projectId: task.projectId,
-      assigneeId: task.assigneeId,
-      createdBy: payload.userId,
-      orgId: payload.orgId,
-    });
-    return task;
+    return this.issueService.toTaskLike(issue, columns);
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_BY_ID)
@@ -236,34 +347,62 @@ export class TaskSvcController {
       authRole?: string;
     },
   ) {
-    const task = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
-    const [comments, attachments, history, dependencies] = await Promise.all([
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const board = await this.taskService.getBoardForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const [comments, attachments, history, links] = await Promise.all([
       this.commentRepo.find({
-        where: { taskId: payload.id },
+        where: { issueId: payload.id },
         order: { createdAt: 'ASC' },
       }),
       this.attachmentRepo.find({
-        where: { taskId: payload.id },
+        where: { issueId: payload.id },
         order: { createdAt: 'ASC' },
       }),
-      this.historyRepo.find({
-        where: { taskId: payload.id },
+      this.statusHistoryRepo.find({
+        where: { issueId: payload.id },
         order: { changedAt: 'DESC' },
       }),
-      this.depRepo.find({ where: { taskId: payload.id } }),
+      this.linkRepo.find({
+        where: { targetId: payload.id, linkType: 'blocks' },
+      }),
     ]);
 
+    const dependencies = links.map((l) => ({
+      id: l.id,
+      taskId: l.targetId,
+      dependsOnId: l.sourceId,
+      createdAt: l.createdAt,
+    }));
+
     return {
-      ...task,
-      comments,
-      attachments,
+      ...this.issueService.toTaskLike(issue, columns),
+      comments: comments.map((c) => ({
+        ...c,
+        taskId: c.issueId,
+      })),
+      attachments: attachments.map((a) => ({
+        ...a,
+        taskId: a.issueId,
+        uploadedBy: a.userId,
+      })),
       history,
       dependencies,
     };
@@ -271,230 +410,328 @@ export class TaskSvcController {
 
   @MessagePattern(NATS_PATTERNS.TASK.UPDATE)
   async update(@Payload() payload: UpdatePayload) {
-    const task = await this.taskService.findOneOrThrow(payload.id);
-    await this.taskService.assertProjectMembership(
+    const existing = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.issueService.updateIssue({
+      ...payload,
+      projectId: existing.projectId,
+      role: payload.role,
+    });
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
       payload.userId,
       payload.orgId,
-      task.projectId,
       payload.authRole,
     );
-
-    const updates: Partial<Task> = {};
-    const fields: Array<[keyof Task, string]> = [
-      ['title', 'title'],
-      ['description', 'description'],
-      ['assigneeId', 'assigneeId'],
-      ['priority', 'priority'],
-      ['dueDate', 'dueDate'],
-      ['estimatedHours', 'estimatedHours'],
-      ['tags', 'tags'],
-      ['parentTaskId', 'parentTaskId'],
-    ];
-
-    for (const [entityKey, payloadKey] of fields) {
-      const val = (payload as Record<string, unknown>)[payloadKey];
-      if (val === undefined) continue;
-      const oldVal = task[entityKey];
-      const newVal =
-        entityKey === 'estimatedHours' && val != null
-          ? String(val)
-          : entityKey === 'tags'
-            ? Array.isArray(val)
-              ? val
-              : task.tags
-            : val;
-      if (oldVal === newVal) continue;
-      (updates as Record<string, unknown>)[entityKey] = newVal;
-      await this.taskService.recordHistory(
-        task.id,
-        payload.userId,
-        payloadKey,
-        oldVal != null ? String(oldVal) : null,
-        newVal != null ? String(newVal) : null,
-      );
-    }
-
-    if (Object.keys(updates).length > 0) {
-      await this.taskRepo.update(payload.id, updates);
-      if (updates.assigneeId !== undefined) {
-        this.emit('task.assigned', {
-          taskId: task.id,
-          assigneeId: updates.assigneeId,
-          orgId: payload.orgId,
-          projectId: task.projectId,
-          assignedBy: payload.userId,
-        });
-      }
-      this.emit('task.updated', { taskId: task.id, orgId: payload.orgId });
-    }
-
-    return this.taskService.findOneOrThrow(payload.id);
+    return this.issueService.toTaskLike(issue, columns);
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.CHANGE_STATUS)
   async changeStatus(@Payload() payload: ChangeStatusPayload) {
-    const task = await this.taskService.findOneOrThrow(payload.id);
     const authRole = payload.authRole ?? payload.role;
-    await this.taskService.assertProjectMembership(
+    const before = await this.taskService.findOneOrThrow(payload.id);
+    await this.issueService.transitionIssue(
+      payload.id,
+      payload.status,
       payload.userId,
       payload.orgId,
-      task.projectId,
+      payload.role,
+      authRole,
+      payload.resolution,
+      payload.transitionNote,
+    );
+    this.issueService.emitTransitionSideEffects(
+      before.status as IssueWorkflowStatus,
+      payload.status,
+      {
+        issueId: payload.id,
+        userId: payload.userId,
+        projectId: before.projectId,
+        orgId: payload.orgId,
+      },
+    );
+    const columns = await this.taskService.getColumnsForProject(
+      before.projectId,
+      payload.userId,
+      payload.orgId,
       authRole,
     );
-
-    const from = task.status;
-    const to = payload.status;
-
-    this.stateMachine.validateTransition(
-      from,
-      to,
-      payload.role,
-      payload.userId,
-      task,
+    return this.issueService.toTaskLike(
+      await this.taskService.findOneOrThrow(payload.id),
+      columns,
     );
-
-    await this.dataSource.transaction(async (manager) => {
-      const taskRepo = manager.getRepository(Task);
-      const historyRepo = manager.getRepository(TaskHistory);
-      let newColumnId = task.columnId;
-      if (to !== 'cancelled') {
-        newColumnId = await this.taskService.resolveColumnIdForStatus(
-          task.projectId,
-          to,
-          payload.userId,
-          payload.orgId,
-          authRole,
-        );
-      }
-
-      const updatePayload: Partial<Task> = {
-        status: to,
-        columnId: newColumnId,
-      };
-      if (to === 'done') {
-        updatePayload.completedAt = new Date();
-      }
-      await taskRepo.update(payload.id, updatePayload);
-      await historyRepo.insert({
-        taskId: payload.id,
-        changedBy: payload.userId,
-        fieldName: 'status',
-        oldValue: from,
-        newValue: to,
-      });
-
-      const event = this.statusToEvent(from, to);
-      if (event)
-        this.emit(event, {
-          taskId: payload.id,
-          userId: payload.userId,
-          projectId: task.projectId,
-        });
-    });
-
-    return this.taskService.findOneOrThrow(payload.id);
   }
 
-  private statusToEvent(from: TaskStatus, to: TaskStatus): string | null {
-    if (to === 'cancelled') return 'task.cancelled';
-    if (from === 'todo' && to === 'in_progress') return 'task.started';
-    if (from === 'in_progress' && to === 'review') return 'task.in_review';
-    if (to === 'done') return 'task.completed';
-    if (from === 'review' && to === 'in_progress') return 'task.rejected';
-    if (from === 'done' && to === 'in_progress') return 'task.reopened';
-    return null;
-  }
-
-  @MessagePattern(NATS_PATTERNS.TASK.REORDER)
+  // Subject literal matches NATS_PATTERNS.TASK.REORDER (avoids BAD_SUBJECT if dist/libs/shared is stale).
+  @MessagePattern('task.reorder')
   async reorder(@Payload() payload: ReorderPayload) {
-    const task = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id);
+    if (payload.expectedUpdatedAt) {
+      const actual = issue.updatedAt?.toISOString?.();
+      if (actual && actual !== payload.expectedUpdatedAt) {
+        throw new RpcException({
+          code: 'CONFLICT',
+          message: 'Issue was updated by another user. Refresh and retry.',
+        });
+      }
+    }
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.taskService.assertProjectCapability(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+      'issue:reorder',
+    );
+    await this.issueService.assertIssueNotInCompletedSprint(
+      issue,
+      payload.userId,
+      payload.orgId,
       payload.authRole,
     );
 
-    let eventToEmit: string | null = null;
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const board = await this.taskService.getBoardForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+
+    const colOf = (i: Issue) =>
+      this.taskService.columnIdForIssueStatusString(i.status, columns);
+
+    const transitionHolder: {
+      value: {
+        from: IssueWorkflowStatus;
+        to: IssueWorkflowStatus;
+      } | null;
+    } = { value: null };
 
     await this.dataSource.transaction(async (manager) => {
-      const repo = manager.getRepository(Task);
-      const current = await repo.findOne({ where: { id: payload.id } });
+      const issueRepo = manager.getRepository(Issue);
+      const current = await issueRepo.findOne({ where: { id: payload.id } });
       if (!current) return;
-      const sameColumn = current.columnId === payload.columnId;
-      const targetPosition = Math.max(0, payload.position);
 
-      if (sameColumn) {
-        const from = current.position;
-        if (from === targetPosition) return;
-        const tasks = await repo.find({
-          where: { columnId: payload.columnId },
-          order: { position: 'ASC' },
-        });
-        const idx = tasks.findIndex((t) => t.id === payload.id);
+      const all = await issueRepo.find({
+        where: { projectId: current.projectId, deletedAt: IsNull() },
+        order: { rank: 'ASC' },
+      });
+
+      const fromCol = colOf(current);
+      const targetCol = payload.columnId;
+      /** 0-based insert index in the column list (RBD-style: index in list after removing the dragged item). */
+      const rawPos = Number(payload.position);
+      let targetPosition = Number.isFinite(rawPos)
+        ? Math.max(0, Math.floor(rawPos))
+        : 0;
+
+      if (!fromCol || !targetCol) return;
+      if (fromCol !== targetCol) {
+        const limits = board?.wipLimits ?? null;
+        const targetName = String(
+          columns.find((c) => c.id === targetCol)?.name ?? '',
+        );
+        const rawLimit =
+          (limits &&
+            (limits[targetCol] ??
+              limits[String(targetCol)] ??
+              limits[targetName] ??
+              null)) ??
+          null;
+        const parsedLimit = Number(rawLimit);
+        if (Number.isFinite(parsedLimit) && parsedLimit > 0) {
+          const targetCount = all.filter((i) => colOf(i) === targetCol).length;
+          if (targetCount >= parsedLimit) {
+            throw new RpcException({
+              code: 'VALIDATION_ERROR',
+              message: `WIP limit exceeded for target column (${parsedLimit})`,
+            });
+          }
+        }
+      }
+
+      if (fromCol === targetCol) {
+        const inCol = all
+          .filter((i) => colOf(i) === fromCol)
+          .sort((a, b) => String(a.rank).localeCompare(String(b.rank)));
+        const idx = inCol.findIndex((i) => i.id === payload.id);
         if (idx < 0) return;
-        const reordered = tasks.filter((t) => t.id !== payload.id);
-        reordered.splice(targetPosition, 0, current);
-        for (let i = 0; i < reordered.length; i++) {
-          await repo.update(reordered[i].id, { position: i });
-        }
+        const reordered = inCol.filter((i) => i.id !== payload.id);
+        targetPosition = Math.min(targetPosition, reordered.length);
+        if (idx === targetPosition) return;
+        const left = targetPosition > 0 ? reordered[targetPosition - 1].rank : null;
+        const right =
+          targetPosition < reordered.length ? reordered[targetPosition].rank : null;
+        await issueRepo.update(payload.id, {
+          rank: rankBetween(left ? String(left) : null, right ? String(right) : null),
+        });
       } else {
-        const oldColTasks = await repo.find({
-          where: { columnId: current.columnId },
-          order: { position: 'ASC' },
-        });
-        const newColTasks = await repo.find({
-          where: { columnId: payload.columnId },
-          order: { position: 'ASC' },
-        });
-        for (let i = current.position + 1; i < oldColTasks.length; i++) {
-          await repo.update(oldColTasks[i].id, { position: i - 1 });
+        const targetColumn = columns.find((c) => c.id === targetCol) as
+          | (typeof columns)[number] & { mappedStatusIds?: string[] }
+          | undefined;
+        if (!targetColumn) {
+          throw new RpcException({
+            code: 'NOT_FOUND',
+            message: 'Target column not found',
+          });
         }
-        const toShift = newColTasks
-          .filter((t) => t.position >= targetPosition)
-          .sort((a, b) => b.position - a.position);
-        for (const t of toShift) {
-          await repo.update(t.id, { position: t.position + 1 });
+        const mappedStatusIds = targetColumn.mappedStatusIds ?? [];
+        if (mappedStatusIds.length === 0) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message:
+              'Target column is not mapped to any workflow status. Update board column mapping first.',
+          });
         }
-        await repo.update(payload.id, {
-          columnId: payload.columnId,
-          position: targetPosition,
-        });
-
-        const newStatus = await this.taskService.resolveStatusFromColumnId(
-          task.projectId,
-          payload.columnId,
+        const wf1 = await this.taskService.getWorkflowForProject(
           payload.userId,
           payload.orgId,
+          issue.projectId,
           payload.authRole,
         );
-        const updatePayload: Partial<Task> = { status: newStatus };
-        if (newStatus === 'done')
-          (updatePayload as Task).completedAt = new Date();
-        await repo.update(payload.id, updatePayload);
+        const wf2 = await this.taskService.getWorkflowV2ForProject(
+          payload.userId,
+          payload.orgId,
+          issue.projectId,
+          payload.authRole,
+        );
+        if (!wf2?.statuses?.length) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message:
+              'Workflow V2 is required for mapped columns. Please update board/workflow configuration.',
+          });
+        }
+        const statusById = new Map(
+          wf2.statuses.map((s) => [String(s.id), String(s.key).toLowerCase()]),
+        );
+        const mappedStatuses = mappedStatusIds
+          .map((sid) => statusById.get(String(sid)))
+          .filter(
+            (s): s is IssueWorkflowStatus =>
+              !!s &&
+              [
+                'backlog',
+                'todo',
+                'in_progress',
+                'review',
+                'done',
+                'cancelled',
+              ].includes(s),
+          );
+        if (mappedStatuses.length === 0) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message:
+              'Target column mapping references unknown statuses. Update board/workflow mapping.',
+          });
+        }
+        const from = String(current.status).toLowerCase();
+        const allowed = new Set(
+          (wf1.transitions?.[from] ?? []).map((t) => String(t).toLowerCase()),
+        );
+        let newStatus =
+          mappedStatuses.find((s) => s === from) ??
+          mappedStatuses.find((s) => allowed.has(String(s).toLowerCase())) ??
+          mappedStatuses[0];
+        const allowedTransitions = (wf1.transitions?.[from] ?? []).map((s) =>
+          String(s).toLowerCase(),
+        );
+        if (!allowedTransitions.includes(String(newStatus).toLowerCase())) {
+          const allowedToTarget = allowedTransitions.filter((status) => {
+            try {
+              return (
+                this.taskService.resolveColumnIdForStatusWithColumns(
+                  status as IssueWorkflowStatus,
+                  columns,
+                ) === targetCol
+              );
+            } catch {
+              return false;
+            }
+          }) as IssueWorkflowStatus[];
+          if (allowedToTarget.length > 0) {
+            newStatus = allowedToTarget[0];
+          }
+        }
+        // Board drag-and-drop is intentionally permissive: any column -> any column.
+        // We still enforce membership/capability, completed-sprint lock, and WIP limit.
+        const oldStatus = current.status as IssueWorkflowStatus;
+        const updatePayload: Partial<Issue> = { status: newStatus };
+        if (newStatus === 'done') {
+          updatePayload.completedAt = new Date();
+          if (!current.resolution) updatePayload.resolution = 'Done';
+        } else if (oldStatus === 'done') {
+          updatePayload.completedAt = null;
+          updatePayload.resolution = null;
+        }
 
-        const historyRepo = manager.getRepository(TaskHistory);
-        await historyRepo.insert({
-          taskId: payload.id,
-          changedBy: payload.userId,
-          fieldName: 'status',
-          oldValue: current.status,
-          newValue: newStatus,
+        await issueRepo.update(
+          payload.id,
+          updatePayload as QueryDeepPartialEntity<Issue>,
+        );
+        if (String(oldStatus) !== String(newStatus)) {
+          await this.taskService.recordStatusChangeTx(
+            manager,
+            payload.id,
+            payload.userId,
+            String(oldStatus),
+            String(newStatus),
+          );
+          transitionHolder.value = {
+            from: oldStatus,
+            to: newStatus,
+          };
+        }
+
+        const newColIssues = all
+          .filter(
+            (i) =>
+              colOf(i) === targetCol &&
+              i.id !== payload.id,
+          )
+          .sort((a, b) => String(a.rank).localeCompare(String(b.rank)));
+        targetPosition = Math.min(targetPosition, newColIssues.length);
+        const left =
+          targetPosition > 0 ? newColIssues[targetPosition - 1].rank : null;
+        const right =
+          targetPosition < newColIssues.length
+            ? newColIssues[targetPosition].rank
+            : null;
+        await issueRepo.update(payload.id, {
+          ...(updatePayload as QueryDeepPartialEntity<Issue>),
+          rank: rankBetween(left ? String(left) : null, right ? String(right) : null),
         });
-        eventToEmit = this.statusToEvent(current.status, newStatus);
       }
     });
 
-    if (eventToEmit) {
-      this.emit(eventToEmit, {
-        taskId: payload.id,
-        userId: payload.userId,
-        projectId: task.projectId,
-        orgId: payload.orgId,
-      });
+    if (transitionHolder.value) {
+      this.issueService.emitTransitionSideEffects(
+        transitionHolder.value.from,
+        transitionHolder.value.to,
+        {
+          issueId: payload.id,
+          userId: payload.userId,
+          projectId: issue.projectId,
+          orgId: payload.orgId,
+        },
+      );
     }
 
-    return this.taskService.findOneOrThrow(payload.id);
+    return this.issueService.toTaskLike(
+      await this.taskService.findOneOrThrow(payload.id),
+      columns,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.ARCHIVE)
@@ -505,17 +742,40 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const task = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.issueService.assertIssueDeleteCap(
+      issue,
+      payload.userId,
+      payload.orgId,
       payload.authRole,
     );
 
-    await this.taskRepo.update(id, { isArchived: true });
+    await this.issueRepo.update(id, { deletedAt: new Date() });
+    this.emit('issue.deleted', {
+      issueId: id,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+    });
+    void this.issueActivityService.record(id, payload.userId, 'deleted', {
+      key: issue.key,
+    });
     this.emit('time.close_open_sessions', { taskId: id });
-    return this.taskService.findOneOrThrow(id);
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.issueService.toTaskLike(
+      await this.taskService.findOneOrThrow(id),
+      columns,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.ADD_COMMENT)
@@ -526,12 +786,19 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
+    );
+    await this.taskService.assertProjectCapability(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+      'comment:add',
     );
 
     const content = payload.content?.trim();
@@ -542,7 +809,7 @@ export class TaskSvcController {
       });
     const comment = await this.commentRepo.save(
       this.commentRepo.create({
-        taskId,
+        issueId: taskId,
         userId: payload.userId,
         content,
       }),
@@ -552,7 +819,32 @@ export class TaskSvcController {
       commentId: comment.id,
       userId: payload.userId,
     });
-    return comment;
+    this.emit('issue.commented', {
+      issueId: taskId,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      commentId: comment.id,
+      userId: payload.userId,
+    });
+    this.emit('issue.comment_added', {
+      issueId: taskId,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      commentId: comment.id,
+      userId: payload.userId,
+      contentPreview: content.length > 500 ? content.slice(0, 500) : content,
+    });
+    this.emit('comment_added', {
+      issueId: taskId,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      commentId: comment.id,
+      userId: payload.userId,
+    });
+    void this.issueActivityService.record(taskId, payload.userId, 'comment_added', {
+      commentId: comment.id,
+    });
+    return { ...comment, taskId: comment.issueId };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.UPDATE_COMMENT)
@@ -569,16 +861,16 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Content required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
     const comment = await this.commentRepo.findOne({
-      where: { id: commentId, taskId },
+      where: { id: commentId, issueId: taskId },
     });
     if (!comment)
       throw new RpcException({
@@ -594,7 +886,7 @@ export class TaskSvcController {
     comment.content = payload.content.trim();
     comment.isEdited = true;
     await this.commentRepo.save(comment);
-    return comment;
+    return { ...comment, taskId: comment.issueId };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.DELETE_COMMENT)
@@ -609,16 +901,16 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and comment id required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
     const comment = await this.commentRepo.findOne({
-      where: { id: commentId, taskId },
+      where: { id: commentId, issueId: taskId },
     });
     if (!comment)
       throw new RpcException({
@@ -648,11 +940,11 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
@@ -663,15 +955,19 @@ export class TaskSvcController {
 
     const attachment = await this.attachmentRepo.save(
       this.attachmentRepo.create({
-        taskId,
-        uploadedBy: payload.userId,
+        issueId: taskId,
+        userId: payload.userId,
         fileName,
         fileSize: String(fileSize),
         fileType,
         storagePath,
       }),
     );
-    return attachment;
+    return {
+      ...attachment,
+      taskId: attachment.issueId,
+      uploadedBy: attachment.userId,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_ATTACHMENT)
@@ -683,23 +979,27 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and attachId required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
     const attachment = await this.attachmentRepo.findOne({
-      where: { id: attachId, taskId },
+      where: { id: attachId, issueId: taskId },
     });
     if (!attachment)
       throw new RpcException({
         code: 'NOT_FOUND',
         message: 'Attachment not found',
       });
-    return attachment;
+    return {
+      ...attachment,
+      taskId: attachment.issueId,
+      uploadedBy: attachment.userId,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.DELETE_ATTACHMENT)
@@ -713,16 +1013,16 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and attachId required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
     const attachment = await this.attachmentRepo.findOne({
-      where: { id: attachId, taskId },
+      where: { id: attachId, issueId: taskId },
     });
     if (!attachment)
       throw new RpcException({
@@ -741,16 +1041,16 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
-    return this.historyRepo.find({
-      where: { taskId },
+    return this.statusHistoryRepo.find({
+      where: { issueId: taskId },
       order: { changedAt: 'DESC' },
     });
   }
@@ -771,20 +1071,20 @@ export class TaskSvcController {
       });
 
     try {
-      const task = await this.taskService.findOneOrThrow(taskId);
+      const issue = await this.taskService.findOneOrThrow(taskId);
       await this.taskService.assertProjectMembership(
         payload.userId,
         payload.orgId,
-        task.projectId,
+        issue.projectId,
         payload.authRole,
       );
-      const other = await this.taskRepo.findOne({ where: { id: dependsOnId } });
+      const other = await this.issueRepo.findOne({ where: { id: dependsOnId } });
       if (!other)
         throw new RpcException({
           code: 'NOT_FOUND',
           message: 'Depends-on task not found',
         });
-      if (other.projectId !== task.projectId)
+      if (other.projectId !== issue.projectId)
         throw new RpcException({
           code: 'VALIDATION_ERROR',
           message: 'Dependency must be in same project',
@@ -797,8 +1097,12 @@ export class TaskSvcController {
           message: 'Circular dependency',
         });
 
-      const existing = await this.depRepo.findOne({
-        where: { taskId, dependsOnId },
+      const existing = await this.linkRepo.findOne({
+        where: {
+          targetId: taskId,
+          sourceId: dependsOnId,
+          linkType: 'blocks',
+        },
       });
       if (existing)
         throw new RpcException({
@@ -806,20 +1110,24 @@ export class TaskSvcController {
           message: 'Dependency already exists',
         });
 
-      const dep = await this.depRepo.save(
-        this.depRepo.create({ taskId, dependsOnId }),
+      const dep = await this.linkRepo.save(
+        this.linkRepo.create({
+          sourceId: dependsOnId,
+          targetId: taskId,
+          linkType: 'blocks',
+          createdBy: payload.userId,
+        }),
       );
-      // Plain object — avoids any ORM / circular-ref issues over NATS JSON encoding.
       return {
         id: dep.id,
-        taskId: dep.taskId,
-        dependsOnId: dep.dependsOnId,
+        taskId: dep.targetId,
+        dependsOnId: dep.sourceId,
         createdAt: dep.createdAt,
       };
     } catch (e) {
       if (e instanceof RpcException) throw e;
       if (e instanceof QueryFailedError) {
-        const pg = e.driverError as { code?: string; detail?: string } | undefined;
+        const pg = e.driverError as { code?: string } | undefined;
         if (pg?.code === '23505') {
           throw new RpcException({
             code: 'VALIDATION_ERROR',
@@ -852,53 +1160,83 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and depId required',
       });
-    const task = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
-      task.projectId,
+      issue.projectId,
       payload.authRole,
     );
 
-    const dep = await this.depRepo.findOne({ where: { id: depId, taskId } });
+    const dep = await this.linkRepo.findOne({
+      where: { id: depId, targetId: taskId, linkType: 'blocks' },
+    });
     if (!dep)
       throw new RpcException({
         code: 'NOT_FOUND',
         message: 'Dependency not found',
       });
-    await this.depRepo.remove(dep);
+    await this.linkRepo.remove(dep);
     return { success: true };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.LIST_FOR_KANBAN)
-  async listForKanban(@Payload() payload: { projectId: string }) {
-    const tasks = await this.taskRepo.find({
-      where: { projectId: payload.projectId, isArchived: false },
-      order: { columnId: 'ASC', position: 'ASC' },
+  async listForKanban(
+    @Payload()
+    payload: {
+      projectId: string;
+      columns?: Array<{
+        id: string;
+        name: string;
+        position: number;
+        isDoneCol: boolean;
+      }>;
+    },
+  ) {
+    const issues = await this.issueRepo.find({
+      where: { projectId: payload.projectId, deletedAt: IsNull() },
+      order: { rank: 'ASC' },
     });
-    return tasks.map((t) => ({
-      id: t.id,
-      columnId: t.columnId,
-      position: t.position,
-      title: t.title,
-      priority: t.priority,
-      dueDate: t.dueDate,
-      estimatedHours: t.estimatedHours,
-      actualHours: t.actualHours,
-      status: t.status,
-      assignee: t.assigneeId,
+    const cols = payload.columns;
+    if (!cols?.length) {
+      return issues.map((i) => ({
+        id: i.id,
+        columnId: null,
+        position: i.rank,
+        title: i.title,
+        priority: i.priority,
+        dueDate: i.dueDate,
+        estimatedHours: i.originalEst / 3600,
+        actualHours: i.timeLogged / 3600,
+        status: i.status,
+        assignee: i.assigneeId,
+      }));
+    }
+    return issues.map((i) => ({
+      id: i.id,
+      columnId:
+        this.taskService.columnIdForIssueStatusString(i.status, cols) ??
+        cols[0].id,
+      position: i.rank,
+      title: i.title,
+      priority: i.priority,
+      dueDate: i.dueDate,
+      estimatedHours: i.originalEst / 3600,
+      actualHours: i.timeLogged / 3600,
+      status: i.status,
+      assignee: i.assigneeId,
     }));
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS)
   async projectStatusCounts(@Payload() payload: { projectId: string }) {
-    const rows = await this.taskRepo
-      .createQueryBuilder('t')
-      .select('t.status', 'status')
+    const rows = await this.issueRepo
+      .createQueryBuilder('i')
+      .select('i.status', 'status')
       .addSelect('COUNT(*)', 'cnt')
-      .where('t.project_id = :projectId', { projectId: payload.projectId })
-      .andWhere('t.is_archived = false')
-      .groupBy('t.status')
+      .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.deleted_at IS NULL')
+      .groupBy('i.status')
       .getRawMany<{ status: string; cnt: string }>();
 
     const counts = {
@@ -918,9 +1256,35 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.COUNT_BY_COLUMN)
-  async countByColumn(@Payload() payload: { columnId: string }) {
-    const result = await this.taskRepo.count({
-      where: { columnId: payload.columnId },
+  async countByColumn(
+    @Payload()
+    payload: {
+      columnId: string;
+      projectId: string;
+      userId: string;
+      orgId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+    const status = await this.taskService.resolveStatusFromColumnId(
+      payload.projectId,
+      payload.columnId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const result = await this.issueRepo.count({
+      where: {
+        projectId: payload.projectId,
+        status: String(status),
+        deletedAt: IsNull(),
+      },
     });
     return { count: result };
   }
@@ -955,62 +1319,65 @@ export class TaskSvcController {
         actualHours: 0,
       };
     }
-    const qb = this.taskRepo
-      .createQueryBuilder('t')
-      .where('t.assignee_id = :userId', { userId: payload.userId })
-      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-      .andWhere('t.is_archived = false');
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL');
     const startDate = payload.startDate;
     const endDate = payload.endDate;
     const tasksStarted =
       startDate && endDate
         ? await qb
             .clone()
-            .andWhere('t.created_at::date >= :start', { start: startDate })
-            .andWhere('t.created_at::date <= :end', { end: endDate })
+            .andWhere('i.created_at::date >= :start', { start: startDate })
+            .andWhere('i.created_at::date <= :end', { end: endDate })
             .getCount()
         : await qb.clone().getCount();
     const tasksCompleted =
       startDate && endDate
-        ? await this.taskRepo
-            .createQueryBuilder('t')
-            .where('t.assignee_id = :userId', { userId: payload.userId })
-            .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-            .andWhere('t.is_archived = false')
-            .andWhere('t.status = :done', { done: 'done' })
-            .andWhere('t.completed_at IS NOT NULL')
-            .andWhere('t.completed_at::date >= :start', { start: startDate })
-            .andWhere('t.completed_at::date <= :end', { end: endDate })
+        ? await this.issueRepo
+            .createQueryBuilder('i')
+            .where('i.assignee_id = :userId', { userId: payload.userId })
+            .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+            .andWhere('i.deleted_at IS NULL')
+            .andWhere('i.status = :done', { done: 'done' })
+            .andWhere('i.completed_at IS NOT NULL')
+            .andWhere('i.completed_at::date >= :start', { start: startDate })
+            .andWhere('i.completed_at::date <= :end', { end: endDate })
             .getCount()
-        : await this.taskRepo
-            .createQueryBuilder('t')
-            .where('t.assignee_id = :userId', { userId: payload.userId })
-            .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-            .andWhere('t.is_archived = false')
-            .andWhere('t.status = :done', { done: 'done' })
+        : await this.issueRepo
+            .createQueryBuilder('i')
+            .where('i.assignee_id = :userId', { userId: payload.userId })
+            .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+            .andWhere('i.deleted_at IS NULL')
+            .andWhere('i.status = :done', { done: 'done' })
             .getCount();
     const today = new Date().toISOString().slice(0, 10);
-    const tasksOverdue = await this.taskRepo
-      .createQueryBuilder('t')
-      .where('t.assignee_id = :userId', { userId: payload.userId })
-      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-      .andWhere('t.is_archived = false')
-      .andWhere('t.due_date < :today', { today })
-      .andWhere('t.status NOT IN (:...statuses)', {
+    const tasksOverdue = await this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('i.due_date < :today', { today })
+      .andWhere('i.status NOT IN (:...statuses)', {
         statuses: ['done', 'cancelled'],
       })
       .getCount();
-    const sums = await this.taskRepo
-      .createQueryBuilder('t')
-      .select('COALESCE(SUM(CAST(t.estimated_hours AS DECIMAL)), 0)', 'est')
-      .addSelect('COALESCE(SUM(CAST(t.actual_hours AS DECIMAL)), 0)', 'act')
-      .where('t.assignee_id = :userId', { userId: payload.userId })
-      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-      .andWhere('t.is_archived = false');
+    const sums = await this.issueRepo
+      .createQueryBuilder('i')
+      .select(
+        'COALESCE(SUM(i.original_est) / 3600.0, 0)',
+        'est',
+      )
+      .addSelect('COALESCE(SUM(i.time_logged) / 3600.0, 0)', 'act')
+      .where('i.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL');
     if (startDate && endDate) {
       sums
-        .andWhere('t.created_at::date >= :start', { start: startDate })
-        .andWhere('t.created_at::date <= :end', { end: endDate });
+        .andWhere('i.created_at::date >= :start', { start: startDate })
+        .andWhere('i.created_at::date <= :end', { end: endDate });
     }
     const row = await sums.getRawOne<{ est: string; act: string }>();
     return {
@@ -1046,24 +1413,24 @@ export class TaskSvcController {
     if (projectIds.length === 0) {
       return [];
     }
-    const tasks = await this.taskRepo
-      .createQueryBuilder('t')
-      .where('t.assignee_id = :userId', { userId: payload.userId })
-      .andWhere('t.project_id IN (:...ids)', { ids: projectIds })
-      .andWhere('t.is_archived = false')
+    const issues = await this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
       .andWhere(
-        '(t.completed_at IS NOT NULL AND t.completed_at::date BETWEEN :rstart AND :rend) OR (t.updated_at::date BETWEEN :rstart AND :rend) OR (t.created_at::date BETWEEN :rstart AND :rend)',
+        '(i.completed_at IS NOT NULL AND i.completed_at::date BETWEEN :rstart AND :rend) OR (i.updated_at::date BETWEEN :rstart AND :rend) OR (i.created_at::date BETWEEN :rstart AND :rend)',
         {
           rstart: payload.startDate,
           rend: payload.endDate,
         },
       )
-      .orderBy('t.updated_at', 'DESC')
+      .orderBy('i.updated_at', 'DESC')
       .getMany();
 
-    return tasks.map((task) => {
-      const est = parseFloat(task.estimatedHours ?? '0') || 0;
-      const act = parseFloat(task.actualHours ?? '0') || 0;
+    return issues.map((issue) => {
+      const est = (issue.originalEst ?? 0) / 3600;
+      const act = (issue.timeLogged ?? 0) / 3600;
       let efficiencyPct: number | null = null;
       if (est > 0) {
         efficiencyPct = Math.min(100, Math.round((act / est) * 100));
@@ -1072,11 +1439,11 @@ export class TaskSvcController {
       }
       return {
         task: {
-          id: task.id,
-          title: task.title,
-          status: task.status,
-          projectId: task.projectId,
-          columnId: task.columnId,
+          id: issue.id,
+          title: issue.title,
+          status: issue.status,
+          projectId: issue.projectId,
+          columnId: null,
         },
         efficiencyPct,
       };
@@ -1100,15 +1467,15 @@ export class TaskSvcController {
       : [];
     if (projectIds.length === 0) return [];
     const today = new Date().toISOString().slice(0, 10);
-    const tasks = await this.taskRepo
-      .createQueryBuilder('t')
-      .select('t.id', 'taskId')
-      .addSelect('t.assignee_id', 'userId')
-      .addSelect('t.project_id', 'projectId')
-      .where('t.project_id IN (:...ids)', { ids: projectIds })
-      .andWhere('t.is_archived = false')
-      .andWhere('t.due_date < :today', { today })
-      .andWhere('t.status NOT IN (:...statuses)', {
+    const rows = await this.issueRepo
+      .createQueryBuilder('i')
+      .select('i.id', 'taskId')
+      .addSelect('i.assignee_id', 'userId')
+      .addSelect('i.project_id', 'projectId')
+      .where('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('i.due_date < :today', { today })
+      .andWhere('i.status NOT IN (:...statuses)', {
         statuses: ['done', 'cancelled'],
       })
       .getRawMany<{
@@ -1116,10 +1483,495 @@ export class TaskSvcController {
         userId: string | null;
         projectId: string;
       }>();
-    return tasks.map((t) => ({
+    return rows.map((t) => ({
       taskId: t.taskId,
       userId: t.userId,
       projectId: t.projectId,
     }));
+  }
+
+  /** §16.2 — soft delete (alias of archive semantics). */
+  @MessagePattern(NATS_PATTERNS.TASK.DELETE_ISSUE)
+  async deleteIssue(@Payload() payload: IdPayload) {
+    return this.archive(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.TRANSITION_ISSUE)
+  async transitionIssue(@Payload() payload: ChangeStatusPayload) {
+    return this.changeStatus(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.ASSIGN_ISSUE)
+  async assignIssue(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      assigneeId: string | null;
+      authRole?: string;
+    },
+  ) {
+    const issue = await this.taskService.findOneOrThrow(payload.id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.issueService.assertIssueEditCap(
+      issue,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const fromAssigneeId = issue.assigneeId;
+    await this.issueRepo.update(payload.id, {
+      assigneeId: payload.assigneeId,
+    });
+    this.emit('issue.assignee_changed', {
+      issueId: issue.id,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      userId: payload.userId,
+      fromAssigneeId,
+      toAssigneeId: payload.assigneeId,
+    });
+    void this.issueActivityService.record(issue.id, payload.userId, 'assigned', {
+      fromAssigneeId,
+      toAssigneeId: payload.assigneeId,
+    });
+    this.emit('task.assigned', {
+      taskId: issue.id,
+      assigneeId: payload.assigneeId,
+      orgId: payload.orgId,
+      projectId: issue.projectId,
+      assignedBy: payload.userId,
+    });
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.issueService.toTaskLike(
+      await this.taskService.findOneOrThrow(payload.id),
+      columns,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.ADD_WORKLOG)
+  async addWorklog(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      issueId?: string;
+      taskId?: string;
+      timeSpent: number;
+      comment?: string;
+      loggedDate?: string;
+      source?: string;
+      authRole?: string;
+    },
+  ) {
+    const id = payload.issueId ?? payload.taskId;
+    if (!id || payload.timeSpent == null)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issueId and timeSpent required',
+      });
+    return this.issueService.logWork({
+      issueId: id,
+      userId: payload.userId,
+      orgId: payload.orgId,
+      timeSpent: payload.timeSpent,
+      comment: payload.comment,
+      loggedDate: payload.loggedDate,
+      source: payload.source,
+      authRole: payload.authRole,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_WORKLOGS)
+  async listWorklogs(
+    @Payload()
+    payload: IdPayload & { issueId?: string; authRole?: string },
+  ) {
+    const id = payload.issueId ?? payload.taskId ?? payload.id;
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issue id required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    return this.worklogRepo.find({
+      where: { issueId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.ADD_WATCHER)
+  async addWatcher(@Payload() payload: IdPayload & { watchUserId?: string }) {
+    const id = payload.taskId ?? payload.id;
+    const watchUserId = payload.watchUserId ?? payload.userId;
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issue id required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.watcherRepo.save(
+      this.watcherRepo.create({ issueId: id, userId: watchUserId }),
+    );
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.REMOVE_WATCHER)
+  async removeWatcher(@Payload() payload: IdPayload & { watchUserId?: string }) {
+    const id = payload.taskId ?? payload.id;
+    const watchUserId = payload.watchUserId ?? payload.userId;
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issue id required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.watcherRepo.delete({ issueId: id, userId: watchUserId });
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.ADD_ISSUE_LINK)
+  async addIssueLink(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      issueId?: string;
+      taskId?: string;
+      targetIssueId: string;
+      linkType: IssueLinkType | string;
+      authRole?: string;
+    },
+  ) {
+    const id = payload.issueId ?? payload.taskId;
+    if (!id || !payload.targetIssueId || !payload.linkType)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issueId, targetIssueId, linkType required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    const norm = normalizeIssueLink(id, payload.targetIssueId, payload.linkType);
+    const srcIssue = await this.taskService.findOneOrThrow(norm.sourceId);
+    const tgtIssue = await this.taskService.findOneOrThrow(norm.targetId);
+    if (
+      srcIssue.projectId !== issue.projectId ||
+      tgtIssue.projectId !== issue.projectId
+    ) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid target issue',
+      });
+    }
+    await assertLinkBusinessRules(
+      this.linkRepo,
+      norm.sourceId,
+      norm.targetId,
+      String(norm.linkType),
+    );
+    const link = await this.linkRepo.save(
+      this.linkRepo.create({
+        sourceId: norm.sourceId,
+        targetId: norm.targetId,
+        linkType: norm.linkType,
+        createdBy: payload.userId,
+      }),
+    );
+    void this.issueActivityService.record(id, payload.userId, 'link_added', {
+      targetIssueId: norm.targetId,
+      linkType: norm.linkType,
+    });
+    return link;
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.REMOVE_ISSUE_LINK)
+  async removeIssueLink(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      issueId?: string;
+      taskId?: string;
+      linkId: string;
+      authRole?: string;
+    },
+  ) {
+    const id = payload.issueId ?? payload.taskId;
+    if (!id || !payload.linkId)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issueId and linkId required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    const link = await this.linkRepo.findOne({
+      where: { id: payload.linkId },
+    });
+    if (
+      link &&
+      link.sourceId !== id &&
+      link.targetId !== id
+    ) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Link not found',
+      });
+    }
+    if (!link)
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Link not found',
+      });
+    await this.linkRepo.remove(link);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.BULK_UPDATE_ISSUES)
+  async bulkUpdateIssues(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      issueIds: string[];
+      updates: Partial<{
+        status: string;
+        assigneeId: string | null;
+        sprintId: string | null;
+      }>;
+      authRole?: string;
+    },
+  ) {
+    if (!payload.issueIds?.length)
+      return { updated: 0 };
+    let n = 0;
+    for (const id of payload.issueIds) {
+      const issue = await this.taskService.findOneOrThrow(id);
+      await this.taskService.assertProjectMembership(
+        payload.userId,
+        payload.orgId,
+        issue.projectId,
+        payload.authRole,
+      );
+      await this.issueService.assertIssueNotInCompletedSprint(
+        issue,
+        payload.userId,
+        payload.orgId,
+        payload.authRole,
+      );
+      const u: Partial<Issue> = {};
+      if (payload.updates.status !== undefined)
+        u.status = payload.updates.status;
+      if (payload.updates.assigneeId !== undefined)
+        u.assigneeId = payload.updates.assigneeId;
+      if (payload.updates.sprintId !== undefined) {
+        const sid = payload.updates.sprintId;
+        if (sid === null || sid === '') {
+          u.sprintId = null;
+        } else {
+          await this.issueService.assertSprintInProject(
+            sid,
+            issue.projectId,
+            payload.userId,
+            payload.orgId,
+            payload.authRole,
+          );
+          u.sprintId = sid;
+        }
+      }
+      if (Object.keys(u).length) {
+        await this.issueRepo.update(id, u as QueryDeepPartialEntity<Issue>);
+        n++;
+      }
+    }
+    return { updated: n };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.RANK_ISSUE)
+  async rankIssue(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      id: string;
+      rank: number;
+      sprintId?: string | null;
+      expectedUpdatedAt?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.issueService.rankIssue(
+      payload.id,
+      payload.rank,
+      payload.sprintId,
+      payload.userId,
+      payload.orgId,
+      payload.expectedUpdatedAt,
+      payload.authRole,
+    );
+    const issue = await this.taskService.findOneOrThrow(payload.id);
+    this.emit('issue.ranked', {
+      issueId: issue.id,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      newRank: issue.rank,
+      sprintId: issue.sprintId,
+    });
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.issueService.toTaskLike(issue, columns);
+  }
+
+  // Subject literal matches NATS_PATTERNS.TASK.SPRINT_STATS (avoids BAD_SUBJECT if dist/libs/shared is stale).
+  @MessagePattern('task.sprint_stats')
+  async sprintStats(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      sprintId: string;
+      authRole?: string;
+    },
+  ) {
+    return this.issueService.getSprintStats(
+      payload.projectId,
+      payload.sprintId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.SPRINT_SNAPSHOT)
+  async sprintSnapshot(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      sprintId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+    const issues = await this.issueRepo.find({
+      where: {
+        projectId: payload.projectId,
+        sprintId: payload.sprintId,
+        deletedAt: IsNull(),
+      },
+      order: { rank: 'ASC' },
+    });
+    return {
+      issueCount: issues.length,
+      createdAt: new Date().toISOString(),
+      issues: issues.map((i) => ({
+        id: i.id,
+        key: i.key,
+        status: i.status,
+        issueType: i.issueType,
+        assigneeId: i.assigneeId,
+        storyPoints: i.storyPoints,
+        rank: i.rank,
+        resolution: i.resolution,
+        completedAt: i.completedAt,
+      })),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.SEARCH_ISSUES)
+  async searchIssues(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      /** RWQL string (§03); optional ORDER BY … at end */
+      rwql?: string;
+      q?: string;
+      status?: string;
+      assigneeId?: string;
+      versionId?: string;
+      page?: number;
+      limit?: number;
+      orderBy?: string;
+      authRole?: string;
+    },
+  ) {
+    const { issues, total, page, limit } =
+      await this.issueService.searchIssues({
+        rwql: payload.rwql,
+        q: payload.q,
+        status: payload.status,
+        assigneeId: payload.assigneeId,
+        versionId: payload.versionId,
+        projectId: payload.projectId,
+        orgId: payload.orgId,
+        userId: payload.userId,
+        authRole: payload.authRole,
+        page: payload.page,
+        limit: payload.limit,
+        orderBy: payload.orderBy,
+      });
+
+    const columns = await this.taskService.getColumnsForProject(
+      payload.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+
+    return {
+      data: issues.map((i) => this.issueService.toTaskLike(i, columns)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
   }
 }

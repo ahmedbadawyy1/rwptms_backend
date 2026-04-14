@@ -1,5 +1,5 @@
 import { Injectable, Inject } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
@@ -10,6 +10,7 @@ import { NATS_PATTERNS, resolveS3Config } from '@rwptms/shared';
 import { ReportExport } from './entities';
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
+import { ProjectReportsService } from './services/project-reports.service';
 
 @Injectable()
 export class ReportSvcCron {
@@ -22,6 +23,7 @@ export class ReportSvcCron {
     private readonly reportGenerator: ReportGeneratorService,
     private readonly kpiEvaluator: KpiEvaluatorService,
     private readonly config: ConfigService,
+    private readonly projectReports: ProjectReportsService,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
@@ -30,6 +32,12 @@ export class ReportSvcCron {
     const resolvedS3 = resolveS3Config(this.config);
     this.bucket = resolvedS3.bucket;
     this.s3 = new S3Client(resolvedS3.clientConfig);
+  }
+
+  /** §8 — CFD snapshots: status counts per project (tasks DB). Midnight UTC. */
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  async snapshotIssueStatusForCfd() {
+    await this.projectReports.insertIssueStatusSnapshots();
   }
 
   /** Generate daily reports for all users (spec 9.2). Run at 23:50 daily. */

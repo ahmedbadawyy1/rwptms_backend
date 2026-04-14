@@ -67,6 +67,35 @@ export const NATS_PATTERNS = {
     DELETE_COLUMN: 'project.delete_column',
     ADD_MEMBER: 'project.add_member',
     REMOVE_MEMBER: 'project.remove_member',
+    /** §16.1 — sprints */
+    LIST_SPRINTS: 'project.list_sprints',
+    CREATE_SPRINT: 'project.create_sprint',
+    START_SPRINT: 'project.start_sprint',
+    COMPLETE_SPRINT: 'project.complete_sprint',
+    ARCHIVE_SPRINT: 'project.archive_sprint',
+    /** §16.1 — epics (issues live in task-svc; may aggregate later) */
+    LIST_EPICS: 'project.list_epics',
+    /** §16.1 — board config (JSONB) */
+    GET_BOARD: 'project.get_board',
+    UPDATE_BOARD: 'project.update_board',
+    /** §16.1 — versions / releases */
+    LIST_VERSIONS: 'project.list_versions',
+    CREATE_VERSION: 'project.create_version',
+    /** Allocate next issue key PREFIX-n (used by task-svc or internal) */
+    ALLOCATE_ISSUE_KEY: 'project.allocate_issue_key',
+    /** §10 — list automation rules for a project */
+    LIST_AUTOMATION_RULES: 'project.list_automation_rules',
+    /** §10 — toggle or update rule (e.g. is_active) */
+    UPDATE_AUTOMATION_RULE: 'project.update_automation_rule',
+    /** JP-002 — §11 capability check */
+    CHECK_CAPABILITY: 'project.check_capability',
+    /** JP-020/021 — workflow transitions JSON */
+    GET_WORKFLOW: 'project.get_workflow',
+    /** V2 board/workflow separation */
+    LIST_BOARDS: 'project.list_boards',
+    CREATE_BOARD: 'project.create_board',
+    GET_BOARD_BY_ID: 'project.get_board_by_id',
+    UPDATE_BOARD_MAPPING: 'project.update_board_mapping',
   },
   TASK: {
     LIST: 'task.list',
@@ -91,6 +120,31 @@ export const NATS_PATTERNS = {
     LIST_FOR_KANBAN: 'task.list_for_kanban',
     PROJECT_STATUS_COUNTS: 'task.project_status_counts',
     COUNT_BY_COLUMN: 'task.count_by_column',
+    /** §16.2 — aliases / extended issue API */
+    SEARCH_ISSUES: 'task.search_issues',
+    DELETE_ISSUE: 'task.delete_issue',
+    TRANSITION_ISSUE: 'task.transition_issue',
+    ASSIGN_ISSUE: 'task.assign_issue',
+    ADD_WORKLOG: 'task.add_worklog',
+    LIST_WORKLOGS: 'task.list_worklogs',
+    ADD_WATCHER: 'task.add_watcher',
+    REMOVE_WATCHER: 'task.remove_watcher',
+    ADD_ISSUE_LINK: 'task.add_issue_link',
+    REMOVE_ISSUE_LINK: 'task.remove_issue_link',
+    BULK_UPDATE_ISSUES: 'task.bulk_update_issues',
+    RANK_ISSUE: 'task.rank_issue',
+    /** Internal — project-svc cron: issues due tomorrow / overdue for automation */
+    AUTOMATION_CANDIDATES: 'task.automation_candidates',
+    /** JP-073 — epics with aggregates */
+    LIST_EPICS: 'task.list_epics',
+    /** JP-004 — audit trail rows */
+    LIST_ISSUE_ACTIVITY: 'task.list_issue_activity',
+    /** JP-050 — before sprint complete: move incomplete issues */
+    SPRINT_COMPLETE_RESOLVE: 'task.sprint_complete_resolve',
+    /** Snapshot all sprint issues at completion time for historical reports */
+    SPRINT_SNAPSHOT: 'task.sprint_snapshot',
+    /** Aggregates for sprint planning / progress (story points, counts) */
+    SPRINT_STATS: 'task.sprint_stats',
   },
   TIME: {
     CHECKIN: 'time.checkin',
@@ -164,6 +218,13 @@ export const NATS_PATTERNS = {
     CREATE_THRESHOLD: 'report.create_threshold',
     UPDATE_THRESHOLD: 'report.update_threshold',
     DELETE_THRESHOLD: 'report.delete_threshold',
+    /** §8 — project management charts (task + project DB reads, Redis cache 1h) */
+    PROJECT_BURNDOWN: 'report.project.burndown',
+    PROJECT_VELOCITY: 'report.project.velocity',
+    PROJECT_CFD: 'report.project.cfd',
+    PROJECT_CONTROL_CHART: 'report.project.control_chart',
+    PROJECT_WORKLOAD: 'report.project.workload',
+    PROJECT_LEAD_TIME: 'report.project.lead_time',
   },
   NOTIF: {
     LIST: 'notif.list',

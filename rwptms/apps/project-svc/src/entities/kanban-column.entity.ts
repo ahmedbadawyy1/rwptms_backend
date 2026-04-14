@@ -10,7 +10,7 @@ import {
 import { Project } from './project.entity';
 
 @Entity('kanban_columns')
-@Unique(['projectId', 'position'])
+@Unique(['boardId', 'position'])
 export class KanbanColumn {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -18,6 +18,10 @@ export class KanbanColumn {
   @Column({ name: 'project_id' })
   @Index()
   projectId!: string;
+
+  @Column({ name: 'board_id', type: 'uuid', nullable: true })
+  @Index()
+  boardId!: string | null;
 
   @ManyToOne(() => Project, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'project_id' })
@@ -34,4 +38,8 @@ export class KanbanColumn {
 
   @Column({ name: 'is_done_col', default: false })
   isDoneCol!: boolean;
+
+  /** V2: explicit board mapping from workflow statuses to visual column */
+  @Column({ name: 'mapped_status_ids', type: 'text', array: true, default: '{}' })
+  mappedStatusIds!: string[];
 }

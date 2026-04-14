@@ -57,6 +57,7 @@
     "migration:revert:comm-svc": "bash ./scripts/typeorm-cli.sh migration:revert -d apps/comm-svc/src/database/typeorm.config.ts",
     "start:dev:comm-svc": "nest start comm-svc --watch",
     "migrate:all": "bash ./scripts/run-all-migrations.sh",
+    "migration:run:project-task": "pnpm migration:run:project-svc && pnpm migration:run:task-svc",
     "backfill:comm-orgs": "tsx scripts/backfill-comm-for-existing-orgs.ts",
     "schema:sync:all": "bash ./scripts/schema-sync-all.sh",
     "docker:prod:up": "docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build",

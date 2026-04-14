@@ -391,4 +391,105 @@ export class EventsController {
         roomId: event.roomId,
       });
   }
+
+  // ─── §11 — Project management (issues / sprints) → project:{projectId} ───
+
+  @EventPattern('issue.created')
+  handleIssueCreated(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:created', event);
+  }
+
+  @EventPattern('issue.assignee_changed')
+  handleIssueAssigneeChanged(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:assignee_changed', event);
+  }
+
+  @EventPattern('issue.updated')
+  handleIssueUpdated(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:updated', event);
+  }
+
+  @EventPattern('issue.deleted')
+  handleIssueDeleted(
+    @Payload() event: { projectId?: string; issueId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:deleted', event);
+  }
+
+  @EventPattern('issue.commented')
+  handleIssueCommented(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:commented', event);
+  }
+
+  /** JP-082 — same payload as issue.commented; distinct event for automation-aligned clients */
+  @EventPattern('issue.comment_added')
+  handleIssueCommentAdded(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:comment_added', event);
+  }
+
+  @EventPattern('sprint.started')
+  handleSprintStarted(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('sprint:started', event);
+  }
+
+  @EventPattern('sprint.completed')
+  handleSprintCompleted(
+    @Payload() event: { projectId?: string } & Record<string, unknown>,
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('sprint:completed', event);
+  }
+
+  @EventPattern('issue.ranked')
+  handleIssueRanked(
+    @Payload()
+    event: {
+      projectId?: string;
+      issueId?: string;
+      newRank?: number;
+      sprintId?: string | null;
+    },
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server.to(`project:${event.projectId}`).emit('issue:ranked', {
+      issueId: event.issueId,
+      newRank: event.newRank,
+      sprintId: event.sprintId ?? null,
+    });
+  }
 }

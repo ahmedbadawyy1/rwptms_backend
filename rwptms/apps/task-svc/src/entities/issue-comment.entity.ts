@@ -2,20 +2,24 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
-  JoinColumn,
 } from 'typeorm';
-import { Task } from './task.entity';
+import { Issue } from './issue.entity';
 
-@Entity('task_comments')
-export class TaskComment {
+@Entity('issue_comments')
+export class IssueComment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Column({ name: 'task_id' })
-  taskId!: string;
+  @Column({ name: 'issue_id' })
+  issueId!: string;
+
+  @ManyToOne(() => Issue, (i) => i.comments, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'issue_id' })
+  issue!: Issue;
 
   @Column({ name: 'user_id' })
   userId!: string;
@@ -31,8 +35,4 @@ export class TaskComment {
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
-
-  @ManyToOne(() => Task, (t) => t.comments, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'task_id' })
-  task!: Task;
 }

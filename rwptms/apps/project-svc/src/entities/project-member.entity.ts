@@ -29,7 +29,7 @@ export class ProjectMember {
   @Column({
     type: 'varchar',
     length: 30,
-    default: ProjectMemberRole.Contributor,
+    default: ProjectMemberRole.Developer,
   })
   role!: ProjectMemberRole | string;
 

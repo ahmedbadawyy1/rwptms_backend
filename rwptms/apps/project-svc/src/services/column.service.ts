@@ -14,10 +14,11 @@ export class ColumnService {
 
   async reorderColumns(
     projectId: string,
+    boardId: string | null,
     columnIds: string[],
   ): Promise<KanbanColumn[]> {
     const existing = await this.columnRepo.find({
-      where: { projectId },
+      where: boardId ? { projectId, boardId } : { projectId },
       order: { position: 'ASC' },
     });
     if (existing.length !== columnIds.length) {
@@ -44,7 +45,7 @@ export class ColumnService {
         for (let i = 0; i < columnIds.length; i++) {
           await manager.update(
             KanbanColumn,
-            { id: columnIds[i], projectId },
+            boardId ? { id: columnIds[i], projectId, boardId } : { id: columnIds[i], projectId },
             { position: 10_000 + i + 1 },
           );
         }
@@ -53,7 +54,7 @@ export class ColumnService {
         for (let i = 0; i < columnIds.length; i++) {
           await manager.update(
             KanbanColumn,
-            { id: columnIds[i], projectId },
+            boardId ? { id: columnIds[i], projectId, boardId } : { id: columnIds[i], projectId },
             { position: i + 1 },
           );
         }
@@ -69,7 +70,7 @@ export class ColumnService {
     }
 
     return this.columnRepo.find({
-      where: { projectId },
+      where: boardId ? { projectId, boardId } : { projectId },
       order: { position: 'ASC' },
     });
   }

@@ -1,20 +1,34 @@
 /**
- * Project domain enums. Use these in the frontend for type-safe status/role values.
+ * Project domain enums (§15 spec + gateway compatibility).
  */
 
-/** Project lifecycle status (project.status column). Default is active. */
+/** Project row status (§15.1). */
 export enum ProjectStatus {
   Active = 'active',
   Archived = 'archived',
-  Completed = 'completed',
 }
 
-/** Filter for list projects (maps to isArchived when active | archived). */
+/** Filter for list projects. */
 export type ProjectListStatusFilter = 'active' | 'archived';
 
-/** Role of a user within a project. */
+/**
+ * Roles within a project (§15.4 / task 01).
+ * Legacy values `owner` / `contributor` are still accepted for older rows.
+ */
 export enum ProjectMemberRole {
-  Owner = 'owner',
-  Contributor = 'contributor',
+  Admin = 'admin',
+  Manager = 'manager',
+  Developer = 'developer',
   Viewer = 'viewer',
+  /** @deprecated use Admin */
+  Owner = 'owner',
+  /** @deprecated use Developer */
+  Contributor = 'contributor',
+}
+
+export enum SprintStatus {
+  Created = 'created',
+  Active = 'active',
+  Completed = 'completed',
+  Cancelled = 'cancelled',
 }

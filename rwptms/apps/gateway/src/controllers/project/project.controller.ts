@@ -10,6 +10,7 @@ import {
   Patch,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -97,6 +98,214 @@ export class ProjectController {
       (data as { meta?: IPaginationMeta }).meta,
       this.reqId(req),
     );
+  }
+
+  @Post('sprints/:sprintId/start')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Start sprint' })
+  async startSprint(
+    @CurrentUser() user: IAuthUser,
+    @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.START_SPRINT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        sprintId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('sprints/:sprintId/complete')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Complete sprint' })
+  async completeSprint(
+    @CurrentUser() user: IAuthUser,
+    @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
+    @Body()
+    body: {
+      velocity?: number;
+      incompleteIssueStrategy?: 'backlog' | 'next_sprint' | 'keep';
+      nextSprintId?: string | null;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.COMPLETE_SPRINT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        sprintId,
+        velocity: body?.velocity,
+        incompleteIssueStrategy: body?.incompleteIssueStrategy,
+        nextSprintId: body?.nextSprintId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/sprints')
+  @ApiOperation({ summary: 'List sprints for project' })
+  async listSprints(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_SPRINTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/sprints')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Create sprint' })
+  async createSprint(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body()
+    body: {
+      name: string;
+      goal?: string;
+      startDate?: string;
+      endDate?: string;
+      capacity?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_SPRINT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/epics')
+  @ApiOperation({ summary: 'List epics (placeholder until task-svc aggregates)' })
+  async listEpics(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_EPICS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/board')
+  @ApiOperation({ summary: 'Get board config (JSON columns, WIP, swimlanes)' })
+  async getBoard(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BOARD, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Put(':id/board')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Update board config' })
+  async updateBoard(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body()
+    body: {
+      type?: string;
+      columns?: Array<Record<string, unknown>>;
+      swimlaneType?: string | null;
+      wipLimits?: Record<string, unknown> | null;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_BOARD, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        role: user.role,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/versions')
+  @ApiOperation({ summary: 'List versions / releases' })
+  async listVersions(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_VERSIONS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/versions')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Create version' })
+  async createVersion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body()
+    body: {
+      name: string;
+      description?: string;
+      releaseDate?: string;
+      status?: string;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_VERSION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Get(':id')

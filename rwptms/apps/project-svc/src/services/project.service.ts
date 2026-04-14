@@ -113,22 +113,55 @@ export class ProjectService {
 
   async getKanbanBoard(
     projectId: string,
+    boardId: string | null,
+    boardFilter: Record<string, unknown> | null,
     taskClient: ClientProxy,
     timeClient: ClientProxy,
   ): Promise<{ columns: Array<KanbanColumn & { tasks: unknown[] }> }> {
     const columns = await this.columnRepo.find({
-      where: { projectId },
+      where: boardId ? { projectId, boardId } : { projectId },
       order: { position: 'ASC' },
     });
 
     let tasks: Array<Record<string, unknown>> = [];
     try {
       const result = await firstValueFrom(
-        taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, { projectId }),
+        taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, {
+          projectId,
+          columns: columns.map((c) => ({
+            id: c.id,
+            name: c.name,
+            position: c.position,
+            isDoneCol: c.isDoneCol,
+          })),
+        }),
       );
       tasks = Array.isArray(result) ? result : [];
     } catch {
       tasks = [];
+    }
+    if (boardFilter) {
+      const assigneeIds = Array.isArray(boardFilter.assigneeIds)
+        ? new Set(boardFilter.assigneeIds.map(String))
+        : null;
+      const labels = Array.isArray(boardFilter.labels)
+        ? new Set(boardFilter.labels.map(String))
+        : null;
+      const issueTypes = Array.isArray(boardFilter.issueTypes)
+        ? new Set(boardFilter.issueTypes.map(String))
+        : null;
+      const sprintId =
+        typeof boardFilter.sprintId === 'string' ? boardFilter.sprintId : null;
+      tasks = tasks.filter((t) => {
+        if (assigneeIds && !assigneeIds.has(String(t.assigneeId ?? ''))) return false;
+        if (issueTypes && !issueTypes.has(String(t.issueType ?? ''))) return false;
+        if (sprintId !== null && String(t.sprintId ?? '') !== sprintId) return false;
+        if (labels) {
+          const taskLabels = Array.isArray(t.tags) ? t.tags.map(String) : [];
+          if (!taskLabels.some((l) => labels.has(l))) return false;
+        }
+        return true;
+      });
     }
 
     let activeTaskIds = new Set<string>();
@@ -150,7 +183,11 @@ export class ProjectService {
     const mapped = columns.map((column) => {
       const columnTasks = tasks
         .filter((task) => task.columnId === column.id)
-        .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
+        .sort((a, b) => {
+          const ra = String((a.rank ?? a.position ?? '') as string);
+          const rb = String((b.rank ?? b.position ?? '') as string);
+          return ra.localeCompare(rb);
+        })
         .map((task) => {
           const dueDate = task.dueDate ? new Date(String(task.dueDate)) : null;
           const status = String(task.status ?? '');

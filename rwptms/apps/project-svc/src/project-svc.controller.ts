@@ -9,27 +9,37 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type {
+  ProjectCapability,
+  ProjectCapabilityResource,
+  WorkflowConfigV2,
+  WorkflowStatusCategory,
+} from '@rwptms/shared';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { ColumnService } from './services/column.service';
 import { ProjectService } from './services/project.service';
-import { KanbanColumn, Project, ProjectMember, ProjectTeam } from './entities';
-import { ProjectStatus } from './constants/enums';
-
-const PROJECT_PATTERNS = {
-  CREATE: 'project.create',
-  LIST: 'project.list',
-  GET_BY_ID: 'project.get_by_id',
-  LIST_MEMBERS: 'project.list_members',
-  UPDATE: 'project.update',
-  ARCHIVE: 'project.archive',
-  GET_KANBAN: 'project.get_kanban',
-  REORDER_COLUMNS: 'project.reorder_columns',
-  ADD_COLUMN: 'project.add_column',
-  UPDATE_COLUMN: 'project.update_column',
-  DELETE_COLUMN: 'project.delete_column',
-  ADD_MEMBER: 'project.add_member',
-  REMOVE_MEMBER: 'project.remove_member',
-} as const;
+import { AutomationSeedService } from './services/automation-seed.service';
+import { AutomationService } from './services/automation.service';
+import {
+  KanbanColumn,
+  Project,
+  ProjectBoard,
+  ProjectKeySequence,
+  ProjectMember,
+  ProjectTeam,
+  ProjectVersion,
+  Sprint,
+  SprintSnapshot,
+  Workflow,
+} from './entities';
+import { ProjectStatus, SprintStatus } from './constants/enums';
+import { deriveKeyFromName } from './utils/derive-project-key';
+import { ProjectPermissionService } from './services/project-permission.service';
+import {
+  assertValidWorkflowConfigV2,
+  assertValidWorkflowConfig,
+  DEFAULT_WORKFLOW_CONFIG_V1,
+} from './workflow/default-workflow';
 
 const ORG_ADMIN_ROLE = 'org_admin';
 const SUPER_ADMIN_ROLE = 'super_admin';
@@ -48,28 +58,121 @@ export class ProjectSvcController {
     private readonly projectTeamRepo: Repository<ProjectTeam>,
     @InjectRepository(KanbanColumn)
     private readonly columnRepo: Repository<KanbanColumn>,
+    @InjectRepository(ProjectBoard)
+    private readonly boardRepo: Repository<ProjectBoard>,
+    @InjectRepository(Sprint)
+    private readonly sprintRepo: Repository<Sprint>,
+    @InjectRepository(SprintSnapshot)
+    private readonly sprintSnapshotRepo: Repository<SprintSnapshot>,
+    @InjectRepository(Workflow)
+    private readonly workflowRepo: Repository<Workflow>,
+    @InjectRepository(ProjectVersion)
+    private readonly versionRepo: Repository<ProjectVersion>,
+    @InjectRepository(ProjectKeySequence)
+    private readonly keySeqRepo: Repository<ProjectKeySequence>,
     private readonly projectService: ProjectService,
     private readonly columnService: ColumnService,
+    private readonly automationSeed: AutomationSeedService,
+    private readonly automationService: AutomationService,
+    private readonly projectPermission: ProjectPermissionService,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
 
-  private async isOwnerOrOrgAdmin(
-    userId: string,
-    role: string | undefined,
-    projectId: string,
-  ): Promise<boolean> {
-    if (role === ORG_ADMIN_ROLE || role === SUPER_ADMIN_ROLE) {
-      return true;
-    }
-    const ownerMember = await this.projectMemberRepo.findOne({
-      where: { projectId, userId, role: 'owner' },
-    });
-    return !!ownerMember;
+  private defaultWorkflowV2(): WorkflowConfigV2 {
+    const statusCategory = (key: string): WorkflowStatusCategory => {
+      if (key === 'done') return 'DONE';
+      if (key === 'in_progress' || key === 'review') return 'IN_PROGRESS';
+      return 'TODO';
+    };
+    const statuses = Object.keys(DEFAULT_WORKFLOW_CONFIG_V1.transitions).map(
+      (key, idx) => ({
+        id: `wf_${key}`,
+        key,
+        name: key
+          .split('_')
+          .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+          .join(' '),
+        category: statusCategory(key),
+        position: idx + 1,
+        isInitial: key === 'backlog' || key === 'todo',
+      }),
+    );
+    const transitions = Object.entries(DEFAULT_WORKFLOW_CONFIG_V1.transitions).flatMap(
+      ([from, targets], idx) =>
+        targets.map((to, tIdx) => ({
+          id: `wft_${idx}_${tIdx}`,
+          fromStatusId: `wf_${from}`,
+          toStatusId: `wf_${to}`,
+          allowedRoles: ['developer', 'manager', 'admin', 'org_admin', 'super_admin'],
+        })),
+    );
+    return { version: 2, statuses, transitions };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.CREATE)
+  private async getDefaultBoard(projectId: string): Promise<ProjectBoard | null> {
+    return (
+      (await this.boardRepo.findOne({ where: { projectId, isDefault: true } })) ??
+      (await this.boardRepo.findOne({ where: { projectId }, order: { id: 'ASC' } }))
+    );
+  }
+
+  private assertUniqueStatusMapping(
+    columns: Array<{ id?: string; mappedStatusIds?: string[] }>,
+  ): void {
+    const seen = new Map<string, string>();
+    for (const c of columns) {
+      for (const sid of c.mappedStatusIds ?? []) {
+        const colId = c.id ?? 'new';
+        const prev = seen.get(sid);
+        if (prev && prev !== colId) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: `Status ${sid} is mapped to multiple columns in this board`,
+          });
+        }
+        seen.set(sid, colId);
+      }
+    }
+  }
+
+  private async isProjectAdminOrOrgAdmin(
+    userId: string,
+    orgRole: string | undefined,
+    projectId: string,
+  ): Promise<boolean> {
+    if (orgRole === ORG_ADMIN_ROLE || orgRole === SUPER_ADMIN_ROLE) {
+      return true;
+    }
+    if (orgRole === MANAGER_ROLE) {
+      return true;
+    }
+    const m = await this.projectMemberRepo.findOne({
+      where: { projectId, userId },
+    });
+    if (!m) return false;
+    const r = (m.role ?? '').toLowerCase();
+    return r === 'admin' || r === 'owner' || r === 'manager';
+  }
+
+  private async ensureUniqueProjectKey(candidate: string): Promise<string> {
+    const base = candidate.slice(0, 10).toUpperCase() || 'PRJ';
+    for (let i = 0; i < 500; i++) {
+      const key =
+        i === 0
+          ? base
+          : `${base.slice(0, Math.max(1, 10 - String(i).length))}${i}`.slice(
+              0,
+              10,
+            );
+      const exists = await this.projectRepo.findOne({ where: { key } });
+      if (!exists) return key;
+    }
+    return `P${Date.now().toString(36)}`.toUpperCase().slice(0, 10);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE)
   async createProject(
     @Payload()
     payload: {
@@ -77,11 +180,13 @@ export class ProjectSvcController {
       orgId: string;
       name: string;
       description?: string;
-      status?: string;
-      startDate?: string;
-      targetDate?: string;
-      estimatedHours?: string | number;
+      key?: string;
+      type?: string;
+      leadId?: string;
+      iconUrl?: string;
+      isPrivate?: boolean;
       color?: string;
+      teamIds?: string[];
     },
   ) {
     const normalizedName = payload.name.trim();
@@ -97,63 +202,122 @@ export class ProjectSvcController {
       });
     }
 
+    const keyBase = (payload.key?.trim() || deriveKeyFromName(normalizedName)).toUpperCase();
+    const key = await this.ensureUniqueProjectKey(keyBase);
+
     const project = await this.projectRepo.save(
       this.projectRepo.create({
         organizationId: payload.orgId,
-        name: normalizedName,
+        name: normalizedName.slice(0, 150),
+        key,
         description: payload.description ?? null,
-        status: payload.status ?? 'active',
-        ownerId: payload.userId,
-        startDate: payload.startDate ?? null,
-        targetDate: payload.targetDate ?? null,
-        estimatedHours:
-          payload.estimatedHours != null
-            ? String(payload.estimatedHours)
-            : null,
-        color: payload.color ?? null,
+        type: payload.type?.trim() || 'scrum',
+        leadId: payload.leadId ?? null,
+        iconUrl: payload.iconUrl ?? null,
+        color: payload.color ?? '#6366F1',
+        isPrivate: payload.isPrivate ?? false,
+        status: ProjectStatus.Active,
+        createdBy: payload.userId,
+      }),
+    );
+
+    await this.keySeqRepo.save(
+      this.keySeqRepo.create({
+        projectId: project.id,
+        lastIssueNumber: 0,
+      }),
+    );
+
+    const workflow = await this.workflowRepo.save(
+      this.workflowRepo.create({
+        projectId: project.id,
+        name: 'Default Workflow',
+        isDefault: true,
+        configV2: this.defaultWorkflowV2(),
+      }),
+    );
+
+    const board = await this.boardRepo.save(
+      this.boardRepo.create({
+        projectId: project.id,
+        name: 'Default Board',
+        isDefault: true,
+        workflowId: workflow.id,
+        type: project.type,
+        columns: [],
+        swimlaneType: null,
+        wipLimits: null,
+        boardFilter: null,
       }),
     );
 
     const columns = await this.columnRepo.save([
       this.columnRepo.create({
         projectId: project.id,
+        boardId: board.id,
         name: 'To Do',
         position: 1,
         color: '#6B7280',
+        mappedStatusIds: ['wf_todo', 'wf_backlog'],
       }),
       this.columnRepo.create({
         projectId: project.id,
+        boardId: board.id,
         name: 'In Progress',
         position: 2,
         color: '#2563EB',
+        mappedStatusIds: ['wf_in_progress'],
       }),
       this.columnRepo.create({
         projectId: project.id,
+        boardId: board.id,
         name: 'Review',
         position: 3,
         color: '#F59E0B',
+        mappedStatusIds: ['wf_review'],
       }),
       this.columnRepo.create({
         projectId: project.id,
+        boardId: board.id,
         name: 'Done',
         position: 4,
         color: '#10B981',
         isDoneCol: true,
+        mappedStatusIds: ['wf_done'],
       }),
     ]);
+    board.columns = columns.map((c) => ({
+      id: c.id,
+      name: c.name,
+      position: c.position,
+      color: c.color,
+      isDoneCol: c.isDoneCol,
+      mappedStatusIds: c.mappedStatusIds,
+    }));
+    await this.boardRepo.save(board);
 
     await this.projectMemberRepo.save(
       this.projectMemberRepo.create({
         projectId: project.id,
         userId: payload.userId,
-        role: 'owner',
+        role: 'admin',
       }),
     );
+
+    if (payload.teamIds?.length) {
+      for (const teamId of payload.teamIds) {
+        await this.projectTeamRepo.save(
+          this.projectTeamRepo.create({ projectId: project.id, teamId }),
+        );
+      }
+    }
+
+    await this.automationSeed.seedTemplatesForProject(project.id);
 
     return { ...project, columns };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.LIST)
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST)
   async listProjects(
     @Payload()
     payload: {
@@ -214,9 +378,9 @@ export class ProjectSvcController {
     }
 
     if (payload.status === 'archived') {
-      qb.andWhere('p.is_archived = true');
+      qb.andWhere("p.status = 'archived'");
     } else if (payload.status === 'active') {
-      qb.andWhere('p.is_archived = false');
+      qb.andWhere("p.status <> 'archived'");
     }
 
     if (payload.search && payload.search.trim()) {
@@ -250,7 +414,7 @@ export class ProjectSvcController {
     };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.GET_BY_ID)
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_BY_ID)
   async getById(
     @Payload()
     payload: { userId: string; orgId?: string; id: string; authRole?: string },
@@ -274,13 +438,14 @@ export class ProjectSvcController {
       });
     }
 
-    const [members, teams, columns, progress] = await Promise.all([
+    const [members, teams, columns, board, progress] = await Promise.all([
       this.projectMemberRepo.find({ where: { projectId: project.id } }),
       this.projectTeamRepo.find({ where: { projectId: project.id } }),
       this.columnRepo.find({
         where: { projectId: project.id },
         order: { position: 'ASC' },
       }),
+      this.boardRepo.findOne({ where: { projectId: project.id } }),
       this.projectService.computeProgress(project.id, this.taskClient),
     ]);
 
@@ -289,11 +454,12 @@ export class ProjectSvcController {
       members,
       teams,
       columns,
+      board,
       stats: progress,
     };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.LIST_MEMBERS)
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_MEMBERS)
   async listMembers(
     @Payload()
     payload: {
@@ -328,7 +494,7 @@ export class ProjectSvcController {
     });
   }
 
-  @MessagePattern(PROJECT_PATTERNS.UPDATE)
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE)
   async updateProject(
     @Payload()
     payload: {
@@ -338,7 +504,7 @@ export class ProjectSvcController {
       role?: string;
     } & Record<string, unknown>,
   ) {
-    const allowed = await this.isOwnerOrOrgAdmin(
+    const allowed = await this.isProjectAdminOrOrgAdmin(
       payload.userId,
       payload.role,
       payload.id,
@@ -374,51 +540,58 @@ export class ProjectSvcController {
           message: 'Project name already exists in this organization',
         });
       }
-      payload.name = normalizedName;
+      project.name = normalizedName.slice(0, 150);
     }
 
-    const fields = [
-      'name',
-      'description',
-      'status',
-      'startDate',
-      'targetDate',
-      'completedAt',
-      'estimatedHours',
-      'color',
-      'isArchived',
-    ] as const;
-    for (const f of fields) {
-      const v = payload[f];
-      if (v !== undefined) {
-        Object.assign(project, { [f]: v });
-      }
+    if (payload.description !== undefined) {
+      project.description =
+        typeof payload.description === 'string' ? payload.description : null;
     }
-
-    // Keep status and isArchived in sync
-    if (
-      payload.status === ProjectStatus.Archived ||
-      payload.isArchived === true
-    ) {
+    if (payload.color !== undefined && typeof payload.color === 'string') {
+      project.color = payload.color;
+    }
+    if (payload.type !== undefined && typeof payload.type === 'string') {
+      project.type = payload.type;
+    }
+    if (payload.leadId !== undefined) {
+      project.leadId = typeof payload.leadId === 'string' ? payload.leadId : null;
+    }
+    if (payload.iconUrl !== undefined) {
+      project.iconUrl = typeof payload.iconUrl === 'string' ? payload.iconUrl : null;
+    }
+    if (payload.isPrivate !== undefined) {
+      project.isPrivate = !!payload.isPrivate;
+    }
+    if (payload.status === ProjectStatus.Archived || payload.isArchived === true) {
       project.status = ProjectStatus.Archived;
-      project.isArchived = true;
     } else if (
       payload.status === ProjectStatus.Active ||
       payload.isArchived === false
     ) {
       project.status = ProjectStatus.Active;
-      project.isArchived = false;
-    } else if (payload.status === ProjectStatus.Completed) {
-      project.status = ProjectStatus.Completed;
-      // leave isArchived as-is
-    } else if (project.isArchived) {
-      project.status = ProjectStatus.Archived;
+    } else if (typeof payload.status === 'string') {
+      project.status = payload.status;
     }
 
-    return this.projectRepo.save(project);
+    if (payload.workflowConfig !== undefined) {
+      const parsed = assertValidWorkflowConfig(payload.workflowConfig);
+      project.workflowConfig = parsed;
+    }
+
+    const saved = await this.projectRepo.save(project);
+
+    const board = await this.boardRepo.findOne({
+      where: { projectId: saved.id },
+    });
+    if (board && payload.type !== undefined) {
+      board.type = saved.type;
+      await this.boardRepo.save(board);
+    }
+
+    return saved;
   }
 
-  @MessagePattern(PROJECT_PATTERNS.ARCHIVE)
+  @MessagePattern(NATS_PATTERNS.PROJECT.ARCHIVE)
   async archiveProject(
     @Payload()
     payload: {
@@ -428,7 +601,7 @@ export class ProjectSvcController {
       role?: string;
     },
   ) {
-    const allowed = await this.isOwnerOrOrgAdmin(
+    const allowed = await this.isProjectAdminOrOrgAdmin(
       payload.userId,
       payload.role,
       payload.id,
@@ -448,7 +621,6 @@ export class ProjectSvcController {
         message: 'Project not found',
       });
     }
-    project.isArchived = true;
     project.status = ProjectStatus.Archived;
     const saved = await this.projectRepo.save(project);
     this.eventClient.emit('project.archived', {
@@ -459,7 +631,7 @@ export class ProjectSvcController {
     return saved;
   }
 
-  @MessagePattern(PROJECT_PATTERNS.GET_KANBAN)
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_KANBAN)
   async getKanban(
     @Payload()
     payload: {
@@ -475,14 +647,17 @@ export class ProjectSvcController {
       payload.orgId,
       payload.authRole,
     );
+    const board = await this.getDefaultBoard(payload.projectId);
     return this.projectService.getKanbanBoard(
       payload.projectId,
+      board?.id ?? null,
+      board?.boardFilter ?? null,
       this.taskClient,
       this.timeClient,
     );
   }
 
-  @MessagePattern(PROJECT_PATTERNS.REORDER_COLUMNS)
+  @MessagePattern(NATS_PATTERNS.PROJECT.REORDER_COLUMNS)
   async reorderColumns(
     @Payload()
     payload: {
@@ -499,14 +674,16 @@ export class ProjectSvcController {
       payload.orgId,
       payload.authRole,
     );
+    const board = await this.getDefaultBoard(payload.projectId);
     const columns = await this.columnService.reorderColumns(
       payload.projectId,
+      board?.id ?? null,
       payload.columnIds,
     );
     return { columns };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.ADD_COLUMN)
+  @MessagePattern(NATS_PATTERNS.PROJECT.ADD_COLUMN)
   async addColumn(
     @Payload()
     payload: {
@@ -516,6 +693,7 @@ export class ProjectSvcController {
       name: string;
       color?: string;
       isDoneCol?: boolean;
+      mappedStatusIds?: string[];
       authRole?: string;
     },
   ) {
@@ -525,6 +703,7 @@ export class ProjectSvcController {
       payload.orgId,
       payload.authRole,
     );
+    const board = await this.getDefaultBoard(payload.projectId);
     const maxPositionRow = await this.columnRepo
       .createQueryBuilder('c')
       .select('MAX(c.position)', 'max')
@@ -532,18 +711,30 @@ export class ProjectSvcController {
       .getRawOne<{ max: string | null }>();
     const nextPosition = Number(maxPositionRow?.max ?? 0) + 1;
 
-    return this.columnRepo.save(
+    const created = await this.columnRepo.save(
       this.columnRepo.create({
         projectId: payload.projectId,
+        boardId: board?.id ?? null,
         name: payload.name,
         position: nextPosition,
         color: payload.color ?? '#94A3B8',
         isDoneCol: !!payload.isDoneCol,
+        mappedStatusIds: payload.mappedStatusIds ?? [],
       }),
     );
+    const columns = await this.columnRepo.find({
+      where: board?.id
+        ? { projectId: payload.projectId, boardId: board.id }
+        : { projectId: payload.projectId },
+      order: { position: 'ASC' },
+    });
+    this.assertUniqueStatusMapping(
+      columns.map((c) => ({ id: c.id, mappedStatusIds: c.mappedStatusIds })),
+    );
+    return created;
   }
 
-  @MessagePattern(PROJECT_PATTERNS.UPDATE_COLUMN)
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_COLUMN)
   async updateColumn(
     @Payload()
     payload: {
@@ -554,6 +745,7 @@ export class ProjectSvcController {
       name?: string;
       color?: string;
       isDoneCol?: boolean;
+      mappedStatusIds?: string[];
       authRole?: string;
     },
   ) {
@@ -576,11 +768,23 @@ export class ProjectSvcController {
     if (payload.name !== undefined) column.name = payload.name;
     if (payload.color !== undefined) column.color = payload.color;
     if (payload.isDoneCol !== undefined) column.isDoneCol = payload.isDoneCol;
-
-    return this.columnRepo.save(column);
+    if (payload.mappedStatusIds !== undefined) {
+      column.mappedStatusIds = payload.mappedStatusIds;
+    }
+    const saved = await this.columnRepo.save(column);
+    const columns = await this.columnRepo.find({
+      where: saved.boardId
+        ? { projectId: payload.projectId, boardId: saved.boardId }
+        : { projectId: payload.projectId },
+      order: { position: 'ASC' },
+    });
+    this.assertUniqueStatusMapping(
+      columns.map((c) => ({ id: c.id, mappedStatusIds: c.mappedStatusIds })),
+    );
+    return saved;
   }
 
-  @MessagePattern(PROJECT_PATTERNS.DELETE_COLUMN)
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_COLUMN)
   async deleteColumn(
     @Payload()
     payload: {
@@ -612,6 +816,10 @@ export class ProjectSvcController {
       const result = await firstValueFrom(
         this.taskClient.send(NATS_PATTERNS.TASK.COUNT_BY_COLUMN, {
           columnId: payload.columnId,
+          projectId: payload.projectId,
+          userId: payload.userId,
+          orgId: payload.orgId,
+          authRole: payload.authRole,
         }),
       );
       taskCount = Number(result?.count ?? 0);
@@ -629,7 +837,7 @@ export class ProjectSvcController {
     return { success: true };
   }
 
-  @MessagePattern(PROJECT_PATTERNS.ADD_MEMBER)
+  @MessagePattern(NATS_PATTERNS.PROJECT.ADD_MEMBER)
   async addMember(
     @Payload()
     payload: {
@@ -657,12 +865,12 @@ export class ProjectSvcController {
       this.projectMemberRepo.create({
         projectId: payload.projectId,
         userId: payload.memberUserId,
-        role: payload.role ?? 'contributor',
+        role: payload.role ?? 'developer',
       }),
     );
   }
 
-  @MessagePattern(PROJECT_PATTERNS.REMOVE_MEMBER)
+  @MessagePattern(NATS_PATTERNS.PROJECT.REMOVE_MEMBER)
   async removeMember(
     @Payload()
     payload: {
@@ -706,10 +914,624 @@ export class ProjectSvcController {
           this.projectMemberRepo.create({
             projectId: pt.projectId,
             userId: payload.userId,
-            role: 'contributor',
+            role: 'developer',
           }),
         );
       }
+    }
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_SPRINTS)
+  async listSprints(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.sprintRepo.find({
+      where: { projectId: payload.projectId, isArchived: false },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_SPRINT)
+  async createSprint(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      name: string;
+      goal?: string;
+      startDate?: string;
+      endDate?: string;
+      capacity?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const sprint = await this.sprintRepo.save(
+      this.sprintRepo.create({
+        projectId: payload.projectId,
+        name: payload.name,
+        goal: payload.goal ?? null,
+        status: SprintStatus.Created,
+        startDate: payload.startDate ?? null,
+        endDate: payload.endDate ?? null,
+        capacity: payload.capacity ?? null,
+        createdBy: payload.userId,
+      }),
+    );
+    return sprint;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.START_SPRINT)
+  async startSprint(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      sprintId: string;
+      authRole?: string;
+    },
+  ) {
+    const sprint = await this.sprintRepo.findOne({
+      where: { id: payload.sprintId },
+    });
+    if (!sprint) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Sprint not found' });
+    }
+    if (sprint.status === SprintStatus.Completed) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Cannot start a completed sprint',
+      });
+    }
+    if (sprint.status === SprintStatus.Active) {
+      return sprint;
+    }
+    const project = await this.projectRepo.findOne({
+      where: { id: sprint.projectId, organizationId: payload.orgId },
+    });
+    if (!project) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+    }
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      sprint.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    sprint.status = SprintStatus.Active;
+    sprint.startedAt = new Date();
+    const started = await this.sprintRepo.save(sprint);
+    this.eventClient.emit('sprint.started', {
+      projectId: started.projectId,
+      sprintId: started.id,
+      orgId: payload.orgId,
+      actorUserId: payload.userId,
+    });
+    return started;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.COMPLETE_SPRINT)
+  async completeSprint(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      sprintId: string;
+      velocity?: number;
+      authRole?: string;
+      /** JP-050: move incomplete issues before closing sprint */
+      incompleteIssueStrategy?: 'backlog' | 'next_sprint' | 'keep';
+      nextSprintId?: string | null;
+    },
+  ) {
+    const sprint = await this.sprintRepo.findOne({
+      where: { id: payload.sprintId },
+    });
+    if (!sprint) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Sprint not found' });
+    }
+    if (sprint.status === SprintStatus.Completed) {
+      return sprint;
+    }
+    if (sprint.status !== SprintStatus.Active) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Only active sprints can be completed',
+      });
+    }
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      sprint.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const strategy = payload.incompleteIssueStrategy ?? 'keep';
+    if (strategy !== 'keep') {
+      if (strategy === 'next_sprint' && !payload.nextSprintId) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'nextSprintId is required when incompleteIssueStrategy is next_sprint',
+        });
+      }
+      if (strategy === 'next_sprint' && payload.nextSprintId) {
+        const nextSprint = await this.sprintRepo.findOne({
+          where: { id: payload.nextSprintId, projectId: sprint.projectId },
+        });
+        if (!nextSprint) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'nextSprintId must belong to the same project',
+          });
+        }
+      }
+      await firstValueFrom(
+        this.taskClient.send(NATS_PATTERNS.TASK.SPRINT_COMPLETE_RESOLVE, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          projectId: sprint.projectId,
+          sprintId: payload.sprintId,
+          strategy,
+          nextSprintId: payload.nextSprintId ?? null,
+          authRole: payload.authRole,
+        }),
+      );
+    }
+    const snapshot = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.SPRINT_SNAPSHOT, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        projectId: sprint.projectId,
+        sprintId: payload.sprintId,
+        authRole: payload.authRole,
+      }),
+    ).catch(() => null);
+    if (snapshot) {
+      await this.sprintSnapshotRepo.save(
+        this.sprintSnapshotRepo.create({
+          sprintId: sprint.id,
+          projectId: sprint.projectId,
+          payload: snapshot as Record<string, unknown>,
+        }),
+      );
+    }
+    sprint.status = SprintStatus.Completed;
+    sprint.completedAt = new Date();
+    if (payload.velocity !== undefined) {
+      sprint.velocity = payload.velocity;
+    }
+    const completed = await this.sprintRepo.save(sprint);
+    this.eventClient.emit('sprint.completed', {
+      projectId: completed.projectId,
+      sprintId: completed.id,
+      orgId: payload.orgId,
+      actorUserId: payload.userId,
+    });
+    this.eventClient.emit('sprint_completed', {
+      projectId: completed.projectId,
+      sprintId: completed.id,
+      orgId: payload.orgId,
+      actorUserId: payload.userId,
+    });
+    return completed;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.ARCHIVE_SPRINT)
+  async archiveSprint(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      sprintId: string;
+      authRole?: string;
+    },
+  ) {
+    const sprint = await this.sprintRepo.findOne({ where: { id: payload.sprintId } });
+    if (!sprint) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Sprint not found' });
+    }
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      sprint.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    sprint.isArchived = true;
+    sprint.archivedAt = new Date();
+    await this.sprintRepo.save(sprint);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_EPICS)
+  async listEpics(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST_EPICS, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        projectId: payload.projectId,
+        authRole: payload.authRole,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_BOARD)
+  async getBoard(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    let board = await this.getDefaultBoard(payload.projectId);
+    if (!board) {
+      const project = await this.projectRepo.findOne({
+        where: { id: payload.projectId, organizationId: payload.orgId },
+      });
+      if (!project) {
+        throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+      }
+      const workflow = await this.workflowRepo.save(
+        this.workflowRepo.create({
+          projectId: payload.projectId,
+          name: 'Default Workflow',
+          isDefault: true,
+          configV2: this.defaultWorkflowV2(),
+        }),
+      );
+      board = await this.boardRepo.save(
+        this.boardRepo.create({
+          projectId: payload.projectId,
+          name: 'Default Board',
+          isDefault: true,
+          workflowId: workflow.id,
+          type: project.type,
+          columns: [],
+          swimlaneType: null,
+          wipLimits: null,
+          boardFilter: null,
+        }),
+      );
+    }
+    return board;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_BOARD)
+  async updateBoard(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      type?: string;
+      columns?: Array<Record<string, unknown>>;
+      swimlaneType?: string | null;
+      wipLimits?: Record<string, unknown> | null;
+      boardFilter?: Record<string, unknown> | null;
+      workflowV2?: unknown;
+      authRole?: string;
+      role?: string;
+    },
+  ) {
+    const allowed = await this.isProjectAdminOrOrgAdmin(
+      payload.userId,
+      payload.role,
+      payload.projectId,
+    );
+    if (!allowed) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Insufficient permissions' });
+    }
+    let board = await this.getDefaultBoard(payload.projectId);
+    if (!board) {
+      board = this.boardRepo.create({
+        projectId: payload.projectId,
+        name: 'Default Board',
+        isDefault: true,
+        columns: [],
+        boardFilter: null,
+      });
+    }
+    if (payload.workflowV2 !== undefined) {
+      const wf = assertValidWorkflowConfigV2(payload.workflowV2);
+      let workflow = board.workflowId
+        ? await this.workflowRepo.findOne({ where: { id: board.workflowId } })
+        : null;
+      if (!workflow) {
+        workflow = this.workflowRepo.create({
+          projectId: payload.projectId,
+          name: `${board.name} Workflow`,
+          isDefault: false,
+          configV2: wf,
+        });
+      } else {
+        workflow.configV2 = wf;
+      }
+      workflow = await this.workflowRepo.save(workflow);
+      board.workflowId = workflow.id;
+    }
+    if (payload.type !== undefined) board.type = payload.type;
+    if (payload.columns !== undefined) {
+      this.assertUniqueStatusMapping(
+        payload.columns.map((c) => ({
+          id: String((c as { id?: string }).id ?? ''),
+          mappedStatusIds: Array.isArray(
+            (c as { mappedStatusIds?: unknown }).mappedStatusIds,
+          )
+            ? ((c as { mappedStatusIds: unknown[] }).mappedStatusIds.map(String))
+            : [],
+        })),
+      );
+      board.columns = payload.columns;
+    }
+    if (payload.swimlaneType !== undefined) board.swimlaneType = payload.swimlaneType;
+    if (payload.wipLimits !== undefined) board.wipLimits = payload.wipLimits;
+    if (payload.boardFilter !== undefined) board.boardFilter = payload.boardFilter;
+    return this.boardRepo.save(board);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_VERSIONS)
+  async listVersions(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.versionRepo.find({
+      where: { projectId: payload.projectId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_VERSION)
+  async createVersion(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      name: string;
+      description?: string;
+      releaseDate?: string;
+      status?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.versionRepo.save(
+      this.versionRepo.create({
+        projectId: payload.projectId,
+        name: payload.name,
+        description: payload.description ?? null,
+        releaseDate: payload.releaseDate ?? null,
+        status: payload.status ?? 'unreleased',
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.ALLOCATE_ISSUE_KEY)
+  async allocateIssueKey(
+    @Payload() payload: { projectId: string; orgId: string },
+  ): Promise<{ issueKey: string; sequence: number }> {
+    const project = await this.projectRepo.findOne({
+      where: { id: payload.projectId, organizationId: payload.orgId },
+    });
+    if (!project) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+    }
+    let seq = await this.keySeqRepo.findOne({
+      where: { projectId: payload.projectId },
+    });
+    if (!seq) {
+      seq = await this.keySeqRepo.save(
+        this.keySeqRepo.create({ projectId: payload.projectId, lastIssueNumber: 0 }),
+      );
+    }
+    seq.lastIssueNumber += 1;
+    await this.keySeqRepo.save(seq);
+    return {
+      issueKey: `${project.key}-${seq.lastIssueNumber}`,
+      sequence: seq.lastIssueNumber,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_AUTOMATION_RULES)
+  async listAutomationRules(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.automationService.listRules(payload.projectId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_AUTOMATION_RULE)
+  async updateAutomationRule(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      ruleId: string;
+      isActive?: boolean;
+      authRole?: string;
+    },
+  ) {
+    const ok = await this.isProjectAdminOrOrgAdmin(
+      payload.userId,
+      payload.authRole,
+      payload.projectId,
+    );
+    if (!ok) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Project admin or org admin required',
+      });
+    }
+    const project = await this.projectRepo.findOne({
+      where: { id: payload.projectId, organizationId: payload.orgId },
+    });
+    if (!project) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+    }
+    if (payload.isActive === undefined) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'isActive is required',
+      });
+    }
+    const updated = await this.automationService.setRuleActive(
+      payload.projectId,
+      payload.ruleId,
+      payload.isActive,
+    );
+    if (!updated) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Rule not found' });
+    }
+    return updated;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CHECK_CAPABILITY)
+  async checkCapability(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+      capability: ProjectCapability;
+      resource?: ProjectCapabilityResource;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      payload.capability,
+      payload.resource,
+    );
+    return { ok: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_WORKFLOW)
+  async getWorkflow(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const project = await this.projectRepo.findOne({
+      where: { id: payload.projectId, organizationId: payload.orgId },
+    });
+    if (!project) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
+    }
+    const board = await this.getDefaultBoard(payload.projectId);
+    if (board?.workflowId) {
+      const wf = await this.workflowRepo.findOne({ where: { id: board.workflowId } });
+      if (wf?.configV2) {
+        const transitions = wf.configV2.transitions.reduce<Record<string, string[]>>(
+          (acc, t) => {
+            const from = wf.configV2.statuses.find((s) => s.id === t.fromStatusId)?.key;
+            const to = wf.configV2.statuses.find((s) => s.id === t.toStatusId)?.key;
+            if (!from || !to) return acc;
+            acc[from] = acc[from] ?? [];
+            if (!acc[from].includes(to)) acc[from].push(to);
+            return acc;
+          },
+          {},
+        );
+        return {
+          workflow: {
+            version: 1 as const,
+            transitions,
+          },
+          workflowV2: wf.configV2,
+        };
+      }
+    }
+
+    const raw = project.workflowConfig;
+    if (raw == null) {
+      return { workflow: DEFAULT_WORKFLOW_CONFIG_V1 };
+    }
+    try {
+      return { workflow: assertValidWorkflowConfig(raw) };
+    } catch {
+      return { workflow: DEFAULT_WORKFLOW_CONFIG_V1 };
     }
   }
 }

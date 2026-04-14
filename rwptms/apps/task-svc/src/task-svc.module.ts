@@ -5,14 +5,21 @@ import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { TaskSvcController } from './task-svc.controller';
 import { TaskSvcService } from './task-svc.service';
 import {
-  Task,
-  TaskComment,
-  TaskDependency,
-  TaskHistory,
-  TaskAttachment,
+  Issue,
+  IssueComment,
+  IssueLink,
+  IssueAttachment,
+  IssueWatcher,
+  IssueStatusHistory,
+  IssueActivity,
+  Worklog,
+  IssueSequence,
 } from './entities';
 import { TaskService } from './services/task.service';
 import { TaskStateMachineService } from './services/task-state-machine.service';
+import { IssueSequenceService } from './services/issue-sequence.service';
+import { IssueService } from './services/issue.service';
+import { IssueActivityService } from './services/issue-activity.service';
 
 @Module({
   imports: [
@@ -25,23 +32,34 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
           config.get<string>('TASKS_DB_URL') ??
           'postgresql://rwptms:rwptms_secret@localhost:5436/rwptms_tasks',
         entities: [
-          Task,
-          TaskDependency,
-          TaskComment,
-          TaskAttachment,
-          TaskHistory,
+          Issue,
+          IssueSequence,
+          IssueComment,
+          Worklog,
+          IssueLink,
+          IssueAttachment,
+          IssueWatcher,
+          IssueStatusHistory,
+          IssueActivity,
         ],
         autoLoadEntities: true,
-        synchronize: process.env.NODE_ENV !== 'production',
+        /** Use migrations (`pnpm migration:run:task-svc`). Set DATABASE_SYNC=true to opt in. */
+        synchronize:
+          process.env.DATABASE_SYNC === 'true' &&
+          process.env.NODE_ENV !== 'production',
       }),
       inject: [ConfigService],
     }),
     TypeOrmModule.forFeature([
-      Task,
-      TaskComment,
-      TaskDependency,
-      TaskHistory,
-      TaskAttachment,
+      Issue,
+      IssueSequence,
+      IssueComment,
+      Worklog,
+      IssueLink,
+      IssueAttachment,
+      IssueWatcher,
+      IssueStatusHistory,
+      IssueActivity,
     ]),
   ],
   controllers: [TaskSvcController],
@@ -49,6 +67,9 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
     TaskSvcService,
     TaskService,
     TaskStateMachineService,
+    IssueSequenceService,
+    IssueService,
+    IssueActivityService,
     {
       provide: 'PROJECT_SERVICE',
       useFactory: (config: ConfigService) =>

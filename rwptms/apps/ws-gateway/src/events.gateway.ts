@@ -167,6 +167,17 @@ export class EventsGateway
       client.leave(`channel:${data.channelId}`);
     });
 
+    /** §11 — project board / backlog collaboration */
+    client.on('project:join', (data: { projectId?: string }) => {
+      if (!data?.projectId) return;
+      client.join(`project:${data.projectId}`);
+    });
+
+    client.on('project:leave', (data: { projectId?: string }) => {
+      if (!data?.projectId) return;
+      client.leave(`project:${data.projectId}`);
+    });
+
     // Mark messages as read
     client.on('message:read', (data: { channelId: string }) => {
       if (!data?.channelId) return;

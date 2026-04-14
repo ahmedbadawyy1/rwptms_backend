@@ -46,8 +46,15 @@ import {
   UpdateTaskDto,
   ChangeStatusDto,
   ReorderTaskDto,
+  RankTaskDto,
+  BulkUpdateTasksDto,
   CreateCommentDto,
   AddDependencyDto,
+  SearchIssuesDto,
+  AssignIssueDto,
+  AddWorklogDto,
+  AddWatcherDto,
+  AddIssueLinkDto,
 } from './dto';
 
 @ApiTags('Tasks')
@@ -65,9 +72,32 @@ export class TaskController {
     return req?.requestId;
   }
 
+  @Get('sprint-stats')
+  @ApiOperation({
+    summary: 'Sprint progress (story points, completed counts)',
+  })
+  async sprintStats(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId') projectId: string,
+    @Query('sprintId') sprintId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send('task.sprint_stats', {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId,
+        sprintId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get()
   @ApiOperation({
-    summary: 'List tasks (filter: project, assignee, status, priority)',
+    summary:
+      'List tasks (filter: project, assignee, status, priority, sprint, backlog, label)',
   })
   @ApiResponse({ status: 200, description: 'Paginated task list' })
   async list(
@@ -76,6 +106,9 @@ export class TaskController {
     @Query('assigneeId') assigneeId?: string,
     @Query('status') status?: string,
     @Query('priority') priority?: string,
+    @Query('sprintId') sprintId?: string,
+    @Query('inBacklog') inBacklog?: string,
+    @Query('label') label?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Req() req?: { requestId?: string },
@@ -89,6 +122,9 @@ export class TaskController {
         assigneeId,
         status,
         priority,
+        sprintId,
+        inBacklog: inBacklog === 'true' || inBacklog === '1',
+        label,
         page: page != null ? Number(page) : undefined,
         limit: limit != null ? Number(limit) : undefined,
       }),
@@ -98,6 +134,38 @@ export class TaskController {
       meta: { total: number; page: number; limit: number; totalPages: number };
     };
     const meta: IPaginationMeta | undefined = result.meta
+      ? {
+          ...result.meta,
+          hasNext: result.meta.page < result.meta.totalPages,
+          hasPrev: result.meta.page > 1,
+        }
+      : undefined;
+    return wrapResponse(result.data, meta, req ? this.reqId(req) : undefined);
+  }
+
+  @Get('search')
+  @ApiOperation({ summary: 'Search issues by RWQL / filters' })
+  @ApiResponse({ status: 200, description: 'Paginated issue search results' })
+  async searchIssues(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: SearchIssuesDto,
+    @Req() req?: { requestId?: string },
+  ) {
+    const raw = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.SEARCH_ISSUES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...query,
+        page: query.page != null ? Number(query.page) : undefined,
+        limit: query.limit != null ? Number(query.limit) : undefined,
+      }),
+    );
+    const result = raw as {
+      data: unknown[];
+      meta?: { total: number; page: number; limit: number; totalPages: number };
+    };
+    const meta = result.meta
       ? {
           ...result.meta,
           hasNext: result.meta.page < result.meta.totalPages,
@@ -128,11 +196,52 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('bulk')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Bulk update tasks (assignee, status, sprint)' })
+  async bulkUpdate(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: BulkUpdateTasksDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.BULK_UPDATE_ISSUES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueIds: dto.issueIds,
+        updates: dto.updates,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   /**
    * Sub-path PATCH routes must be declared before `@Get(':id')` / `@Patch(':id')`
    * so Express/Nest does not treat `reorder` as part of a greedy `:id` match.
    * Use one `@Patch()` per handler — duplicate decorators on one method can fail to register all paths.
    */
+  @Patch(':id/rank')
+  @ApiOperation({ summary: 'Set rank and optionally sprint (backlog ↔ sprint)' })
+  async rankTask(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: RankTaskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.RANK_ISSUE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        rank: dto.rank,
+        sprintId: dto.sprintId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Patch(':id/status')
   @ApiOperation({ summary: 'Change task status' })
   @ApiResponse({ status: 200, description: 'Status updated' })
@@ -186,7 +295,7 @@ export class TaskController {
     req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
-      this.taskClient.send(NATS_PATTERNS.TASK.REORDER, {
+      this.taskClient.send('task.reorder', {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
@@ -252,6 +361,47 @@ export class TaskController {
     @Req() req: { requestId?: string },
   ) {
     return this.applyTaskUpdate(user, id, dto, req);
+  }
+
+  @Get(':id/activity')
+  @ApiOperation({ summary: 'Issue activity / audit log (JP-004)' })
+  async getIssueActivity(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    const raw = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST_ISSUE_ACTIVITY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        issueId: id,
+        authRole: user.role,
+        limit: limit != null ? Number(limit) : undefined,
+        offset: offset != null ? Number(offset) : undefined,
+      }),
+    );
+    const result = raw as {
+      data: unknown[];
+      meta: { total: number };
+    };
+    const lim = limit != null ? Number(limit) : 50;
+    const off = offset != null ? Number(offset) : 0;
+    const page = Math.floor(off / lim) + 1;
+    const totalPages = Math.max(1, Math.ceil((result.meta?.total ?? 0) / lim));
+    return wrapResponse(
+      result.data,
+      {
+        total: result.meta?.total ?? result.data.length,
+        page,
+        limit: lim,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
+      },
+      req ? this.reqId(req) : undefined,
+    );
   }
 
   private async applyTaskUpdate(
@@ -615,6 +765,153 @@ export class TaskController {
         authRole: user.role,
         taskId: id,
         depId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/assignee')
+  @ApiOperation({ summary: 'Assign issue to a user (or unassign with null)' })
+  @ApiResponse({ status: 200, description: 'Issue assignment updated' })
+  async assignIssue(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: AssignIssueDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const assigneeId = dto.assigneeId ?? null;
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.ASSIGN_ISSUE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        assigneeId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/worklogs')
+  @ApiOperation({ summary: 'Log work on issue' })
+  @ApiResponse({ status: 201, description: 'Worklog created' })
+  async addWorklog(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: AddWorklogDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.ADD_WORKLOG, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/worklogs')
+  @ApiOperation({ summary: 'List issue worklogs' })
+  @ApiResponse({ status: 200, description: 'Worklog list' })
+  async listWorklogs(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST_WORKLOGS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/watchers')
+  @ApiOperation({ summary: 'Add issue watcher' })
+  @ApiResponse({ status: 201, description: 'Watcher added' })
+  async addWatcher(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: AddWatcherDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.ADD_WATCHER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        watchUserId: dto.watchUserId ?? user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/watchers/:watchUserId')
+  @ApiOperation({ summary: 'Remove issue watcher' })
+  @ApiResponse({ status: 200, description: 'Watcher removed' })
+  async removeWatcher(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('watchUserId') watchUserId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.REMOVE_WATCHER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        watchUserId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/links')
+  @ApiOperation({ summary: 'Add issue link' })
+  @ApiResponse({ status: 201, description: 'Issue link added' })
+  async addIssueLink(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: AddIssueLinkDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.ADD_ISSUE_LINK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        targetIssueId: dto.targetIssueId,
+        linkType: dto.linkType,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/links/:linkId')
+  @ApiOperation({ summary: 'Remove issue link' })
+  @ApiResponse({ status: 200, description: 'Issue link removed' })
+  async removeIssueLink(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('linkId') linkId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.REMOVE_ISSUE_LINK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        linkId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

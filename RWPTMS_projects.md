@@ -943,4 +943,11 @@ Zero additional infrastructure needed
 - MinIO: already running for screenshots — reuse for attachments
 - React + Recharts + TipTap: already installed in web portal
 - dnd-kit: only new package — tiny (8KB gzipped)
+
+---
+
+## Related engineering documents
+
+- **[RWPTMS_JIRA_PARITY.md](./RWPTMS_JIRA_PARITY.md)** — Jira Enterprise benchmark, gap matrix (spec vs shipped vs partial), professional roadmap (phases P0–P3), and where RWPTMS is designed to exceed typical Jira (workforce + agent + comm + ownership). Update parity rows as features ship.
+
 RWPTMS Project Management System Specification v1.0 — Confidential — Engineering Document

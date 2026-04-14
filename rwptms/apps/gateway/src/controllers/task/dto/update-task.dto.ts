@@ -51,4 +51,21 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsUUID()
   parentTaskId?: string | null;
+
+  /** JP-074 — set null to clear fix version */
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsUUID()
+  versionId?: string | null;
+
+  /** Set null to move issue back to product backlog */
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsUUID()
+  sprintId?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  storyPoints?: number | null;
 }

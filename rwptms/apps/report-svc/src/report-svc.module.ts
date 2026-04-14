@@ -17,6 +17,7 @@ import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ReportExportProcessor } from './services/report-export.processor';
 import { ReportSvcCron } from './report-svc.cron';
+import { ProjectReportsService } from './services/project-reports.service';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { ReportSvcCron } from './report-svc.cron';
     KpiEvaluatorService,
     ReportExportProcessor,
     ReportSvcCron,
+    ProjectReportsService,
     {
       provide: 'REDIS',
       useFactory: (config: ConfigService) => {
@@ -131,6 +133,19 @@ import { ReportSvcCron } from './report-svc.cron';
     },
     {
       provide: 'ADMIN_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'PROJECT_SERVICE',
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,

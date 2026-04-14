@@ -26,6 +26,7 @@ import {
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ReportExportProcessor } from './services/report-export.processor';
+import { ProjectReportsService } from './services/project-reports.service';
 type ReportQuery = {
   userId: string;
   orgId: string;
@@ -61,7 +62,25 @@ export class ReportSvcController {
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('REDIS') private readonly redis: Redis,
     private readonly exportProcessor: ReportExportProcessor,
+    @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
+    private readonly projectReports: ProjectReportsService,
   ) {}
+
+  private async assertProjectView(payload: {
+    userId: string;
+    orgId: string;
+    projectId: string;
+    authRole?: string;
+  }): Promise<void> {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        id: payload.projectId,
+        authRole: payload.authRole,
+      }),
+    );
+  }
 
   @EventPattern('report-export.job')
   async onReportExportJob(payload: {
@@ -812,5 +831,102 @@ export class ReportSvcController {
       });
     await this.thresholdRepo.remove(existing);
     return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_BURNDOWN)
+  async projectBurndown(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      sprintId: string;
+      metric?: 'points' | 'count';
+      authRole?: string;
+    },
+  ) {
+    const projectId = await this.projectReports.getSprintProjectId(
+      payload.sprintId,
+    );
+    if (!projectId) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Sprint not found',
+      });
+    }
+    await this.assertProjectView({ ...payload, projectId });
+    const metric = payload.metric === 'points' ? 'points' : 'count';
+    return this.projectReports.burndown(projectId, payload.sprintId, metric);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_VELOCITY)
+  async projectVelocity(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      lastN?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.velocity(payload.projectId, payload.lastN ?? 5);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_CFD)
+  async projectCfd(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      daysBack?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.cfd(payload.projectId, payload.daysBack ?? 30);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_CONTROL_CHART)
+  async projectControlChart(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.controlChart(payload.projectId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_WORKLOAD)
+  async projectWorkload(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.workload(payload.projectId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_LEAD_TIME)
+  async projectLeadTime(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.leadTime(payload.projectId);
   }
 }

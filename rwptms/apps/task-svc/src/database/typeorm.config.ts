@@ -2,11 +2,14 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import * as dotenv from 'dotenv';
 import {
-  Task,
-  TaskComment,
-  TaskDependency,
-  TaskHistory,
-  TaskAttachment,
+  Issue,
+  IssueSequence,
+  IssueComment,
+  Worklog,
+  IssueLink,
+  IssueAttachment,
+  IssueWatcher,
+  IssueStatusHistory,
 } from '../entities';
 
 dotenv.config();
@@ -16,6 +19,15 @@ export default new DataSource({
   url:
     process.env.TASKS_DB_URL ??
     'postgresql://rwptms:rwptms_secret@localhost:5436/rwptms_tasks',
-  entities: [Task, TaskDependency, TaskComment, TaskAttachment, TaskHistory],
+  entities: [
+    Issue,
+    IssueSequence,
+    IssueComment,
+    Worklog,
+    IssueLink,
+    IssueAttachment,
+    IssueWatcher,
+    IssueStatusHistory,
+  ],
   migrations: ['apps/task-svc/src/database/migrations/*.ts'],
 });

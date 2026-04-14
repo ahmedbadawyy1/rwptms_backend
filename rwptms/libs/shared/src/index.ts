@@ -1,5 +1,6 @@
 export * from './shared.module';
 export * from './utils/calendar-day';
+export * from './utils/rpc-client-error';
 export * from './interfaces';
 export * from './constants';
 export * from './decorators';
@@ -10,3 +11,5 @@ export * from './filters';
 export * from './interceptors';
 export * from './config/env';
 export * from './config/s3';
+export * from './project/project-capabilities';
+export * from './project/workflow-config';

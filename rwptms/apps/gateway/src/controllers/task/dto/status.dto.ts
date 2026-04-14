@@ -16,5 +16,13 @@ export class ChangeStatusDto {
 
   @IsOptional()
   @IsString()
+  resolution?: string;
+
+  @IsOptional()
+  @IsString()
   comment?: string;
+
+  @IsOptional()
+  @IsString()
+  transitionNote?: string;
 }
