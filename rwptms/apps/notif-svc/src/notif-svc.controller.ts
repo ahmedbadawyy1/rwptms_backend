@@ -502,40 +502,111 @@ export class NotifSvcController {
     @Payload()
     payload: {
       userId: string;
-      orgId: string;
+      orgId?: string;
+      organizationId?: string;
       metricName: string;
-      value: number | string;
-      threshold: number | string;
+      value?: number | string;
+      metricValue?: number | string;
+      threshold?: number | string;
       severity: string;
       email?: string;
     },
   ) {
+    const orgId = payload.orgId ?? payload.organizationId ?? '';
+    const value = payload.value ?? payload.metricValue ?? 'n/a';
     const pref = await this.notifService.getOrCreatePreferences(payload.userId);
     if (pref.inAppEnabled && pref.kpiBreach) {
       await this.notifService.create(
         payload.userId,
-        payload.orgId,
+        orgId,
         'kpi_alert',
         `KPI Alert: ${payload.metricName}`,
-        `Value: ${payload.value}, Threshold: ${payload.threshold}`,
+        `Value: ${value}, Threshold: ${payload.threshold ?? 'n/a'}`,
         'kpi',
         null,
       );
     }
-    if (pref.emailEnabled && pref.kpiBreach && payload.email) {
+    let email = payload.email ?? '';
+    if (!email && orgId) {
+      const userRes = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId: payload.userId,
+            orgId,
+            id: payload.userId,
+          })
+          .pipe(catchError(() => of(null))),
+      );
+      email = (userRes as { email?: string } | null)?.email ?? '';
+    }
+    if (pref.emailEnabled && pref.kpiBreach && email) {
       await this.emailService.sendKpiAlertEmail(
-        payload.email,
+        email,
         payload.metricName,
-        String(payload.value),
-        String(payload.threshold),
+        String(value),
+        String(payload.threshold ?? 'n/a'),
         payload.severity ?? 'warning',
       );
     }
-    const webhooks = await this.webhookService.listByOrg(payload.orgId);
+    const webhooks = await this.webhookService.listByOrg(orgId);
     for (const w of webhooks) {
       if (w.events?.includes('kpi_breach')) {
-        await this.webhookService.deliverWebhook(w.id, 'kpi_breach', payload);
+        await this.webhookService.deliverWebhook(w.id, 'kpi_breach', {
+          ...payload,
+          orgId,
+          value,
+        });
       }
+    }
+  }
+
+  @EventPattern('report.daily_summary_ready')
+  async onDailySummaryReady(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      reportDate: string;
+      productivityScore?: string | number | null;
+      attendanceStatus?: string;
+      tasksCompleted?: number;
+      totalWorkSecs?: number;
+      netOvertimeSecs?: number;
+    },
+  ) {
+    const pref = await this.notifService.getOrCreatePreferences(payload.userId);
+    const userRes = await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.GET_USER, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          id: payload.userId,
+        })
+        .pipe(catchError(() => of(null))),
+    );
+    const user = userRes as { email?: string } | null;
+    if (pref.inAppEnabled && pref.dailySummary) {
+      await this.notifService.create(
+        payload.userId,
+        payload.orgId,
+        'report_ready',
+        'Daily summary ready',
+        `Attendance: ${payload.attendanceStatus ?? 'present'}, tasks completed: ${payload.tasksCompleted ?? 0}`,
+        'daily_summary',
+        payload.reportDate,
+      );
+    }
+    if (pref.emailEnabled && pref.dailySummary && user?.email) {
+      await this.emailService.sendDailySummaryEmail(user.email, {
+        reportDate: payload.reportDate,
+        totalWorkSecs: payload.totalWorkSecs ?? 0,
+        productivityPct:
+          payload.productivityScore != null
+            ? String(payload.productivityScore)
+            : null,
+        tasksCompleted: payload.tasksCompleted ?? 0,
+        tasksOverdue: 0,
+      });
     }
   }
 

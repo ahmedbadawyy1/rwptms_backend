@@ -391,6 +391,28 @@ export class ProjectController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post(':id/unarchive')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Unarchive project (set status active)' })
+  @ApiResponse({ status: 200, description: 'Unarchived' })
+  async unarchive(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        role: user.role,
+        id,
+        status: 'active',
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Delete(':id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)

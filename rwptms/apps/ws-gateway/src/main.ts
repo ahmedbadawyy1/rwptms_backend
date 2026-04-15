@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { Transport } from '@nestjs/microservices';
+import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { getRequiredConfig } from '@rwptms/shared';
 import { WsGatewayModule } from './ws-gateway.module';
 
@@ -24,6 +25,41 @@ async function bootstrap() {
       ],
     },
   });
+
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('RWPTMS WS Gateway API')
+    .setDescription(
+      'HTTP endpoints exposed by the websocket gateway. Socket.IO events are documented in code and client integration guides.',
+    )
+    .setVersion('1.0.0')
+    .addTag('WS Gateway', 'Websocket gateway health and helper endpoints')
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api/docs', app, document, {
+    swaggerOptions: {
+      persistAuthorization: true,
+      docExpansion: 'list',
+      filter: true,
+      tryItOutEnabled: true,
+    },
+    customSiteTitle: 'RWPTMS WS Gateway API',
+  });
+  const httpAdapter = app.getHttpAdapter();
+  if (typeof httpAdapter.get === 'function') {
+    httpAdapter.get(
+      '/api/docs-json',
+      (
+        _req: unknown,
+        res: {
+          setHeader: (a: string, b: string) => void;
+          json: (body: unknown) => void;
+        },
+      ) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.json(document);
+      },
+    );
+  }
 
   await app.startAllMicroservices();
   // Bind to all interfaces so Socket.IO is reachable from other devices on the LAN.

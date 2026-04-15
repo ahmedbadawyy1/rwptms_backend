@@ -111,6 +111,7 @@ export class TaskController {
     @Query('label') label?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('archived') archived?: string,
     @Req() req?: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -127,6 +128,52 @@ export class TaskController {
         label,
         page: page != null ? Number(page) : undefined,
         limit: limit != null ? Number(limit) : undefined,
+        archived: archived === 'true' || archived === '1',
+      }),
+    );
+    const result = data as {
+      data: unknown[];
+      meta: { total: number; page: number; limit: number; totalPages: number };
+    };
+    const meta: IPaginationMeta | undefined = result.meta
+      ? {
+          ...result.meta,
+          hasNext: result.meta.page < result.meta.totalPages,
+          hasPrev: result.meta.page > 1,
+        }
+      : undefined;
+    return wrapResponse(result.data, meta, req ? this.reqId(req) : undefined);
+  }
+
+  @Get('archived')
+  @ApiOperation({ summary: 'List archived tasks for a project' })
+  @ApiResponse({ status: 200, description: 'Paginated archived task list' })
+  async listArchived(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId') projectId: string,
+    @Query('assigneeId') assigneeId?: string,
+    @Query('status') status?: string,
+    @Query('priority') priority?: string,
+    @Query('sprintId') sprintId?: string,
+    @Query('label') label?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId,
+        assigneeId,
+        status,
+        priority,
+        sprintId,
+        label,
+        page: page != null ? Number(page) : undefined,
+        limit: limit != null ? Number(limit) : undefined,
+        archived: true,
       }),
     );
     const result = data as {
@@ -475,6 +522,27 @@ export class TaskController {
   ) {
     const data = await firstValueFrom(
       this.taskClient.send(NATS_PATTERNS.TASK.ARCHIVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/unarchive')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Unarchive task (restore soft-deleted issue)' })
+  @ApiResponse({ status: 200, description: 'Unarchived' })
+  async unarchive(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.UNARCHIVE, {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,

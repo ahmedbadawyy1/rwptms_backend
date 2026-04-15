@@ -122,6 +122,26 @@ Use this to build **Backlog**, **Sprint planning**, **Sprint board**, and **Kanb
 
 **Optional “Backlog” column:** add a Kanban column named **`Backlog`**; task-svc maps it to workflow status **`backlog`**. Default new projects still use **To Do** as the first column unless you add a Backlog column via column API.
 
+### 2.2 Archive / Unarchive APIs (frontend handling)
+
+| Use case | HTTP endpoint | Notes |
+|---|---|---|
+| List archived projects | `GET /v1/projects?status=archived` | Active projects: `status=active` |
+| Archive project | `POST /v1/projects/:id/archive` | org admin only |
+| Unarchive project | `POST /v1/projects/:id/unarchive` | sets project status back to `active` |
+| List active tasks | `GET /v1/tasks?projectId=:id` | default excludes archived tasks |
+| List archived tasks | `GET /v1/tasks/archived?projectId=:id` | paginated; same filters as `/v1/tasks` |
+| Archive task | `POST /v1/tasks/:id/archive` | soft-delete (`deleted_at` set) |
+| Archive task (alias) | `DELETE /v1/tasks/:id` | same behavior as archive |
+| Unarchive task | `POST /v1/tasks/:id/unarchive` | restores soft-deleted task |
+
+Frontend flow recommendation:
+
+1. **Archive action:** optimistic remove from active list, call archive endpoint, then refetch active + archived list.
+2. **Unarchive action:** optimistic remove from archived list, call unarchive endpoint, then refetch active + archived list.
+3. **Project details page:** if project was archived, show banner with **Unarchive project** CTA for admins.
+4. **Filters/UI tabs:** keep explicit tabs (`Active` / `Archived`) instead of mixed list for clarity and safer bulk actions.
+
 ---
 
 ## 3. Workflow (status, columns, transitions)
@@ -1486,3 +1506,257 @@ Map codes to user-facing actions:
 4. Same status mapped to two columns in one board config -> blocked with `VALIDATION_ERROR`.
 5. Complete sprint with each carry-over mode -> output matches selected mode.
 6. Reopen DONE issue -> resolution is cleared and status changes correctly.
+
+---
+
+## 7) Unified HR + Productivity + Monitoring System (End-to-End Blueprint)
+
+This section defines a complete workflow that connects attendance, time tracking, task execution, productivity scoring, alerting, reporting, and KPI evaluation into one system.
+
+### 7.1 Objective and scope
+
+Build one connected operating model where employee actions from check-in to check-out generate:
+
+- real-time productivity insights
+- rule-based alerts and monitoring
+- daily/weekly/monthly reports
+- KPI-based performance evaluation for employee, manager, and HR views
+
+### 7.2 End-to-end core workflow
+
+#### Step 1: Check-in
+
+Employee checks in manually or via location-verified flow.
+
+Recorded fields:
+
+- `userId`
+- `checkInTime`
+- `location` (optional)
+- `deviceInfo` / `sessionId`
+
+System actions:
+
+- create `Attendance` row with status `checked_in`
+- open a new `WorkSession` with `sessionStatus = active`
+- start timeline engine (active/idle/break tracking)
+- initialize productivity context for the day
+
+#### Step 2: Work session tracking (timeline engine)
+
+System continuously captures:
+
+- **time segments:** active, idle, break
+- **activity signals:** app usage, task actions, keyboard/mouse signals (if policy allows)
+- **task linkage:** map effort to `taskId`, `ticketId`, `projectId`
+
+Tracking output is stored as `ActivityLog` events and periodically rolled up into `WorkSession` aggregates.
+
+#### Step 3: Productivity engine
+
+Engine computes near real-time metrics:
+
+- active ratio (`activeTime / trackedTime`)
+- idle ratio
+- focus time blocks
+- task completion rate
+- average task duration
+- throughput (completed tasks per hour/day)
+
+Output:
+
+- `productivityScore` (0-100)
+- derived indicators (efficiency, consistency, engagement)
+
+#### Step 4: Alerts and monitoring
+
+Rule engine evaluates attendance + activity + productivity events.
+
+Examples:
+
+- no activity for X minutes -> `IDLE_ALERT`
+- check-in after policy threshold -> `LATE_CHECKIN_ALERT`
+- low productivity score window -> `LOW_PRODUCTIVITY_ALERT`
+- missing checkout after shift end -> `MISSED_CHECKOUT_ALERT`
+
+Delivery channels:
+
+- real-time in-app notification
+- manager notification queue
+- immutable audit log in `Alert`
+
+#### Step 5: Check-out
+
+Employee checks out (manual or system auto-checkout policy).
+
+System actions:
+
+- set `checkOutTime` in `Attendance`
+- close `WorkSession`
+- finalize totals (worked hours, idle time, break time)
+- persist final daily `ProductivityRecord`
+
+#### Step 6: Daily summary generation
+
+Daily job creates a summary record/report with:
+
+- total worked hours
+- active vs idle vs break distribution
+- completed tasks and time per task
+- final productivity score
+- triggered alerts count and severity
+
+### 7.3 Module integration map (single data flow)
+
+- check-in -> starts `WorkSession` and attendance status
+- timeline engine -> feeds productivity and alert rules
+- tasks/projects -> enrich effort context and productivity outcomes
+- productivity outputs -> feed alerts + report facts + KPI datasets
+- alert outcomes -> included in reports and behavioral KPIs
+- reports -> become source for KPI rollups
+
+### 7.4 Data model (core entities)
+
+Required entities and purpose:
+
+- `User`: employee and manager identity, org/team mapping
+- `Attendance`: one row per workday/session boundary (`checkInTime`, `checkOutTime`, policy flags)
+- `WorkSession`: computed session totals (`activeSeconds`, `idleSeconds`, `breakSeconds`)
+- `ActivityLog`: event stream (heartbeat, app switch, task update, idle start/end)
+- `Task`: project/task system item linked by `taskId`, `projectId`, `issueType`, `status`
+- `ProductivityRecord`: periodic and final scores with metric components
+- `Alert`: triggered monitoring rules with severity, status, resolution metadata
+- `Report`: generated report snapshots (daily/weekly/monthly)
+- `KPI`: dimensioned KPI outputs (`attendance`, `productivity`, `behavioral`)
+
+Recommended relationships:
+
+- `User 1..* Attendance`
+- `Attendance 1..1 WorkSession` (or `1..*` if split sessions allowed)
+- `WorkSession 1..* ActivityLog`
+- `ActivityLog *..1 Task` (optional per event)
+- `User 1..* ProductivityRecord`
+- `User 1..* Alert`
+- `User/Team/Org 1..* KPI`
+
+### 7.5 Real-time vs batch processing model
+
+**Real-time pipeline**
+
+- ingest activity heartbeats/events
+- evaluate alert rules continuously
+- refresh productivity score windows (for live dashboard)
+
+**Batch/scheduled jobs**
+
+- end-of-day report generation
+- weekly trend aggregation
+- KPI recomputation and normalization
+- compliance and overtime calculations
+
+### 7.6 Validation and policy rules
+
+Mandatory rules:
+
+- cannot check out without active check-in
+- prevent multiple active sessions per user
+- validate shift boundaries and policy windows
+- reject overlapping session intervals
+
+Optional policy rules:
+
+- auto-checkout after prolonged inactivity
+- grace periods for late check-in
+- role-based monitoring visibility and data redaction
+
+### 7.7 KPI framework
+
+#### Attendance KPIs
+
+- on-time check-in rate
+- absenteeism rate
+- average worked hours vs expected hours
+- overtime frequency
+
+#### Productivity KPIs
+
+- task completion rate
+- average task cycle time
+- focus time ratio
+- average productivity score
+
+#### Behavioral KPIs
+
+- idle time percentage
+- consistency score (day-to-day variance)
+- engagement score (activity regularity + task interactions)
+
+### 7.8 Suggested scoring formulas (implementation-ready)
+
+Use weighted components (adjust by org policy):
+
+- `activeRatio = activeSeconds / trackedSeconds`
+- `focusRatio = focusSeconds / trackedSeconds`
+- `completionRatio = completedTasks / plannedTasks` (clamped `0..1`)
+- `idlePenalty = idleSeconds / trackedSeconds`
+
+Example:
+
+- `productivityScore = round(100 * (0.40*activeRatio + 0.25*focusRatio + 0.25*completionRatio + 0.10*(1-idlePenalty)))`
+
+Keep each component and weight in config so HR can tune without code changes.
+
+### 7.9 Reporting outputs by persona
+
+Employee reports:
+
+- daily timeline, attendance status, productivity trend
+- completed work and focus/idle split
+
+Manager reports:
+
+- team productivity heatmap
+- top performers / support-needed members
+- alert burden and trend by team/project
+
+HR reports:
+
+- attendance compliance
+- overtime and shift adherence
+- policy exceptions and repeated violations
+
+### 7.10 API/event contract guidance (for system consistency)
+
+Recommended events:
+
+- `attendance.checked_in`
+- `attendance.checked_out`
+- `session.activity_logged`
+- `session.idle_started` / `session.idle_ended`
+- `task.status_changed`
+- `productivity.updated`
+- `alert.triggered`
+- `report.daily_generated`
+- `kpi.calculated`
+
+Each event should include:
+
+- `eventId`, `eventType`, `occurredAt`, `userId`, `organizationId`
+- domain payload
+- `traceId` for cross-service observability
+
+### 7.11 Operational and governance considerations
+
+- keep policy and thresholds configurable per organization
+- enforce least-privilege access to monitoring data
+- keep immutable audit trails for alerts and policy actions
+- separate raw event retention from aggregated analytics retention
+- document privacy controls for keyboard/mouse monitoring where applicable
+
+### 7.12 Final expected outcome
+
+The platform produces a complete employee timeline:
+
+- check-in -> active work tracking -> productivity updates -> alerts -> check-out -> daily summary -> KPI rollups
+
+All modules stay connected through shared entities, common events, and consistent policy validation.

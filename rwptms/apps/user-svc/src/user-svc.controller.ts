@@ -12,6 +12,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from './entities/user.entity';
 import { Organization } from './entities/organization.entity';
+import { TeamMember } from './entities/team-member.entity';
 import { UserService } from './services/user.service';
 import { TeamService } from './services/team.service';
 import { UserStatus, UserRole } from '@rwptms/shared';
@@ -32,6 +33,8 @@ export class UserSvcController {
     private readonly userRepo: Repository<User>,
     @InjectRepository(Organization)
     private readonly orgRepo: Repository<Organization>,
+    @InjectRepository(TeamMember)
+    private readonly teamMemberRepo: Repository<TeamMember>,
     private readonly userService: UserService,
     private readonly teamService: TeamService,
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
@@ -101,6 +104,19 @@ export class UserSvcController {
       select: ['organizationId', 'role'],
     });
     return { orgId: user?.organizationId ?? null, role: user?.role ?? null };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_USER_TEAM_IDS)
+  async listUserTeamIds(
+    @Payload() payload: { userId: string; orgId: string; targetUserId?: string },
+  ) {
+    const targetUserId = payload.targetUserId?.trim() || payload.userId;
+    await this.userService.assertSameOrg(targetUserId, payload.orgId);
+    const rows = await this.teamMemberRepo.find({
+      where: { userId: targetUserId },
+      select: ['teamId'],
+    });
+    return { teamIds: rows.map((row) => row.teamId) };
   }
 
   @MessagePattern(NATS_PATTERNS.USER.GET_INVITED_USER_FOR_ACCEPT)

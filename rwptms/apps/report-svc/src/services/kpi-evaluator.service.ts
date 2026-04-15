@@ -21,6 +21,15 @@ export class KpiEvaluatorService {
     this.eventClient.emit(event, payload);
   }
 
+  private triggerWhenLow(metricName: string): boolean {
+    return new Set([
+      'productivity_pct',
+      'attendance_compliance_pct',
+      'policy_adjusted_productivity_score',
+      'focus_ratio_pct',
+    ]).has(metricName);
+  }
+
   async evaluateKpiThresholds(
     userId: string,
     orgId: string,
@@ -34,10 +43,26 @@ export class KpiEvaluatorService {
     const totalWorkSecs = report.totalWorkSecs || 1;
     const metricValues: Record<string, number> = {
       productivity_pct: parseFloat(String(report.productivityPct ?? 0)) || 0,
+      policy_adjusted_productivity_score:
+        parseFloat(String(report.policyAdjustedProductivityScore ?? 0)) || 0,
       idle_pct: (report.idleSecs / totalWorkSecs) * 100,
+      focus_ratio_pct:
+        (parseFloat(String(report.focusRatio ?? 0)) || 0) * 100,
       task_overdue_count: report.tasksOverdue ?? 0,
       distracting_app_pct:
         parseFloat(String(report.distractingAppPct ?? 0)) || 0,
+      late_checkin_count: report.isLate ? 1 : 0,
+      early_exit_count: report.leftEarly ? 1 : 0,
+      net_overtime_secs: report.netOvertimeSecs ?? 0,
+      attendance_compliance_pct: ['present', 'late'].includes(
+        report.attendanceStatus,
+      )
+        ? 100
+        : report.attendanceStatus === 'off_day' ||
+            report.attendanceStatus === 'holiday' ||
+            report.attendanceStatus === 'leave'
+          ? 100
+          : 0,
     };
 
     for (const th of thresholds) {
@@ -52,9 +77,16 @@ export class KpiEvaluatorService {
           ? parseFloat(String(th.warningThreshold))
           : null;
       let severity: KpiAlertSeverity | null = null;
-      if (critical != null && value >= critical) severity = 'critical';
-      else if (warning != null && value >= warning) severity = 'warning';
+      if (this.triggerWhenLow(th.metricName)) {
+        if (critical != null && value <= critical) severity = 'critical';
+        else if (warning != null && value <= warning) severity = 'warning';
+      } else {
+        if (critical != null && value >= critical) severity = 'critical';
+        else if (warning != null && value >= warning) severity = 'warning';
+      }
       if (severity == null) continue;
+      const thresholdValue =
+        severity === 'critical' ? critical : severity === 'warning' ? warning : null;
 
       const alert = await this.alertRepo.save(
         this.alertRepo.create({
@@ -68,22 +100,46 @@ export class KpiEvaluatorService {
           isResolved: false,
         }),
       );
+      const requiresHumanReview = Boolean(report.requiresHumanReview);
       this.emit('kpi.alert_triggered', {
+        orgId,
         organizationId: orgId,
         userId,
         alertId: alert.id,
         metricName: th.metricName,
         severity,
         metricValue: value,
+        value,
+        threshold: thresholdValue,
+        scoreConfidence: report.scoreConfidence ?? 'medium',
+        requiresHumanReview,
+        autoActionAllowed: false,
       });
       this.emit('kpi.alert', {
+        orgId,
         organizationId: orgId,
         userId,
         alertId: alert.id,
         metricName: th.metricName,
         severity,
         metricValue: value,
+        value,
+        threshold: thresholdValue,
+        scoreConfidence: report.scoreConfidence ?? 'medium',
+        requiresHumanReview,
+        autoActionAllowed: false,
       });
+      if (requiresHumanReview) {
+        this.emit('kpi.human_review_required', {
+          orgId,
+          userId,
+          reportId: report.id,
+          metricName: th.metricName,
+          severity,
+          scoreConfidence: report.scoreConfidence ?? 'medium',
+          reasons: report.confidenceReasons ?? [],
+        });
+      }
     }
   }
 }

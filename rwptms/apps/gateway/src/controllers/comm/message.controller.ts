@@ -85,15 +85,22 @@ export class MessageController {
   async send(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { content?: string; parentId?: string; mentions?: string[] },
+    @Body() body: { content?: string; parentId?: string; mentions?: string[] } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body || (!body.content?.trim() && !body.parentId?.trim())) {
+      throw new BadRequestException(
+        'Message body is required. Provide content for a new message or parentId for a reply context.',
+      );
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_SEND, {
         userId: user.userId,
         orgId: user.orgId,
         channelId: id,
         ...body,
+        content: body.content?.trim(),
+        parentId: body.parentId?.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -264,15 +271,18 @@ export class MessageController {
   async edit(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { content: string },
+    @Body() body: { content?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.content?.trim()) {
+      throw new BadRequestException('content is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_EDIT, {
         userId: user.userId,
         orgId: user.orgId,
         id,
-        content: body.content,
+        content: body.content.trim(),
         authRole: user.role,
       }),
     );
@@ -304,15 +314,18 @@ export class MessageController {
   async react(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { emoji: string },
+    @Body() body: { emoji?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.emoji?.trim()) {
+      throw new BadRequestException('emoji is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_REACT, {
         userId: user.userId,
         orgId: user.orgId,
         id,
-        emoji: body.emoji,
+        emoji: body.emoji.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -324,15 +337,18 @@ export class MessageController {
   async pin(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { channelId: string },
+    @Body() body: { channelId?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.channelId?.trim()) {
+      throw new BadRequestException('channelId is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_PIN, {
         userId: user.userId,
         orgId: user.orgId,
         id,
-        channelId: body.channelId,
+        channelId: body.channelId.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -344,15 +360,18 @@ export class MessageController {
   async unpin(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { channelId: string },
+    @Body() body: { channelId?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.channelId?.trim()) {
+      throw new BadRequestException('channelId is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.MESSAGE_UNPIN, {
         userId: user.userId,
         orgId: user.orgId,
         id,
-        channelId: body.channelId,
+        channelId: body.channelId.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

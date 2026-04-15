@@ -11,8 +11,8 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
 const candidates = [
-  path.join(root, 'dist', 'libs', 'shared', 'index.js'),
   path.join(root, 'dist', 'libs', 'shared', 'src', 'index.js'),
+  path.join(root, 'dist', 'libs', 'shared', 'index.js'),
 ];
 
 function loadFirstExisting() {

@@ -150,6 +150,7 @@ export class TaskSvcController {
       userId: string;
       orgId: string;
       projectId?: string;
+      archived?: boolean;
       assigneeId?: string;
       status?: string;
       priority?: string;
@@ -190,8 +191,12 @@ export class TaskSvcController {
 
     const qb = this.issueRepo
       .createQueryBuilder('i')
-      .where('i.project_id = :projectId', { projectId: payload.projectId })
-      .andWhere('i.deleted_at IS NULL');
+      .where('i.project_id = :projectId', { projectId: payload.projectId });
+    if (payload.archived === true) {
+      qb.andWhere('i.deleted_at IS NOT NULL');
+    } else {
+      qb.andWhere('i.deleted_at IS NULL');
+    }
 
     if (payload.assigneeId !== undefined) {
       if (payload.assigneeId === '') qb.andWhere('i.assignee_id IS NULL');
@@ -778,6 +783,48 @@ export class TaskSvcController {
     );
   }
 
+  @MessagePattern(NATS_PATTERNS.TASK.UNARCHIVE)
+  async unarchive(@Payload() payload: IdPayload) {
+    const id = payload.id ?? payload.taskId;
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Task id required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    await this.issueService.assertIssueDeleteCap(
+      issue,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    await this.issueRepo.update(id, { deletedAt: null });
+    this.emit('issue.unarchived', {
+      issueId: id,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+    });
+    void this.issueActivityService.record(id, payload.userId, 'unarchived', {
+      key: issue.key,
+    });
+    const columns = await this.taskService.getColumnsForProject(
+      issue.projectId,
+      payload.userId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.issueService.toTaskLike(
+      await this.taskService.findOneOrThrow(id),
+      columns,
+    );
+  }
+
   @MessagePattern(NATS_PATTERNS.TASK.ADD_COMMENT)
   async addComment(@Payload() payload: CommentPayload) {
     const taskId = payload.taskId ?? payload.id;
@@ -1317,6 +1364,8 @@ export class TaskSvcController {
         tasksOverdue: 0,
         estimatedHours: 0,
         actualHours: 0,
+        completedStoryPoints: 0,
+        expectedStoryPoints: 0,
       };
     }
     const qb = this.issueRepo
@@ -1380,12 +1429,32 @@ export class TaskSvcController {
         .andWhere('i.created_at::date <= :end', { end: endDate });
     }
     const row = await sums.getRawOne<{ est: string; act: string }>();
+    const storyPointRow = await this.issueRepo
+      .createQueryBuilder('i')
+      .select(
+        "COALESCE(SUM(CASE WHEN i.status = 'done' AND i.completed_at IS NOT NULL AND i.completed_at::date >= :start AND i.completed_at::date <= :end THEN COALESCE(i.story_points, 0) ELSE 0 END), 0)",
+        'completed',
+      )
+      .addSelect(
+        'COALESCE(SUM(CASE WHEN i.created_at::date >= :start AND i.created_at::date <= :end THEN COALESCE(i.story_points, 0) ELSE 0 END), 0)',
+        'expected',
+      )
+      .where('i.assignee_id = :userId', { userId: payload.userId })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .setParameters({
+        start: startDate ?? '0001-01-01',
+        end: endDate ?? '9999-12-31',
+      })
+      .getRawOne<{ completed: string; expected: string }>();
     return {
       tasksStarted,
       tasksCompleted,
       tasksOverdue,
       estimatedHours: parseFloat(row?.est ?? '0') || 0,
       actualHours: parseFloat(row?.act ?? '0') || 0,
+      completedStoryPoints: parseFloat(storyPointRow?.completed ?? '0') || 0,
+      expectedStoryPoints: parseFloat(storyPointRow?.expected ?? '0') || 0,
     };
   }
 

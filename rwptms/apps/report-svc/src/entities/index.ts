@@ -17,3 +17,4 @@ export {
   type ReportExportFormat,
   type ReportExportStatus,
 } from './report-export.entity';
+export { ProductivityTarget } from './productivity-target.entity';

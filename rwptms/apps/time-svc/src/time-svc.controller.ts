@@ -6,11 +6,26 @@ import { Repository, Not, IsNull, In, Brackets } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { WorkSession, WorkSessionBreak, TaskSession } from './entities';
+import { DateTime } from 'luxon';
+import {
+  AttendanceDispute,
+  AttendanceDisputeAudit,
+  HolidayCalendar,
+  LeaveRequest,
+  LocationPolicy,
+  SessionReconciliationLog,
+  Shift,
+  ShiftAssignment,
+  TaskSession,
+  WorkModePolicy,
+  WorkSession,
+  WorkSessionBreak,
+} from './entities';
 import type { BreakType } from './entities/work-session-break.entity';
 import type { SessionStatus } from './entities/task-session.entity';
 import { TimezoneService } from './services/timezone.service';
 import { SessionMetricsService } from './services/session-metrics.service';
+import { WorkforcePolicyService } from './services/workforce-policy.service';
 
 type CheckinPayload = {
   userId: string;
@@ -18,9 +33,27 @@ type CheckinPayload = {
   timezone?: string;
   ipAddress?: string;
   agentVersion?: string;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  deviceInfo?: string;
+  force?: boolean;
+  overrideReason?: string;
+  authRole?: string;
 };
 
-type CheckoutPayload = { userId: string; orgId: string };
+type CheckoutPayload = {
+  userId: string;
+  orgId: string;
+  timezone?: string;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  deviceInfo?: string;
+  force?: boolean;
+  overrideReason?: string;
+  authRole?: string;
+};
 
 type BreakStartPayload = {
   userId: string;
@@ -57,6 +90,24 @@ type GetTimelinePayload = {
   timezone?: string;
 };
 
+type ListByOrgPayload = {
+  userId: string;
+  orgId: string;
+  authRole?: string;
+  userIdFilter?: string;
+  teamId?: string;
+  date?: string;
+};
+
+type DisputePayload = ListByOrgPayload & {
+  id?: string;
+  status?: string;
+  category?: string;
+  reason?: string;
+  managerNote?: string;
+  workSessionId?: string;
+};
+
 @Controller()
 export class TimeSvcController {
   private readonly logger = new Logger(TimeSvcController.name);
@@ -68,8 +119,27 @@ export class TimeSvcController {
     private readonly breakRepo: Repository<WorkSessionBreak>,
     @InjectRepository(TaskSession)
     private readonly taskSessionRepo: Repository<TaskSession>,
+    @InjectRepository(Shift)
+    private readonly shiftRepo: Repository<Shift>,
+    @InjectRepository(ShiftAssignment)
+    private readonly shiftAssignmentRepo: Repository<ShiftAssignment>,
+    @InjectRepository(LocationPolicy)
+    private readonly locationPolicyRepo: Repository<LocationPolicy>,
+    @InjectRepository(LeaveRequest)
+    private readonly leaveRepo: Repository<LeaveRequest>,
+    @InjectRepository(HolidayCalendar)
+    private readonly holidayRepo: Repository<HolidayCalendar>,
+    @InjectRepository(WorkModePolicy)
+    private readonly workModePolicyRepo: Repository<WorkModePolicy>,
+    @InjectRepository(AttendanceDispute)
+    private readonly attendanceDisputeRepo: Repository<AttendanceDispute>,
+    @InjectRepository(AttendanceDisputeAudit)
+    private readonly attendanceDisputeAuditRepo: Repository<AttendanceDisputeAudit>,
+    @InjectRepository(SessionReconciliationLog)
+    private readonly reconciliationRepo: Repository<SessionReconciliationLog>,
     private readonly timezoneService: TimezoneService,
     private readonly sessionMetrics: SessionMetricsService,
+    private readonly workforcePolicy: WorkforcePolicyService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
   ) {}
@@ -127,12 +197,303 @@ export class TimeSvcController {
     }
   }
 
+  private canOverridePolicy(authRole?: string): boolean {
+    return ['manager', 'org_admin', 'super_admin'].includes(
+      (authRole ?? '').trim().toLowerCase(),
+    );
+  }
+
+  private sessionDurationSecs(session: WorkSession, until = new Date()): number {
+    const startedAt = new Date(session.checkedInAt).getTime();
+    const endedAt = new Date(session.checkedOutAt ?? until).getTime();
+    return Math.max(0, Math.floor((endedAt - startedAt) / 1000));
+  }
+
+  private overlapSecs(
+    startA: Date,
+    endA: Date,
+    startB: Date,
+    endB: Date,
+  ): number {
+    const start = Math.max(startA.getTime(), startB.getTime());
+    const end = Math.min(endA.getTime(), endB.getTime());
+    return Math.max(0, Math.floor((end - start) / 1000));
+  }
+
+  private ratioPortion(value: number | null | undefined, numerator: number, denominator: number): number {
+    if (!value || denominator <= 0 || numerator <= 0) return 0;
+    return Math.round((value * numerator) / denominator);
+  }
+
+  private toDateTime(date: Date, timezone: string): DateTime {
+    return DateTime.fromJSDate(date).setZone(timezone);
+  }
+
+  private buildAttendanceStatus(input: {
+    hasSessions: boolean;
+    holiday: HolidayCalendar | null;
+    leave: LeaveRequest | null;
+    expectedShiftSecs: number;
+    isLate: boolean;
+  }): string {
+    if (input.holiday && !input.holiday.isWorkingDay && !input.hasSessions) {
+      return 'holiday';
+    }
+    if (input.leave && parseFloat(String(input.leave.dailyFraction ?? '1')) >= 1 && !input.hasSessions) {
+      return 'leave';
+    }
+    if (input.expectedShiftSecs <= 0 && !input.hasSessions) {
+      return 'off_day';
+    }
+    if (!input.hasSessions) return 'absent';
+    if (input.isLate) return 'late';
+    return 'present';
+  }
+
+  private async getSessionsForDay(
+    userId: string,
+    orgId: string,
+    date: string,
+  ): Promise<WorkSession[]> {
+    return this.sessionRepo.find({
+      where: { userId, organizationId: orgId, date },
+      order: { checkedInAt: 'ASC' },
+    });
+  }
+
+  private async buildComplianceSummary(
+    userId: string,
+    orgId: string,
+    date: string,
+    timezone: string,
+  ) {
+    const [sessions, shiftMatch, leave, holiday, locationPolicy, workModePolicy, reconcileLogs] =
+      await Promise.all([
+      this.getSessionsForDay(userId, orgId, date),
+      this.workforcePolicy.resolveShiftForDate(userId, orgId, date),
+      this.workforcePolicy.getLeaveForDate(userId, orgId, date),
+      this.workforcePolicy.getHolidayForDate(orgId, date),
+      this.workforcePolicy.resolveLocationPolicy(userId, orgId),
+      this.workforcePolicy.resolveWorkModePolicy(userId, orgId),
+      this.reconciliationRepo.find({
+        where: { organizationId: orgId, userId },
+        order: { createdAt: 'DESC' },
+        take: 20,
+      }),
+    ]);
+    await this.enrichSessionsWithActivityMetrics(sessions);
+
+    const shift = shiftMatch?.shift ?? null;
+    const shiftWindow = shift
+      ? this.workforcePolicy.buildShiftWindow(date, shift, timezone)
+      : null;
+    const leaveFraction = Math.max(
+      0,
+      Math.min(1, parseFloat(String(leave?.dailyFraction ?? '0')) || 0),
+    );
+    const holidayExempt = Boolean(holiday && !holiday.isWorkingDay);
+    const expectedShiftSecs = holidayExempt
+      ? 0
+      : Math.max(
+          0,
+          Math.round((shiftWindow?.expectedShiftSecs ?? 0) * (1 - leaveFraction)),
+        );
+
+    let totalSecs = 0;
+    let activeSecs = 0;
+    let idleSecs = 0;
+    let effectiveWorkSecs = 0;
+    let effectiveActiveSecs = 0;
+    let effectiveIdleSecs = 0;
+    let overtimeSecs = 0;
+    let idleOvertimeSecs = 0;
+    const now = new Date();
+
+    for (const session of sessions) {
+      const sessionStart = new Date(session.checkedInAt);
+      const sessionEnd = new Date(session.checkedOutAt ?? now);
+      const sessionSecs =
+        session.totalSecs != null
+          ? session.totalSecs
+          : this.sessionDurationSecs(session, now);
+      totalSecs += sessionSecs;
+      activeSecs += session.activeSecs ?? 0;
+      idleSecs += session.idleSecs ?? 0;
+
+      const effectiveSessionSecs =
+        holidayExempt || !shiftWindow
+          ? 0
+          : this.overlapSecs(
+              sessionStart,
+              sessionEnd,
+              shiftWindow.startUtc,
+              shiftWindow.endUtc,
+            );
+      effectiveWorkSecs += effectiveSessionSecs;
+      effectiveActiveSecs += this.ratioPortion(
+        session.activeSecs,
+        effectiveSessionSecs,
+        sessionSecs,
+      );
+      effectiveIdleSecs += this.ratioPortion(
+        session.idleSecs,
+        effectiveSessionSecs,
+        sessionSecs,
+      );
+
+      const overtimeSessionSecs =
+        shiftWindow == null || holidayExempt
+          ? 0
+          : Math.max(
+              0,
+              this.overlapSecs(
+                sessionStart,
+                sessionEnd,
+                shiftWindow.endUtc,
+                sessionEnd,
+              ),
+            );
+      overtimeSecs += overtimeSessionSecs;
+      idleOvertimeSecs += this.ratioPortion(
+        session.idleSecs,
+        overtimeSessionSecs,
+        sessionSecs,
+      );
+    }
+
+    const earliestCheckin = sessions[0]?.checkedInAt
+      ? new Date(sessions[0].checkedInAt)
+      : null;
+    const latestCheckout = sessions.length
+      ? new Date(sessions[sessions.length - 1].checkedOutAt ?? now)
+      : null;
+    const lateThreshold = shiftWindow
+      ? DateTime.fromJSDate(shiftWindow.startUtc)
+          .plus({ minutes: shiftWindow.gracePeriodMins })
+          .toJSDate()
+      : null;
+    const isLate = Boolean(
+      earliestCheckin &&
+        lateThreshold &&
+        earliestCheckin.getTime() > lateThreshold.getTime() &&
+        expectedShiftSecs > 0,
+    );
+    const leftEarly = Boolean(
+      latestCheckout &&
+        shiftWindow &&
+        latestCheckout.getTime() < shiftWindow.endUtc.getTime() &&
+        expectedShiftSecs > 0 &&
+        leaveFraction < 1,
+    );
+    const netOvertimeSecs = Math.max(0, overtimeSecs - idleOvertimeSecs);
+    const rawProductivityPct =
+      activeSecs + idleSecs > 0
+        ? Math.round((activeSecs / (activeSecs + idleSecs)) * 100)
+        : null;
+    const adjustedProductivityPct =
+      effectiveActiveSecs + effectiveIdleSecs > 0
+        ? Math.round(
+            (effectiveActiveSecs / (effectiveActiveSecs + effectiveIdleSecs)) *
+              100,
+          )
+        : rawProductivityPct;
+    const missingActivityData =
+      totalSecs > 0 && activeSecs === 0 && idleSecs === 0 && sessions.length > 0;
+    const incompleteSessionData = sessions.some((s) => !s.checkedOutAt);
+    const hadOfflineConflict = reconcileLogs.some(
+      (log) => log.status === 'conflict' && log.createdAt.toISOString().slice(0, 10) === date,
+    );
+
+    return {
+      date,
+      timezone,
+      shift: shift
+        ? {
+            id: shift.id,
+            name: shift.name,
+            timezone: shiftWindow?.timezone ?? shift.timezone,
+            startTime: shift.startTime,
+            endTime: shift.endTime,
+            expectedShiftSecs,
+            gracePeriodMins: shiftWindow?.gracePeriodMins ?? shift.gracePeriodMins,
+          }
+        : null,
+      leave: leave
+        ? {
+            id: leave.id,
+            type: leave.type,
+            status: leave.status,
+            dailyFraction: parseFloat(String(leave.dailyFraction ?? '1')) || 1,
+          }
+        : null,
+      holiday: holiday
+        ? {
+            id: holiday.id,
+            name: holiday.name,
+            region: holiday.region,
+            isWorkingDay: holiday.isWorkingDay,
+          }
+        : null,
+      locationPolicy: locationPolicy
+        ? {
+            id: locationPolicy.id,
+            name: locationPolicy.name,
+            enforceOnCheckin: locationPolicy.enforceOnCheckin,
+            enforceOnCheckout: locationPolicy.enforceOnCheckout,
+            allowedRadiusKm: parseFloat(String(locationPolicy.allowedRadiusKm ?? '0')) || 0,
+          }
+        : null,
+      workModePolicy: workModePolicy
+        ? {
+            id: workModePolicy.id,
+            name: workModePolicy.name,
+            mode: workModePolicy.mode,
+            strictLocation: workModePolicy.strictLocation,
+            strictTracking: workModePolicy.strictTracking,
+          }
+        : null,
+      sessionCount: sessions.length,
+      completedSessionCount: sessions.filter(
+        (session) => session.status === 'completed',
+      ).length,
+      totalSecs,
+      activeSecs,
+      idleSecs,
+      effectiveWorkSecs,
+      effectiveActiveSecs,
+      effectiveIdleSecs,
+      expectedShiftSecs,
+      overtimeSecs,
+      idleOvertimeSecs,
+      netOvertimeSecs,
+      isLate,
+      leftEarly,
+      attendanceStatus: this.buildAttendanceStatus({
+        hasSessions: sessions.length > 0,
+        holiday,
+        leave,
+        expectedShiftSecs,
+        isLate,
+      }),
+      productivityPct: rawProductivityPct,
+      policyAdjustedProductivityPct: adjustedProductivityPct,
+      firstCheckIn: earliestCheckin,
+      lastCheckOut: latestCheckout,
+      confidenceHints: {
+        missingActivityData,
+        incompleteSessionData,
+        hadOfflineConflict,
+      },
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.TIME.CHECKIN)
   async checkin(@Payload() payload: CheckinPayload) {
     try {
       const orgId = payload.orgId ?? '';
       const timezone = payload.timezone ?? 'UTC';
       const today = this.timezoneService.todayInTz(timezone);
+      const checkedInAt = new Date();
 
       const openSession = await this.sessionRepo.findOne({
         where: {
@@ -150,15 +511,77 @@ export class TimeSvcController {
         });
       }
 
+      const [shiftMatch, locationPolicy, workModePolicy] = await Promise.all([
+        this.workforcePolicy.resolveShiftForDate(payload.userId, orgId, today),
+        this.workforcePolicy.resolveLocationPolicy(payload.userId, orgId),
+        this.workforcePolicy.resolveWorkModePolicy(payload.userId, orgId),
+      ]);
+      const locationCheck = this.workforcePolicy.validateLocation(
+        locationPolicy,
+        workModePolicy,
+        { lat: payload.lat, lng: payload.lng },
+        'checkin',
+      );
+      const overrideApplied =
+        locationCheck.status === 'rejected' &&
+        payload.force === true &&
+        this.canOverridePolicy(payload.authRole);
+      if (locationCheck.status === 'rejected' && !overrideApplied) {
+        throw new RpcException({
+          code: 'LOCATION_OUT_OF_RANGE',
+          message: 'Check-in not allowed outside assigned location range',
+        });
+      }
+      const shift = shiftMatch?.shift ?? null;
+      const shiftWindow = shift
+        ? this.workforcePolicy.buildShiftWindow(today, shift, timezone)
+        : null;
+      const effectiveStartTime = shiftWindow
+        ? new Date(
+            Math.max(checkedInAt.getTime(), shiftWindow.startUtc.getTime()),
+          )
+        : checkedInAt;
+      const isLate = Boolean(
+        shiftWindow &&
+          checkedInAt.getTime() >
+            DateTime.fromJSDate(shiftWindow.startUtc)
+              .plus({ minutes: shiftWindow.gracePeriodMins })
+              .toJSDate()
+              .getTime(),
+      );
+
       const session = await this.sessionRepo.save(
         this.sessionRepo.create({
           userId: payload.userId,
           organizationId: orgId,
           status: 'active',
-          checkedInAt: new Date(),
+          checkedInAt,
+          effectiveStartTime,
           date: today,
           ipAddress: payload.ipAddress ?? null,
           agentVersion: payload.agentVersion ?? null,
+          shiftId: shift?.id ?? null,
+          shiftName: shift?.name ?? null,
+          shiftTimezone: shiftWindow?.timezone ?? shift?.timezone ?? null,
+          shiftStartLocal: shift?.startTime ?? null,
+          shiftEndLocal: shift?.endTime ?? null,
+          expectedShiftSecs: shiftWindow?.expectedShiftSecs ?? null,
+          isLate,
+          checkInLat:
+            payload.lat != null && Number.isFinite(payload.lat)
+              ? String(payload.lat)
+              : null,
+          checkInLng:
+            payload.lng != null && Number.isFinite(payload.lng)
+              ? String(payload.lng)
+              : null,
+          locationValidationStatus: overrideApplied
+            ? 'override'
+            : locationCheck.status,
+          locationOverrideBy: overrideApplied ? payload.userId : null,
+          locationOverrideReason: overrideApplied
+            ? payload.overrideReason?.trim() || 'Manager override'
+            : null,
         }),
       );
 
@@ -166,6 +589,10 @@ export class TimeSvcController {
         userId: payload.userId,
         orgId: payload.orgId,
         sessionId: session.id,
+        checkedInAt,
+        locationValidationStatus: session.locationValidationStatus,
+        isLate: session.isLate,
+        shiftId: session.shiftId,
       });
       return session;
     } catch (err) {
@@ -186,6 +613,7 @@ export class TimeSvcController {
   async checkout(@Payload() payload: CheckoutPayload) {
     try {
       const orgId = payload.orgId ?? '';
+      const timezone = payload.timezone?.trim() || 'UTC';
       const qb = this.sessionRepo
         .createQueryBuilder('s')
         .where('s.userId = :userId', { userId: payload.userId })
@@ -221,11 +649,6 @@ export class TimeSvcController {
       }
 
       const checkedOutAt = new Date();
-      await this.sessionRepo.update(session.id, {
-        checkedOutAt,
-        status: 'completed',
-      });
-
       const totalSecs = Math.floor(
         (checkedOutAt.getTime() - new Date(session.checkedInAt).getTime()) /
           1000,
@@ -258,10 +681,125 @@ export class TimeSvcController {
           ? this.sessionMetrics.computeProductivityPct(activeSecs, idleSecs)
           : null;
 
+      const [locationPolicy, workModePolicy] = await Promise.all([
+        this.workforcePolicy.resolveLocationPolicy(payload.userId, orgId),
+        this.workforcePolicy.resolveWorkModePolicy(payload.userId, orgId),
+      ]);
+      const locationCheck = this.workforcePolicy.validateLocation(
+        locationPolicy,
+        workModePolicy,
+        { lat: payload.lat, lng: payload.lng },
+        'checkout',
+      );
+      const overrideApplied =
+        locationCheck.status === 'rejected' &&
+        payload.force === true &&
+        this.canOverridePolicy(payload.authRole);
+      if (locationCheck.status === 'rejected' && !overrideApplied) {
+        throw new RpcException({
+          code: 'LOCATION_OUT_OF_RANGE',
+          message: 'Check-out not allowed outside assigned location range',
+        });
+      }
+
+      const shift =
+        session.shiftId != null
+          ? await this.shiftRepo.findOne({
+              where: { id: session.shiftId, organizationId: orgId },
+            })
+          : null;
+      const shiftWindow = shift
+        ? this.workforcePolicy.buildShiftWindow(session.date, shift, timezone)
+        : null;
+      const effectiveStartTime =
+        session.effectiveStartTime ??
+        (shiftWindow
+          ? new Date(
+              Math.max(
+                new Date(session.checkedInAt).getTime(),
+                shiftWindow.startUtc.getTime(),
+              ),
+            )
+          : new Date(session.checkedInAt));
+      const effectiveEndTime = shiftWindow
+        ? new Date(
+            Math.min(checkedOutAt.getTime(), shiftWindow.endUtc.getTime()),
+          )
+        : checkedOutAt;
+      const effectiveWorkSecs = Math.max(
+        0,
+        Math.floor(
+          (effectiveEndTime.getTime() - effectiveStartTime.getTime()) / 1000,
+        ),
+      );
+      const effectiveActiveSecs = this.ratioPortion(
+        activeSecs,
+        effectiveWorkSecs,
+        totalSecs || 1,
+      );
+      const effectiveIdleSecs = this.ratioPortion(
+        idleSecs,
+        effectiveWorkSecs,
+        totalSecs || 1,
+      );
+      const overtimeSeconds =
+        shiftWindow == null
+          ? 0
+          : Math.max(
+              0,
+              Math.floor(
+                (checkedOutAt.getTime() - shiftWindow.endUtc.getTime()) / 1000,
+              ),
+            );
+      const idleOvertimeSeconds = this.ratioPortion(
+        idleSecs,
+        overtimeSeconds,
+        totalSecs || 1,
+      );
+      const netOvertimeSeconds = Math.max(
+        0,
+        overtimeSeconds - idleOvertimeSeconds,
+      );
+      const leftEarly = Boolean(
+        shiftWindow && checkedOutAt.getTime() < shiftWindow.endUtc.getTime(),
+      );
+
       await this.sessionRepo.update(session.id, {
+        checkedOutAt,
+        status: 'completed',
         totalSecs,
         activeSecs,
         idleSecs,
+        effectiveStartTime,
+        effectiveEndTime,
+        effectiveWorkSecs,
+        effectiveActiveSecs,
+        effectiveIdleSecs,
+        overtimeSeconds,
+        idleOvertimeSeconds,
+        netOvertimeSeconds,
+        leftEarly,
+        checkOutLat:
+          payload.lat != null && Number.isFinite(payload.lat)
+            ? String(payload.lat)
+            : null,
+        checkOutLng:
+          payload.lng != null && Number.isFinite(payload.lng)
+            ? String(payload.lng)
+            : null,
+        locationValidationStatus: overrideApplied
+          ? 'override'
+          : session.locationValidationStatus === 'override'
+            ? 'override'
+            : locationCheck.status === 'not_required'
+              ? session.locationValidationStatus
+              : locationCheck.status,
+        locationOverrideBy: overrideApplied
+          ? payload.userId
+          : session.locationOverrideBy,
+        locationOverrideReason: overrideApplied
+          ? payload.overrideReason?.trim() || 'Manager override'
+          : session.locationOverrideReason,
         productivityPct:
           productivityPct != null ? String(productivityPct) : null,
       });
@@ -282,11 +820,14 @@ export class TimeSvcController {
       this.emit('employee.checked_out', {
         userId: payload.userId,
         orgId: payload.orgId,
+        sessionId: session.id,
         metrics: {
           totalSecs: updated?.totalSecs,
           activeSecs: updated?.activeSecs,
           idleSecs: updated?.idleSecs,
           productivityPct: updated?.productivityPct,
+          overtimeSeconds: updated?.overtimeSeconds,
+          netOvertimeSeconds: updated?.netOvertimeSeconds,
         },
       });
       return updated;
@@ -302,6 +843,795 @@ export class TimeSvcController {
           'Check-out failed. Ensure time-svc database is running and reachable.',
       });
     }
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_SHIFTS)
+  async listShifts(@Payload() payload: ListByOrgPayload) {
+    return this.shiftRepo.find({
+      where: { organizationId: payload.orgId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_SHIFT)
+  async createShift(
+    @Payload()
+    payload: ListByOrgPayload & {
+      name: string;
+      startTime: string;
+      endTime: string;
+      timezone?: string;
+      expectedHours?: number;
+      gracePeriodMins?: number;
+      isActive?: boolean;
+    },
+  ) {
+    return this.shiftRepo.save(
+      this.shiftRepo.create({
+        organizationId: payload.orgId,
+        name: payload.name.trim(),
+        startTime: payload.startTime.trim(),
+        endTime: payload.endTime.trim(),
+        timezone: payload.timezone?.trim() || 'UTC',
+        expectedHours: String(payload.expectedHours ?? 8),
+        gracePeriodMins: Math.max(0, payload.gracePeriodMins ?? 0),
+        isActive: payload.isActive ?? true,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.UPDATE_SHIFT)
+  async updateShift(
+    @Payload()
+    payload: ListByOrgPayload &
+      { id: string } & Record<string, string | number | boolean | undefined>,
+  ) {
+    const shift = await this.shiftRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!shift) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Shift not found' });
+    }
+    if (payload.name != null) shift.name = String(payload.name).trim();
+    if (payload.startTime != null)
+      shift.startTime = String(payload.startTime).trim();
+    if (payload.endTime != null) shift.endTime = String(payload.endTime).trim();
+    if (payload.timezone != null)
+      shift.timezone = String(payload.timezone).trim() || 'UTC';
+    if (payload.expectedHours != null)
+      shift.expectedHours = String(payload.expectedHours);
+    if (payload.gracePeriodMins != null)
+      shift.gracePeriodMins = Math.max(0, Number(payload.gracePeriodMins) || 0);
+    if (payload.isActive != null) shift.isActive = Boolean(payload.isActive);
+    return this.shiftRepo.save(shift);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_SHIFT)
+  async deleteShift(@Payload() payload: ListByOrgPayload & { id: string }) {
+    const shift = await this.shiftRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!shift) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Shift not found' });
+    }
+    shift.isActive = false;
+    await this.shiftRepo.save(shift);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_SHIFT_ASSIGNMENTS)
+  async listShiftAssignments(@Payload() payload: ListByOrgPayload) {
+    const qb = this.shiftAssignmentRepo
+      .createQueryBuilder('a')
+      .where('a.organization_id = :orgId', { orgId: payload.orgId })
+      .orderBy('a.created_at', 'DESC');
+    if (payload.userIdFilter) {
+      qb.andWhere('a.user_id = :userId', { userId: payload.userIdFilter });
+    }
+    if (payload.teamId) {
+      qb.andWhere('a.team_id = :teamId', { teamId: payload.teamId });
+    }
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_SHIFT_ASSIGNMENT)
+  async createShiftAssignment(
+    @Payload()
+    payload: ListByOrgPayload & {
+      shiftId: string;
+      targetUserId?: string;
+      teamId?: string;
+      startDate?: string;
+      endDate?: string;
+      isActive?: boolean;
+    },
+  ) {
+    return this.shiftAssignmentRepo.save(
+      this.shiftAssignmentRepo.create({
+        organizationId: payload.orgId,
+        shiftId: payload.shiftId,
+        userId: payload.targetUserId ?? null,
+        teamId: payload.teamId ?? null,
+        startDate: payload.startDate?.trim() || null,
+        endDate: payload.endDate?.trim() || null,
+        isActive: payload.isActive ?? true,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_SHIFT_ASSIGNMENT)
+  async deleteShiftAssignment(
+    @Payload() payload: ListByOrgPayload & { id: string },
+  ) {
+    const row = await this.shiftAssignmentRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!row) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Shift assignment not found',
+      });
+    }
+    row.isActive = false;
+    await this.shiftAssignmentRepo.save(row);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_LOCATION_POLICIES)
+  async listLocationPolicies(@Payload() payload: ListByOrgPayload) {
+    const qb = this.locationPolicyRepo
+      .createQueryBuilder('p')
+      .where('p.organization_id = :orgId', { orgId: payload.orgId })
+      .orderBy('p.created_at', 'DESC');
+    if (payload.userIdFilter) {
+      qb.andWhere('p.user_id = :userId', { userId: payload.userIdFilter });
+    }
+    if (payload.teamId) {
+      qb.andWhere('p.team_id = :teamId', { teamId: payload.teamId });
+    }
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_LOCATION_POLICY)
+  async createLocationPolicy(
+    @Payload()
+    payload: ListByOrgPayload & {
+      name: string;
+      targetUserId?: string;
+      teamId?: string;
+      allowedLocationLat: number;
+      allowedLocationLng: number;
+      allowedRadiusKm?: number;
+      enforceOnCheckin?: boolean;
+      enforceOnCheckout?: boolean;
+      isActive?: boolean;
+    },
+  ) {
+    return this.locationPolicyRepo.save(
+      this.locationPolicyRepo.create({
+        organizationId: payload.orgId,
+        name: payload.name.trim(),
+        userId: payload.targetUserId ?? null,
+        teamId: payload.teamId ?? null,
+        allowedLocationLat: String(payload.allowedLocationLat),
+        allowedLocationLng: String(payload.allowedLocationLng),
+        allowedRadiusKm: String(payload.allowedRadiusKm ?? 2),
+        enforceOnCheckin: payload.enforceOnCheckin ?? true,
+        enforceOnCheckout: payload.enforceOnCheckout ?? false,
+        isActive: payload.isActive ?? true,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.UPDATE_LOCATION_POLICY)
+  async updateLocationPolicy(
+    @Payload()
+    payload: ListByOrgPayload &
+      { id: string } & Record<string, string | number | boolean | undefined>,
+  ) {
+    const policy = await this.locationPolicyRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!policy) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Location policy not found',
+      });
+    }
+    if (payload.name != null) policy.name = String(payload.name).trim();
+    if (payload.targetUserId !== undefined) {
+      policy.userId = payload.targetUserId ? String(payload.targetUserId) : null;
+    }
+    if (payload.teamId !== undefined) {
+      policy.teamId = payload.teamId ? String(payload.teamId) : null;
+    }
+    if (payload.allowedLocationLat != null) {
+      policy.allowedLocationLat = String(payload.allowedLocationLat);
+    }
+    if (payload.allowedLocationLng != null) {
+      policy.allowedLocationLng = String(payload.allowedLocationLng);
+    }
+    if (payload.allowedRadiusKm != null) {
+      policy.allowedRadiusKm = String(payload.allowedRadiusKm);
+    }
+    if (payload.enforceOnCheckin != null) {
+      policy.enforceOnCheckin = Boolean(payload.enforceOnCheckin);
+    }
+    if (payload.enforceOnCheckout != null) {
+      policy.enforceOnCheckout = Boolean(payload.enforceOnCheckout);
+    }
+    if (payload.isActive != null) policy.isActive = Boolean(payload.isActive);
+    return this.locationPolicyRepo.save(policy);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_LOCATION_POLICY)
+  async deleteLocationPolicy(
+    @Payload() payload: ListByOrgPayload & { id: string },
+  ) {
+    const policy = await this.locationPolicyRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!policy) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Location policy not found',
+      });
+    }
+    policy.isActive = false;
+    await this.locationPolicyRepo.save(policy);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_WORK_MODE_POLICIES)
+  async listWorkModePolicies(@Payload() payload: ListByOrgPayload) {
+    const qb = this.workModePolicyRepo
+      .createQueryBuilder('p')
+      .where('p.organization_id = :orgId', { orgId: payload.orgId })
+      .orderBy('p.created_at', 'DESC');
+    if (payload.userIdFilter) {
+      qb.andWhere('p.user_id = :userId', { userId: payload.userIdFilter });
+    }
+    if (payload.teamId) {
+      qb.andWhere('p.team_id = :teamId', { teamId: payload.teamId });
+    }
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_WORK_MODE_POLICY)
+  async createWorkModePolicy(
+    @Payload()
+    payload: ListByOrgPayload & {
+      name: string;
+      mode: 'office' | 'remote' | 'hybrid';
+      targetUserId?: string;
+      teamId?: string;
+      strictLocation?: boolean;
+      strictTracking?: boolean;
+      isActive?: boolean;
+    },
+  ) {
+    return this.workModePolicyRepo.save(
+      this.workModePolicyRepo.create({
+        organizationId: payload.orgId,
+        name: payload.name.trim(),
+        mode: payload.mode,
+        userId: payload.targetUserId ?? null,
+        teamId: payload.teamId ?? null,
+        strictLocation: payload.strictLocation ?? payload.mode === 'office',
+        strictTracking: payload.strictTracking ?? true,
+        isActive: payload.isActive ?? true,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.UPDATE_WORK_MODE_POLICY)
+  async updateWorkModePolicy(
+    @Payload()
+    payload: ListByOrgPayload &
+      { id: string } & Record<string, string | boolean | undefined>,
+  ) {
+    const policy = await this.workModePolicyRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!policy) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Work mode policy not found',
+      });
+    }
+    if (payload.name != null) policy.name = String(payload.name).trim();
+    if (payload.mode != null) {
+      policy.mode = payload.mode as WorkModePolicy['mode'];
+    }
+    if (payload.targetUserId !== undefined) {
+      policy.userId = payload.targetUserId ? String(payload.targetUserId) : null;
+    }
+    if (payload.teamId !== undefined) {
+      policy.teamId = payload.teamId ? String(payload.teamId) : null;
+    }
+    if (payload.strictLocation != null) {
+      policy.strictLocation = Boolean(payload.strictLocation);
+    }
+    if (payload.strictTracking != null) {
+      policy.strictTracking = Boolean(payload.strictTracking);
+    }
+    if (payload.isActive != null) policy.isActive = Boolean(payload.isActive);
+    return this.workModePolicyRepo.save(policy);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_WORK_MODE_POLICY)
+  async deleteWorkModePolicy(
+    @Payload() payload: ListByOrgPayload & { id: string },
+  ) {
+    const policy = await this.workModePolicyRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!policy) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Work mode policy not found',
+      });
+    }
+    policy.isActive = false;
+    await this.workModePolicyRepo.save(policy);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_LEAVE_REQUESTS)
+  async listLeaveRequests(
+    @Payload()
+    payload: ListByOrgPayload & { status?: string; targetUserId?: string },
+  ) {
+    const targetUserId =
+      this.canOverridePolicy(payload.authRole) && payload.targetUserId
+        ? payload.targetUserId
+        : payload.userId;
+    const qb = this.leaveRepo
+      .createQueryBuilder('l')
+      .where('l.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('l.user_id = :userId', { userId: targetUserId })
+      .orderBy('l.created_at', 'DESC');
+    if (payload.date) {
+      qb.andWhere('l.start_date <= :date', { date: payload.date }).andWhere(
+        'l.end_date >= :date',
+        { date: payload.date },
+      );
+    }
+    if (payload.status) {
+      qb.andWhere('l.status = :status', { status: payload.status });
+    }
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_LEAVE_REQUEST)
+  async createLeaveRequest(
+    @Payload()
+    payload: ListByOrgPayload & {
+      startDate: string;
+      endDate: string;
+      type: string;
+      reason?: string;
+      dailyFraction?: number;
+      targetUserId?: string;
+    },
+  ) {
+    const targetUserId =
+      this.canOverridePolicy(payload.authRole) && payload.targetUserId
+        ? payload.targetUserId
+        : payload.userId;
+    return this.leaveRepo.save(
+      this.leaveRepo.create({
+        organizationId: payload.orgId,
+        userId: targetUserId,
+        startDate: payload.startDate.trim(),
+        endDate: payload.endDate.trim(),
+        type: payload.type as LeaveRequest['type'],
+        status: 'pending',
+        reason: payload.reason?.trim() || null,
+        dailyFraction: String(payload.dailyFraction ?? 1),
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.UPDATE_LEAVE_REQUEST)
+  async updateLeaveRequest(
+    @Payload()
+    payload: ListByOrgPayload & {
+      id: string;
+      status?: string;
+      reason?: string;
+      dailyFraction?: number;
+    },
+  ) {
+    const leave = await this.leaveRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!leave) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Leave request not found',
+      });
+    }
+    if (payload.reason != null) leave.reason = payload.reason.trim() || null;
+    if (payload.dailyFraction != null) {
+      leave.dailyFraction = String(payload.dailyFraction);
+    }
+    if (payload.status != null) {
+      leave.status = payload.status as LeaveRequest['status'];
+      if (payload.status === 'approved' || payload.status === 'rejected') {
+        leave.approvedBy = payload.userId;
+        leave.approvedAt = new Date();
+      }
+    }
+    return this.leaveRepo.save(leave);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_LEAVE_REQUEST)
+  async deleteLeaveRequest(
+    @Payload() payload: ListByOrgPayload & { id: string },
+  ) {
+    const leave = await this.leaveRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!leave) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Leave request not found',
+      });
+    }
+    if (
+      leave.userId !== payload.userId &&
+      !this.canOverridePolicy(payload.authRole)
+    ) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied' });
+    }
+    await this.leaveRepo.remove(leave);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_HOLIDAYS)
+  async listHolidays(
+    @Payload() payload: ListByOrgPayload & { from?: string; to?: string },
+  ) {
+    const qb = this.holidayRepo
+      .createQueryBuilder('h')
+      .where('h.organization_id = :orgId', { orgId: payload.orgId })
+      .orderBy('h.date', 'ASC');
+    if (payload.from) qb.andWhere('h.date >= :from', { from: payload.from });
+    if (payload.to) qb.andWhere('h.date <= :to', { to: payload.to });
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_HOLIDAY)
+  async createHoliday(
+    @Payload()
+    payload: ListByOrgPayload & {
+      date: string;
+      name: string;
+      region?: string;
+      isWorkingDay?: boolean;
+    },
+  ) {
+    return this.holidayRepo.save(
+      this.holidayRepo.create({
+        organizationId: payload.orgId,
+        date: payload.date.trim(),
+        name: payload.name.trim(),
+        region: payload.region?.trim() || null,
+        isWorkingDay: payload.isWorkingDay ?? false,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.UPDATE_HOLIDAY)
+  async updateHoliday(
+    @Payload()
+    payload: ListByOrgPayload &
+      { id: string } & Record<string, string | boolean | undefined>,
+  ) {
+    const holiday = await this.holidayRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!holiday) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Holiday not found',
+      });
+    }
+    if (payload.date != null) holiday.date = String(payload.date).trim();
+    if (payload.name != null) holiday.name = String(payload.name).trim();
+    if (payload.region !== undefined) {
+      holiday.region = payload.region ? String(payload.region).trim() : null;
+    }
+    if (payload.isWorkingDay != null) {
+      holiday.isWorkingDay = Boolean(payload.isWorkingDay);
+    }
+    return this.holidayRepo.save(holiday);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_HOLIDAY)
+  async deleteHoliday(@Payload() payload: ListByOrgPayload & { id: string }) {
+    const holiday = await this.holidayRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!holiday) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Holiday not found' });
+    }
+    await this.holidayRepo.remove(holiday);
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_ATTENDANCE_DISPUTES)
+  async listAttendanceDisputes(@Payload() payload: DisputePayload) {
+    const elevated = this.canOverridePolicy(payload.authRole);
+    const targetUserId =
+      elevated && payload.userIdFilter ? payload.userIdFilter : payload.userId;
+    const qb = this.attendanceDisputeRepo
+      .createQueryBuilder('d')
+      .where('d.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('d.user_id = :uid', { uid: targetUserId })
+      .orderBy('d.created_at', 'DESC');
+    if (payload.status) qb.andWhere('d.status = :status', { status: payload.status });
+    if (payload.date) qb.andWhere('d.date = :date', { date: payload.date });
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CREATE_ATTENDANCE_DISPUTE)
+  async createAttendanceDispute(
+    @Payload()
+    payload: DisputePayload & {
+      date: string;
+    },
+  ) {
+    if (!payload.reason?.trim() || !payload.category?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'category and reason are required',
+      });
+    }
+    const rec = await this.attendanceDisputeRepo.save(
+      this.attendanceDisputeRepo.create({
+        organizationId: payload.orgId,
+        userId: payload.userId,
+        date: payload.date,
+        category: payload.category.trim(),
+        reason: payload.reason.trim(),
+        workSessionId: payload.workSessionId ?? null,
+        status: 'pending',
+      }),
+    );
+    await this.attendanceDisputeAuditRepo.save(
+      this.attendanceDisputeAuditRepo.create({
+        disputeId: rec.id,
+        actorUserId: payload.userId,
+        action: 'created',
+        payload: {
+          category: rec.category,
+          reason: rec.reason,
+          workSessionId: rec.workSessionId,
+        },
+      }),
+    );
+    this.emit('attendance.dispute_created', {
+      disputeId: rec.id,
+      userId: rec.userId,
+      orgId: rec.organizationId,
+      category: rec.category,
+    });
+    return rec;
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.REVIEW_ATTENDANCE_DISPUTE)
+  async reviewAttendanceDispute(
+    @Payload()
+    payload: DisputePayload & { id: string },
+  ) {
+    if (!this.canOverridePolicy(payload.authRole)) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only managers/admins can review disputes',
+      });
+    }
+    const dispute = await this.attendanceDisputeRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!dispute) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Dispute not found',
+      });
+    }
+    if (!payload.status || !['approved', 'rejected', 'under_review'].includes(payload.status)) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'status must be approved, rejected, or under_review',
+      });
+    }
+    dispute.status = payload.status as AttendanceDispute['status'];
+    dispute.managerNote = payload.managerNote?.trim() || null;
+    dispute.reviewedBy = payload.userId;
+    dispute.reviewedAt = new Date();
+    const updated = await this.attendanceDisputeRepo.save(dispute);
+    await this.attendanceDisputeAuditRepo.save(
+      this.attendanceDisputeAuditRepo.create({
+        disputeId: dispute.id,
+        actorUserId: payload.userId,
+        action: 'reviewed',
+        payload: {
+          status: dispute.status,
+          managerNote: dispute.managerNote,
+        },
+      }),
+    );
+    this.emit('attendance.dispute_reviewed', {
+      disputeId: updated.id,
+      userId: updated.userId,
+      orgId: updated.organizationId,
+      status: updated.status,
+    });
+    return updated;
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_ATTENDANCE_DISPUTE)
+  async deleteAttendanceDispute(
+    @Payload() payload: DisputePayload & { id: string },
+  ) {
+    const dispute = await this.attendanceDisputeRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!dispute) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Dispute not found' });
+    }
+    if (
+      dispute.userId !== payload.userId &&
+      !this.canOverridePolicy(payload.authRole)
+    ) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied' });
+    }
+    await this.attendanceDisputeRepo.remove(dispute);
+    await this.attendanceDisputeAuditRepo.save(
+      this.attendanceDisputeAuditRepo.create({
+        disputeId: payload.id,
+        actorUserId: payload.userId,
+        action: 'deleted',
+        payload: {},
+      }),
+    );
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.RECONCILE_OFFLINE_SESSION)
+  async reconcileOfflineSession(
+    @Payload()
+    payload: ListByOrgPayload & {
+      workSessionId?: string;
+      syncStartedAt?: string;
+      syncEndedAt?: string;
+      recordsCount?: number;
+      clientClockDriftMs?: number;
+      forceApply?: boolean;
+      reason?: string;
+      events?: Array<Record<string, unknown>>;
+    },
+  ) {
+    const syncStartedAt = payload.syncStartedAt
+      ? new Date(payload.syncStartedAt)
+      : null;
+    const syncEndedAt = payload.syncEndedAt ? new Date(payload.syncEndedAt) : null;
+    const active = await this.sessionRepo.findOne({
+      where: { userId: payload.userId, checkedOutAt: IsNull() },
+      order: { checkedInAt: 'DESC' },
+    });
+    const conflict = Boolean(
+      syncStartedAt &&
+        active?.checkedInAt &&
+        syncStartedAt.getTime() < new Date(active.checkedInAt).getTime() &&
+        !payload.forceApply,
+    );
+    const rec = await this.reconciliationRepo.save(
+      this.reconciliationRepo.create({
+        organizationId: payload.orgId,
+        userId: payload.userId,
+        workSessionId: payload.workSessionId ?? active?.id ?? null,
+        syncStartedAt,
+        syncEndedAt,
+        recordsCount: Math.max(0, payload.recordsCount ?? payload.events?.length ?? 0),
+        status: conflict ? 'conflict' : 'applied',
+        conflictReason: conflict ? payload.reason?.trim() || 'session_overlap' : null,
+        clientClockDriftMs: payload.clientClockDriftMs ?? null,
+        payload: { events: payload.events ?? [] },
+      }),
+    );
+    return {
+      ok: !conflict,
+      status: rec.status,
+      reconciliationId: rec.id,
+      reason: rec.conflictReason,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.LIST_RECONCILIATION_LOGS)
+  async listReconciliationLogs(@Payload() payload: ListByOrgPayload) {
+    const elevated = this.canOverridePolicy(payload.authRole);
+    const targetUserId =
+      elevated && payload.userIdFilter ? payload.userIdFilter : payload.userId;
+    return this.reconciliationRepo.find({
+      where: { organizationId: payload.orgId, userId: targetUserId },
+      order: { createdAt: 'DESC' },
+      take: 200,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.GET_COMPLIANCE_SUMMARY)
+  async getComplianceSummary(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      targetUserId?: string;
+      date?: string;
+      timezone?: string;
+      authRole?: string;
+    },
+  ) {
+    const targetUserId =
+      this.canOverridePolicy(payload.authRole) && payload.targetUserId
+        ? payload.targetUserId
+        : payload.userId;
+    const timezone = payload.timezone?.trim() || 'UTC';
+    const date = payload.date?.trim() || this.timezoneService.todayInTz(timezone);
+    return this.buildComplianceSummary(targetUserId, payload.orgId, date, timezone);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.GET_CHECKIN_REQUIREMENTS)
+  async getCheckinRequirements(
+    @Payload()
+    payload: { userId: string; orgId: string; timezone?: string; date?: string },
+  ) {
+    const timezone = payload.timezone?.trim() || 'UTC';
+    const date = payload.date?.trim() || this.timezoneService.todayInTz(timezone);
+    const [shiftMatch, locationPolicy, workModePolicy] = await Promise.all([
+      this.workforcePolicy.resolveShiftForDate(payload.userId, payload.orgId, date),
+      this.workforcePolicy.resolveLocationPolicy(payload.userId, payload.orgId),
+      this.workforcePolicy.resolveWorkModePolicy(payload.userId, payload.orgId),
+    ]);
+    const enforcedByMode =
+      workModePolicy?.mode === 'office' || workModePolicy?.strictLocation === true;
+    const enforceOnCheckin =
+      enforcedByMode && Boolean(locationPolicy?.enforceOnCheckin);
+    return {
+      date,
+      timezone,
+      shift: shiftMatch?.shift
+        ? {
+            id: shiftMatch.shift.id,
+            name: shiftMatch.shift.name,
+            startTime: shiftMatch.shift.startTime,
+            endTime: shiftMatch.shift.endTime,
+            gracePeriodMins: shiftMatch.shift.gracePeriodMins,
+          }
+        : null,
+      workMode: workModePolicy
+        ? {
+            id: workModePolicy.id,
+            mode: workModePolicy.mode,
+            strictLocation: workModePolicy.strictLocation,
+          }
+        : null,
+      locationRequirement: locationPolicy
+        ? {
+            policyId: locationPolicy.id,
+            name: locationPolicy.name,
+            enforceOnCheckin,
+            allowedLocationLat: parseFloat(String(locationPolicy.allowedLocationLat)),
+            allowedLocationLng: parseFloat(String(locationPolicy.allowedLocationLng)),
+            allowedRadiusKm: parseFloat(String(locationPolicy.allowedRadiusKm)),
+          }
+        : {
+            policyId: null,
+            enforceOnCheckin: false,
+          },
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.BREAK_START)
@@ -882,55 +2212,35 @@ export class TimeSvcController {
   async summaryToday(
     @Payload() payload: { userId: string; orgId?: string; timezone?: string },
   ) {
-    const orgId = payload.orgId ?? '';
     const tz = payload.timezone?.trim() || 'UTC';
     const today = this.timezoneService.todayInTz(tz);
-    const qb = this.sessionRepo
-      .createQueryBuilder('s')
-      .where('s.userId = :userId', { userId: payload.userId })
-      .andWhere(
-        new Brackets((wb) => {
-          wb.where('s.date = :today', { today }).orWhere(
-            new Brackets((ob) => {
-              ob.where('s.checkedOutAt IS NULL').andWhere('s.date <> :today', {
-                today,
-              });
-            }),
-          );
-        }),
-      );
-    if (orgId) {
-      qb.andWhere('s.organizationId = :orgId', { orgId });
-    } else {
-      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
-        empty: '',
-      });
-    }
-    const sessions = await qb.getMany();
-    await this.enrichSessionsWithActivityMetrics(sessions);
-    let totalSecs = 0;
-    let activeSecs = 0;
-    let idleSecs = 0;
-    let completedCount = 0;
-    for (const s of sessions) {
-      totalSecs += s.totalSecs ?? 0;
-      activeSecs += s.activeSecs ?? 0;
-      idleSecs += s.idleSecs ?? 0;
-      if (s.status === 'completed' && s.totalSecs != null) completedCount++;
-    }
-    const denominator = activeSecs + idleSecs;
-    const productivityPct =
-      denominator > 0 ? Math.round((activeSecs / denominator) * 100) : null;
+    const summary = await this.buildComplianceSummary(
+      payload.userId,
+      payload.orgId ?? '',
+      today,
+      tz,
+    );
     return {
-      totalHours: Math.round((totalSecs / 3600) * 100) / 100,
-      totalSecs,
-      activeHours: Math.round((activeSecs / 3600) * 100) / 100,
-      activeSecs,
-      idleHours: Math.round((idleSecs / 3600) * 100) / 100,
-      idleSecs,
-      productivityPct,
-      sessionCount: sessions.length,
-      completedSessionCount: completedCount,
+      totalHours: Math.round((summary.totalSecs / 3600) * 100) / 100,
+      totalSecs: summary.totalSecs,
+      activeHours: Math.round((summary.activeSecs / 3600) * 100) / 100,
+      activeSecs: summary.activeSecs,
+      idleHours: Math.round((summary.idleSecs / 3600) * 100) / 100,
+      idleSecs: summary.idleSecs,
+      productivityPct: summary.productivityPct,
+      policyAdjustedProductivityPct: summary.policyAdjustedProductivityPct,
+      sessionCount: summary.sessionCount,
+      completedSessionCount: summary.completedSessionCount,
+      attendanceStatus: summary.attendanceStatus,
+      expectedShiftSecs: summary.expectedShiftSecs,
+      effectiveWorkSecs: summary.effectiveWorkSecs,
+      overtimeSecs: summary.overtimeSecs,
+      netOvertimeSecs: summary.netOvertimeSecs,
+      isLate: summary.isLate,
+      leftEarly: summary.leftEarly,
+      shift: summary.shift,
+      leave: summary.leave,
+      holiday: summary.holiday,
     };
   }
 
@@ -948,7 +2258,6 @@ export class TimeSvcController {
       date: string;
     },
   ) {
-    const orgId = payload.orgId ?? '';
     const day = payload.date?.trim();
     if (!day) {
       throw new RpcException({
@@ -956,43 +2265,36 @@ export class TimeSvcController {
         message: 'date is required (YYYY-MM-DD).',
       });
     }
-    const qb = this.sessionRepo
-      .createQueryBuilder('s')
-      .where('s.userId = :userId', { userId: payload.userId })
-      .andWhere('s.date = :day', { day });
-    if (orgId) {
-      qb.andWhere('s.organizationId = :orgId', { orgId });
-    } else {
-      qb.andWhere('(s.organizationId = :empty OR s.organizationId IS NULL)', {
-        empty: '',
-      });
-    }
-    const sessions = await qb.getMany();
-    await this.enrichSessionsWithActivityMetrics(sessions);
-    let totalSecs = 0;
-    let activeSecs = 0;
-    let idleSecs = 0;
-    let completedCount = 0;
-    for (const s of sessions) {
-      totalSecs += s.totalSecs ?? 0;
-      activeSecs += s.activeSecs ?? 0;
-      idleSecs += s.idleSecs ?? 0;
-      if (s.status === 'completed' && s.totalSecs != null) completedCount++;
-    }
-    const denominator = activeSecs + idleSecs;
-    const productivityPct =
-      denominator > 0 ? Math.round((activeSecs / denominator) * 100) : null;
+    const summary = await this.buildComplianceSummary(
+      payload.userId,
+      payload.orgId ?? '',
+      day,
+      payload.timezone?.trim() || 'UTC',
+    );
     return {
       date: day,
-      totalHours: Math.round((totalSecs / 3600) * 100) / 100,
-      totalSecs,
-      activeHours: Math.round((activeSecs / 3600) * 100) / 100,
-      activeSecs,
-      idleHours: Math.round((idleSecs / 3600) * 100) / 100,
-      idleSecs,
-      productivityPct,
-      sessionCount: sessions.length,
-      completedSessionCount: completedCount,
+      totalHours: Math.round((summary.totalSecs / 3600) * 100) / 100,
+      totalSecs: summary.totalSecs,
+      activeHours: Math.round((summary.activeSecs / 3600) * 100) / 100,
+      activeSecs: summary.activeSecs,
+      idleHours: Math.round((summary.idleSecs / 3600) * 100) / 100,
+      idleSecs: summary.idleSecs,
+      productivityPct: summary.productivityPct,
+      policyAdjustedProductivityPct: summary.policyAdjustedProductivityPct,
+      sessionCount: summary.sessionCount,
+      completedSessionCount: summary.completedSessionCount,
+      attendanceStatus: summary.attendanceStatus,
+      expectedShiftSecs: summary.expectedShiftSecs,
+      effectiveWorkSecs: summary.effectiveWorkSecs,
+      effectiveActiveSecs: summary.effectiveActiveSecs,
+      effectiveIdleSecs: summary.effectiveIdleSecs,
+      overtimeSecs: summary.overtimeSecs,
+      netOvertimeSecs: summary.netOvertimeSecs,
+      isLate: summary.isLate,
+      leftEarly: summary.leftEarly,
+      shift: summary.shift,
+      leave: summary.leave,
+      holiday: summary.holiday,
     };
   }
 

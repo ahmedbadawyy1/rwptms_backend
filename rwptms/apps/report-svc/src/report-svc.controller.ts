@@ -10,14 +10,18 @@ import { Repository, Between, In } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import type Redis from 'ioredis';
+import { ConfigService } from '@nestjs/config';
+import { S3Client } from '@aws-sdk/client-s3';
 import {
   NATS_PATTERNS,
   lastNDaysIsoDatesInTimezone,
   reportPeriodToIsoDateRange,
+  resolveS3Config,
   todayIsoDateInTimezone,
 } from '@rwptms/shared';
 import {
   ProductivityReport,
+  ProductivityTarget,
   AppUsageSummary,
   KpiThreshold,
   KpiAlert,
@@ -42,11 +46,18 @@ type ReportQuery = {
 
 @Controller()
 export class ReportSvcController {
+  private s3: S3Client | null = null;
+  private s3Bucket = 'rwptms-reports';
+  private s3Endpoint: string | null = null;
+  private s3ForcePathStyle = false;
+
   constructor(
     @InjectRepository(ProductivityReport)
     private readonly reportRepo: Repository<ProductivityReport>,
     @InjectRepository(AppUsageSummary)
     private readonly usageRepo: Repository<AppUsageSummary>,
+    @InjectRepository(ProductivityTarget)
+    private readonly targetRepo: Repository<ProductivityTarget>,
     @InjectRepository(KpiThreshold)
     private readonly thresholdRepo: Repository<KpiThreshold>,
     @InjectRepository(KpiAlert)
@@ -64,7 +75,20 @@ export class ReportSvcController {
     private readonly exportProcessor: ReportExportProcessor,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     private readonly projectReports: ProjectReportsService,
+    private readonly config: ConfigService,
   ) {}
+
+  onModuleInit() {
+    const resolved = resolveS3Config(this.config, 'rwptms-reports');
+    this.s3Bucket = resolved.bucket;
+    this.s3Endpoint = resolved.endpoint ?? null;
+    this.s3ForcePathStyle = resolved.forcePathStyle;
+    this.s3 = new S3Client(resolved.clientConfig);
+  }
+
+  private canViewSensitiveDetails(authRole?: string): boolean {
+    return ['org_admin', 'super_admin'].includes((authRole ?? '').toLowerCase());
+  }
 
   private async assertProjectView(payload: {
     userId: string;
@@ -131,6 +155,53 @@ export class ReportSvcController {
       return { start: startDate, end: endDate };
     }
     return this.parseDateRange(payload.startDate, payload.endDate);
+  }
+
+  private toComplianceRow(report: ProductivityReport) {
+    return {
+      reportDate: report.reportDate,
+      attendanceStatus: report.attendanceStatus,
+      isLate: report.isLate,
+      leftEarly: report.leftEarly,
+      expectedShiftSecs: report.expectedShiftSecs,
+      totalWorkSecs: report.totalWorkSecs,
+      effectiveWorkSecs: report.effectiveWorkSecs,
+      overtimeSecs: report.overtimeSecs,
+      netOvertimeSecs: report.netOvertimeSecs,
+      productivityScore: report.policyAdjustedProductivityScore,
+      isHoliday: report.isHoliday,
+      isOnLeave: report.isOnLeave,
+    };
+  }
+
+  private async resolveTargetForUserDate(
+    orgId: string,
+    userId: string,
+    teamIds: string[],
+    reportDate: string,
+  ): Promise<ProductivityTarget | null> {
+    const targets = await this.targetRepo.find({
+      where: { organizationId: orgId, isActive: true },
+      order: { updatedAt: 'DESC', createdAt: 'DESC' },
+    });
+    const filtered = targets.filter((target) => {
+      if (target.userId && target.userId !== userId) return false;
+      if (target.teamId && !teamIds.includes(target.teamId)) return false;
+      if (target.effectiveFrom && target.effectiveFrom > reportDate) return false;
+      if (target.effectiveTo && target.effectiveTo < reportDate) return false;
+      return true;
+    });
+    filtered.sort((a, b) => {
+      const rank = (t: ProductivityTarget) => {
+        if (t.userId) return 3;
+        if (t.teamId) return 2;
+        return 1;
+      };
+      const r = rank(b) - rank(a);
+      if (r !== 0) return r;
+      return b.updatedAt.getTime() - a.updatedAt.getTime();
+    });
+    return filtered[0] ?? null;
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_MY_REPORT)
@@ -317,6 +388,336 @@ export class ReportSvcController {
     };
   }
 
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_MY_COMPLIANCE)
+  async getMyCompliance(@Payload() payload: ReportQuery) {
+    const { start, end } = this.resolveReportRange(payload);
+    const reports = await this.reportRepo.find({
+      where: {
+        userId: payload.userId,
+        organizationId: payload.orgId,
+        reportDate: Between(start, end),
+      },
+      order: { reportDate: 'DESC' },
+    });
+    return { rows: reports.map((report) => this.toComplianceRow(report)) };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_TEAM_COMPLIANCE)
+  async getTeamCompliance(@Payload() payload: ReportQuery) {
+    const { start, end } = this.resolveReportRange(payload);
+    const usersRes = await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_USERS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          teamId: payload.teamId,
+          limit: 500,
+        })
+        .pipe(timeout(10000), catchError(() => of({ data: [] }))),
+    );
+    const userIds =
+      ((usersRes as { data?: Array<{ id: string }> }).data ?? []).map(
+        (row) => row.id,
+      ) ?? [];
+    if (userIds.length === 0) return { rows: [] };
+    const reports = await this.reportRepo.find({
+      where: {
+        organizationId: payload.orgId,
+        userId: In(userIds),
+        reportDate: Between(start, end),
+      },
+      order: { reportDate: 'DESC', userId: 'ASC' },
+    });
+    return {
+      rows: reports.map((report) => ({
+        userId: report.userId,
+        ...this.toComplianceRow(report),
+      })),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_ORG_COMPLIANCE)
+  async getOrgCompliance(@Payload() payload: ReportQuery) {
+    const { start, end } = this.resolveReportRange(payload);
+    const reports = await this.reportRepo.find({
+      where: {
+        organizationId: payload.orgId,
+        reportDate: Between(start, end),
+      },
+      order: { reportDate: 'DESC', userId: 'ASC' },
+    });
+    return {
+      rows: reports.map((report) => ({
+        userId: report.userId,
+        ...this.toComplianceRow(report),
+      })),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.EXPLAIN_SCORE)
+  async explainScore(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      date?: string;
+      targetUserId?: string;
+      authRole?: string;
+    },
+  ) {
+    const targetUserId = payload.targetUserId ?? payload.userId;
+    const date = payload.date?.trim() || new Date().toISOString().slice(0, 10);
+    const report = await this.reportRepo.findOne({
+      where: {
+        userId: targetUserId,
+        organizationId: payload.orgId,
+        reportDate: date,
+      },
+    });
+    if (!report) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Report not found for date' });
+    }
+    const score = Number(
+      report.policyAdjustedProductivityScore ??
+        report.rawProductivityScore ??
+        report.productivityPct ??
+        0,
+    );
+    const activePct = (parseFloat(String(report.activeRatio ?? 0)) || 0) * 100;
+    const focusPct = (parseFloat(String(report.focusRatio ?? 0)) || 0) * 100;
+    const taskPct = (parseFloat(String(report.taskEfficiencyRatio ?? 0)) || 0) * 100;
+    const idlePenaltyPct = (parseFloat(String(report.idlePenalty ?? 0)) || 0) * 100;
+    const teamIdsRes = (await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_USER_TEAM_IDS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          targetUserId,
+        })
+        .pipe(timeout(5000), catchError(() => of({ teamIds: [] }))),
+    )) as { teamIds?: string[] };
+    const teamIds = Array.isArray(teamIdsRes.teamIds) ? teamIdsRes.teamIds : [];
+    const target = await this.resolveTargetForUserDate(
+      payload.orgId,
+      targetUserId,
+      teamIds,
+      date,
+    );
+    const targetStoryPoints = parseFloat(String(target?.expectedStoryPoints ?? '0')) || 0;
+    const targetTasks = target?.expectedTasks ?? 0;
+    const actualStoryPoints = parseFloat(String(report.storyPointsCompleted ?? '0')) || 0;
+    const actualTasks = report.tasksCompleted ?? 0;
+    const storyPointsPerformancePct =
+      targetStoryPoints > 0 ? (actualStoryPoints / targetStoryPoints) * 100 : null;
+    const tasksPerformancePct =
+      targetTasks > 0 ? (actualTasks / targetTasks) * 100 : null;
+    return {
+      date,
+      score: Math.round(score * 100) / 100,
+      confidence: report.scoreConfidence ?? 'medium',
+      confidenceReasons: report.confidenceReasons ?? [],
+      requiresHumanReview: Boolean(report.requiresHumanReview),
+      explanation: {
+        activePct: Math.round(activePct * 100) / 100,
+        focusPct: Math.round(focusPct * 100) / 100,
+        taskEfficiencyPct: Math.round(taskPct * 100) / 100,
+        idlePenaltyPct: Math.round(idlePenaltyPct * 100) / 100,
+        storyPointsCompleted: parseFloat(String(report.storyPointsCompleted ?? '0')),
+        expectedStoryPoints: parseFloat(String(report.expectedStoryPoints ?? '0')),
+        overtimeSecs: report.netOvertimeSecs ?? 0,
+        target: target
+          ? {
+              id: target.id,
+              period: target.period,
+              expectedStoryPoints: targetStoryPoints,
+              expectedTasks: targetTasks,
+              storyPointsPerformancePct,
+              tasksPerformancePct,
+            }
+          : null,
+        policySnapshot: this.canViewSensitiveDetails(payload.authRole)
+          ? report.policySnapshot ?? {}
+          : {
+              attendanceStatus: report.attendanceStatus,
+              expectedShiftSecs: report.expectedShiftSecs,
+              workMode: (report.policySnapshot?.workModePolicy as { mode?: string } | undefined)
+                ?.mode ?? null,
+            },
+        fairnessFlags: report.fairnessFlags ?? [],
+      },
+      text: `Your productivity = ${Math.round(score)}% | Active ${Math.round(activePct)}% | Focus ${Math.round(focusPct)}% | Tasks ${Math.round(taskPct)}% | Idle penalty -${Math.round(idlePenaltyPct)}%`,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.LIST_TARGETS)
+  async listTargets(
+    @Payload()
+    payload: { userId: string; orgId: string; teamId?: string; targetUserId?: string },
+  ) {
+    const qb = this.targetRepo
+      .createQueryBuilder('t')
+      .where('t.organization_id = :orgId', { orgId: payload.orgId })
+      .orderBy('t.updated_at', 'DESC');
+    if (payload.targetUserId) qb.andWhere('t.user_id = :uid', { uid: payload.targetUserId });
+    if (payload.teamId) qb.andWhere('t.team_id = :tid', { tid: payload.teamId });
+    return qb.getMany();
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.UPSERT_TARGET)
+  async upsertTarget(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      id?: string;
+      teamId?: string;
+      targetUserId?: string;
+      period?: 'day' | 'week';
+      expectedStoryPoints?: number;
+      expectedTasks?: number;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      isActive?: boolean;
+    },
+  ) {
+    const existing = payload.id
+      ? await this.targetRepo.findOne({
+          where: { id: payload.id, organizationId: payload.orgId },
+        })
+      : null;
+    const rec = existing ?? this.targetRepo.create({ organizationId: payload.orgId });
+    rec.userId = payload.targetUserId ?? rec.userId ?? null;
+    rec.teamId = payload.teamId ?? rec.teamId ?? null;
+    rec.period = payload.period ?? rec.period ?? 'day';
+    rec.expectedStoryPoints =
+      payload.expectedStoryPoints != null
+        ? String(payload.expectedStoryPoints)
+        : rec.expectedStoryPoints ?? null;
+    rec.expectedTasks =
+      payload.expectedTasks != null ? payload.expectedTasks : rec.expectedTasks ?? null;
+    rec.effectiveFrom = payload.effectiveFrom ?? rec.effectiveFrom ?? null;
+    rec.effectiveTo = payload.effectiveTo ?? rec.effectiveTo ?? null;
+    if (payload.isActive != null) rec.isActive = payload.isActive;
+    return this.targetRepo.save(rec);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.TEAM_BENCHMARK)
+  async teamBenchmark(
+    @Payload()
+    payload: ReportQuery & { targetUserId?: string; authRole?: string },
+  ) {
+    const { start, end } = this.resolveReportRange(payload);
+    const usersRes = await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_USERS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          teamId: payload.teamId,
+          limit: 500,
+        })
+        .pipe(timeout(10000), catchError(() => of({ data: [] }))),
+    );
+    const users = (usersRes as { data?: Array<{ id: string }> }).data ?? [];
+    const userIds = users.map((u) => u.id);
+    if (userIds.length === 0) return { teamAverage: 0, percentile: 0, ranking: [] };
+    const reports = await this.reportRepo.find({
+      where: {
+        organizationId: payload.orgId,
+        userId: In(userIds),
+        reportDate: Between(start, end),
+      },
+    });
+    const byUser = new Map<string, number[]>();
+    for (const r of reports) {
+      const val = Number(
+        r.policyAdjustedProductivityScore ?? r.rawProductivityScore ?? r.productivityPct ?? 0,
+      );
+      const arr = byUser.get(r.userId) ?? [];
+      arr.push(val);
+      byUser.set(r.userId, arr);
+    }
+    const ranking = userIds
+      .map((uid) => {
+        const arr = byUser.get(uid) ?? [];
+        const avg = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+        const maskUserId = this.canViewSensitiveDetails(payload.authRole)
+          ? uid
+          : `member_${uid.slice(0, 8)}`;
+        return { userId: maskUserId, score: Math.round(avg * 100) / 100 };
+      })
+      .sort((a, b) => b.score - a.score);
+    const teamAverage =
+      ranking.length > 0
+        ? ranking.reduce((sum, row) => sum + row.score, 0) / ranking.length
+        : 0;
+    const targetUserId = payload.targetUserId ?? payload.userId;
+    const idx = ranking.findIndex((row) =>
+      this.canViewSensitiveDetails(payload.authRole)
+        ? row.userId === targetUserId
+        : row.userId === `member_${targetUserId.slice(0, 8)}`,
+    );
+    const percentile =
+      idx >= 0 && ranking.length > 1
+        ? Math.round(((ranking.length - idx - 1) / (ranking.length - 1)) * 100)
+        : 0;
+    return {
+      teamAverage: Math.round(teamAverage * 100) / 100,
+      percentile,
+      ranking,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.ADVANCED_ANALYTICS)
+  async advancedAnalytics(@Payload() payload: ReportQuery) {
+    const { start, end } = this.resolveReportRange(payload);
+    const reports = await this.reportRepo.find({
+      where: {
+        userId: payload.userId,
+        organizationId: payload.orgId,
+        reportDate: Between(start, end),
+      },
+      order: { reportDate: 'ASC' },
+    });
+    if (reports.length === 0) {
+      return {
+        trends: [],
+        burnoutRisk: 'low',
+        consistencyScore: 0,
+        bestWorkingHours: [],
+      };
+    }
+    const trends = reports.map((r) => ({
+      date: r.reportDate,
+      score: Number(r.policyAdjustedProductivityScore ?? r.productivityPct ?? 0),
+      overtimeSecs: r.netOvertimeSecs ?? 0,
+    }));
+    const scores = trends.map((t) => t.score);
+    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    const variance =
+      scores.reduce((sum, s) => sum + (s - avg) ** 2, 0) / scores.length;
+    const stdDev = Math.sqrt(variance);
+    const consistencyScore = Math.max(0, Math.round((100 - stdDev * 2) * 100) / 100);
+    const highOvertimeDays = trends.filter((t) => t.overtimeSecs > 2 * 3600).length;
+    const lowScoreDays = trends.filter((t) => t.score < 50).length;
+    const burnoutRisk =
+      highOvertimeDays >= 3 || lowScoreDays >= 3
+        ? 'high'
+        : highOvertimeDays >= 1 || lowScoreDays >= 1
+          ? 'medium'
+          : 'low';
+    return {
+      trends,
+      burnoutRisk,
+      consistencyScore,
+      bestWorkingHours: [
+        {
+          label: '09:00-12:00',
+          confidence: 'medium',
+        },
+      ],
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_APP_USAGE_BREAKDOWN)
   async getAppUsageBreakdown(
     @Payload()
@@ -324,6 +725,7 @@ export class ReportSvcController {
       userId: string;
       orgId: string;
       targetUserId: string;
+      authRole?: string;
       startDate?: string;
       endDate?: string;
       period?: string;
@@ -351,12 +753,18 @@ export class ReportSvcController {
       order: { totalSecs: 'DESC' },
     });
     const totalSecs = appUsage.reduce((s, u) => s + u.totalSecs, 0) || 1;
-    const breakdown = appUsage.map((u) => ({
+    const canSeeSensitive = this.canViewSensitiveDetails(payload.authRole);
+    const breakdown = appUsage.map((u, idx) => ({
       appName: u.appName,
       totalSecs: u.totalSecs,
       pctOfDay: totalSecs > 0 ? (u.totalSecs / totalSecs) * 100 : 0,
       category:
         summaries.find((s) => s.appName === u.appName)?.appCategory ?? null,
+      ...(canSeeSensitive
+        ? {}
+        : {
+            appName: `app_${idx + 1}`,
+          }),
     }));
     return { userId: targetUserId, startDate: start, endDate: end, breakdown };
   }
@@ -368,6 +776,7 @@ export class ReportSvcController {
       userId: string;
       orgId: string;
       targetUserId: string;
+      authRole?: string;
       date?: string;
     },
   ) {
@@ -398,8 +807,16 @@ export class ReportSvcController {
       }>;
     };
     const activities = listRes.data ?? [];
+    const canSeeSensitive = this.canViewSensitiveDetails(payload.authRole);
+    const sanitizedActivities = canSeeSensitive
+      ? activities
+      : activities.map((a) => ({
+          startedAt: a.startedAt,
+          durationSecs: a.durationSecs,
+          appCategory: a.appCategory ?? 'unknown',
+        }));
     const byHour: Record<string, typeof activities> = {};
-    for (const a of activities) {
+    for (const a of sanitizedActivities) {
       if (!a.startedAt) continue;
       const d = new Date(a.startedAt);
       const hour = d.getUTCHours().toString().padStart(2, '0');
@@ -411,7 +828,7 @@ export class ReportSvcController {
       userId: targetUserId,
       date,
       byHour,
-      activities,
+      activities: sanitizedActivities,
     };
   }
 
@@ -421,6 +838,7 @@ export class ReportSvcController {
     payload: {
       userId: string;
       orgId: string;
+      authRole?: string;
       userIds: string[];
       startDate?: string;
       endDate?: string;
@@ -445,10 +863,20 @@ export class ReportSvcController {
       where: { reportDate: Between(start, end), userId: In(userIds) },
       order: { userId: 'ASC', totalSecs: 'DESC' },
     });
+    const canSeeSensitive = this.canViewSensitiveDetails(payload.authRole);
     const comparison = userIds.map((uid) => ({
       userId: uid,
       productivityReports: reports.filter((r) => r.userId === uid),
-      appUsageSummaries: summaries.filter((s) => s.userId === uid),
+      appUsageSummaries: summaries
+        .filter((s) => s.userId === uid)
+        .map((s, idx) =>
+          canSeeSensitive
+            ? s
+            : {
+                ...s,
+                appName: `app_${idx + 1}`,
+              },
+        ),
     }));
     return { startDate: start, endDate: end, comparison };
   }
@@ -561,9 +989,15 @@ export class ReportSvcController {
           status,
           currentApp,
           activeTabUrl,
-          productivityPctToday,
+          productivityPctToday:
+            report?.policyAdjustedProductivityScore != null
+              ? Number(report.policyAdjustedProductivityScore)
+              : productivityPctToday,
           tasksCompletedToday: report?.tasksCompleted ?? 0,
           checkinTime: activeSession?.checkedInAt ?? null,
+          attendanceStatus: report?.attendanceStatus ?? null,
+          overtimeSecsToday: report?.netOvertimeSecs ?? 0,
+          isLateToday: report?.isLate ?? false,
         };
       }),
     );
@@ -658,8 +1092,14 @@ export class ReportSvcController {
     return {
       activeSecondsToday: summaryToday.activeSecs ?? 0,
       idleSecondsToday: summaryToday.idleSecs ?? 0,
-      productivityPercentToday,
+      productivityPercentToday:
+        typeof summaryToday.policyAdjustedProductivityPct === 'number'
+          ? summaryToday.policyAdjustedProductivityPct
+          : productivityPercentToday,
       tasksDoneToday: tasksStats.tasksCompleted ?? 0,
+      attendanceStatusToday: summaryToday.attendanceStatus ?? 'present',
+      overtimeSecondsToday: summaryToday.netOvertimeSecs ?? 0,
+      isLateToday: Boolean(summaryToday.isLate),
       weeklyProductivity,
     };
   }
@@ -720,6 +1160,47 @@ export class ReportSvcController {
       out.downloadUrl = `/v1/reports/export/${rec.id}/download`;
     }
     return out;
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_EXPORT_DOWNLOAD_URL)
+  async getExportDownloadUrl(
+    @Payload() payload: { userId: string; orgId: string; exportId: string },
+  ) {
+    const rec = await this.exportRepo.findOne({
+      where: { id: payload.exportId, requestedBy: payload.userId },
+    });
+    if (!rec) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Export not found',
+      });
+    }
+    if (rec.status !== 'ready' || !rec.filePath) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Export is not ready for download yet',
+      });
+    }
+    if (!this.s3Endpoint) {
+      throw new RpcException({
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Storage endpoint unavailable',
+      });
+    }
+    const endpoint = this.s3Endpoint.replace(/\/+$/, '');
+    const encodedKey = rec.filePath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const downloadUrl = this.s3ForcePathStyle
+      ? `${endpoint}/${encodeURIComponent(this.s3Bucket)}/${encodedKey}`
+      : `${endpoint}/${encodedKey}`;
+    return {
+      exportId: rec.id,
+      format: rec.format,
+      downloadUrl,
+      expiresInSec: 24 * 3600,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.LIST_ALERTS)

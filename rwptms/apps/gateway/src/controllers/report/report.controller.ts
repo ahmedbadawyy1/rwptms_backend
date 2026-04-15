@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -54,6 +55,41 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('compliance/me')
+  @ApiOperation({ summary: 'Get my compliance report' })
+  async getMyCompliance(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_MY_COMPLIANCE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('explain-score')
+  @ApiOperation({ summary: 'Explain my daily productivity score' })
+  async explainMyScore(
+    @CurrentUser() user: IAuthUser,
+    @Query('date') date: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.EXPLAIN_SCORE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        date: date?.trim(),
+        authRole: user.role,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -187,6 +223,47 @@ export class ReportController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('compliance/team/:teamId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get team compliance report' })
+  async getTeamCompliance(
+    @CurrentUser() user: IAuthUser,
+    @Param('teamId') teamId: string,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_TEAM_COMPLIANCE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        teamId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('team-benchmark')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Team benchmark and percentile' })
+  async getTeamBenchmark(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.TEAM_BENCHMARK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('org')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
@@ -202,6 +279,93 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('compliance/org')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get org compliance report' })
+  async getOrgCompliance(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_ORG_COMPLIANCE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('analytics/advanced')
+  @ApiOperation({ summary: 'Advanced productivity analytics for signed-in user' })
+  async getAdvancedAnalytics(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.ADVANCED_ANALYTICS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('targets')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List productivity targets' })
+  async listTargets(
+    @CurrentUser() user: IAuthUser,
+    @Query('teamId') teamId: string | undefined,
+    @Query('userId') targetUserId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.LIST_TARGETS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        teamId: teamId?.trim(),
+        targetUserId: targetUserId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('targets')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create or update productivity target' })
+  async upsertTarget(
+    @CurrentUser() user: IAuthUser,
+    @Body()
+    body: {
+      id?: string;
+      teamId?: string;
+      targetUserId?: string;
+      period?: 'day' | 'week';
+      expectedStoryPoints?: number;
+      expectedTasks?: number;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      isActive?: boolean;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.UPSERT_TARGET, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -243,6 +407,7 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         targetUserId,
+        authRole: user.role,
         startDate: query.startDate,
         endDate: query.endDate,
         period: query.period,
@@ -268,6 +433,7 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         targetUserId,
+        authRole: user.role,
         date: query.date,
       }),
     );
@@ -294,6 +460,7 @@ export class ReportController {
       this.reportClient.send(NATS_PATTERNS.REPORT.GET_COMPARISON, {
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
         userIds,
         startDate: query.startDate,
         endDate: query.endDate,
@@ -362,6 +529,24 @@ export class ReportController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('export/:exportId/download')
+  @ApiOperation({ summary: 'Get signed download URL for report export (PDF/CSV)' })
+  @ApiResponse({ status: 200, description: 'Signed download URL' })
+  async getExportDownloadUrl(
+    @CurrentUser() user: IAuthUser,
+    @Param('exportId') exportId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_EXPORT_DOWNLOAD_URL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        exportId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('alerts')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -389,14 +574,19 @@ export class ReportController {
   @ApiResponse({ status: 200, description: 'Created' })
   async createThreshold(
     @CurrentUser() user: IAuthUser,
-    @Body() body: Record<string, unknown>,
+    @Body() body: Record<string, unknown> = {},
     @Req() req: { requestId?: string },
   ) {
+    const metricNameRaw = body?.metricName;
+    if (typeof metricNameRaw !== 'string' || !metricNameRaw.trim()) {
+      throw new BadRequestException('metricName is required');
+    }
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.CREATE_THRESHOLD, {
         userId: user.userId,
         orgId: user.orgId,
         ...body,
+        metricName: metricNameRaw.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -410,9 +600,14 @@ export class ReportController {
   async updateThreshold(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: Record<string, unknown>,
+    @Body() body: Record<string, unknown> = {},
     @Req() req: { requestId?: string },
   ) {
+    if (Object.keys(body).length === 0) {
+      throw new BadRequestException(
+        'Body is required. Provide at least one field to update.',
+      );
+    }
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.UPDATE_THRESHOLD, {
         userId: user.userId,

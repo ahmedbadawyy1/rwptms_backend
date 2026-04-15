@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -188,14 +189,27 @@ export class NotificationController {
   async createWebhook(
     @CurrentUser() user: IAuthUser,
     @Body()
-    body: { name: string; url: string; secret: string; events: string[] },
+    body: { name?: string; url?: string; secret?: string; events?: string[] } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.name?.trim()) {
+      throw new BadRequestException('name is required');
+    }
+    if (!body.url?.trim()) {
+      throw new BadRequestException('url is required');
+    }
+    if (!body.secret?.trim()) {
+      throw new BadRequestException('secret is required');
+    }
     const data = await firstValueFrom(
       this.notifClient.send(NATS_PATTERNS.NOTIF.CREATE_WEBHOOK, {
         userId: user.userId,
         orgId: user.orgId,
         ...body,
+        name: body.name.trim(),
+        url: body.url.trim(),
+        secret: body.secret.trim(),
+        events: body.events ?? [],
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -214,9 +228,14 @@ export class NotificationController {
       secret: string;
       events: string[];
       isActive: boolean;
-    }>,
+    }> = {},
     @Req() req: { requestId?: string },
   ) {
+    if (Object.keys(body).length === 0) {
+      throw new BadRequestException(
+        'Body is required. Provide at least one field to update.',
+      );
+    }
     const data = await firstValueFrom(
       this.notifClient.send(NATS_PATTERNS.NOTIF.UPDATE_WEBHOOK, {
         userId: user.userId,

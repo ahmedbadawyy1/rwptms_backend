@@ -59,6 +59,7 @@
     "migrate:all": "bash ./scripts/run-all-migrations.sh",
     "migration:run:project-task": "pnpm migration:run:project-svc && pnpm migration:run:task-svc",
     "backfill:comm-orgs": "tsx scripts/backfill-comm-for-existing-orgs.ts",
+    "seed:full-system": "tsx scripts/seed-full-system-data.ts",
     "schema:sync:all": "bash ./scripts/schema-sync-all.sh",
     "docker:prod:up": "docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build",
     "docker:prod:down": "docker compose --env-file .env.production -f docker-compose.prod.yml down",
@@ -68,6 +69,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1004.0",
+    "@aws-sdk/s3-request-presigner": "^3.1030.0",
     "@nestjs/bull": "^11.0.4",
     "@nestjs/cache-manager": "^3.1.0",
     "@nestjs/common": "^11.0.1",

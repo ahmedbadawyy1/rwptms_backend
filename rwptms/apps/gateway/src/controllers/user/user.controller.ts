@@ -71,6 +71,7 @@ export class UserController {
   }
 
   @Get('auth/me')
+  @Get('users/me')
   @ApiOperation({ summary: 'Get current user profile' })
   @ApiResponse({ status: 200, description: 'User and org data' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
@@ -136,6 +137,7 @@ export class UserController {
   }
 
   @Patch('auth/me')
+  @Patch('users/me')
   @ApiOperation({ summary: 'Update current user profile' })
   @ApiResponse({ status: 200, description: 'Updated' })
   @ApiResponse({ status: 400, description: 'Validation error' })

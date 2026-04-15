@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -44,19 +45,20 @@ export class AppClassificationsController {
     pattern?: string | null;
     matchPattern?: string | null;
   }) {
+    const safeBody = body ?? {};
     const matchPattern =
-      body.matchPattern !== undefined
-        ? body.matchPattern
-        : body.pattern !== undefined
-          ? body.pattern
+      safeBody.matchPattern !== undefined
+        ? safeBody.matchPattern
+        : safeBody.pattern !== undefined
+          ? safeBody.pattern
           : undefined;
     const out: {
       appName?: string;
       category?: string;
       matchPattern?: string | null;
     } = {};
-    if (body.appName !== undefined) out.appName = body.appName;
-    if (body.category !== undefined) out.category = body.category;
+    if (safeBody.appName !== undefined) out.appName = safeBody.appName;
+    if (safeBody.category !== undefined) out.category = safeBody.category;
     if (matchPattern !== undefined) out.matchPattern = matchPattern;
     return out;
   }
@@ -99,7 +101,7 @@ export class AppClassificationsController {
     },
     @Req() req: { requestId?: string },
   ) {
-    const items = (body.items ?? []).map((b) =>
+    const items = (body?.items ?? []).map((b) =>
       this.normalizeClassificationBody(b),
     );
     const data = await firstValueFrom(
@@ -125,9 +127,14 @@ export class AppClassificationsController {
       pattern?: string;
       matchPattern?: string | null;
       category?: string;
-    },
+    } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (body.appName == null && body.pattern == null && body.matchPattern == null) {
+      throw new BadRequestException(
+        'Body is required. Provide appName and (pattern or matchPattern).',
+      );
+    }
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.CREATE_CLASSIFICATION, {
         userId: user.userId,
@@ -152,9 +159,14 @@ export class AppClassificationsController {
       pattern?: string;
       matchPattern?: string | null;
       category?: string;
-    },
+    } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (Object.keys(body).length === 0) {
+      throw new BadRequestException(
+        'Body is required. Provide at least one field to update.',
+      );
+    }
     const data = await firstValueFrom(
       this.agentClient.send(NATS_PATTERNS.AGENT.UPDATE_CLASSIFICATION, {
         userId: user.userId,

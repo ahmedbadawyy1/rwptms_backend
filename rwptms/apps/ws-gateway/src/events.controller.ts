@@ -1,8 +1,15 @@
 import { Body, Controller, Inject, Post } from '@nestjs/common';
 import { ClientProxy, EventPattern, Payload } from '@nestjs/microservices';
+import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import Redis from 'ioredis';
 import { EventsGateway } from './events.gateway';
 
+class JoinRoomDto {
+  userId!: string;
+  projectId!: string;
+}
+
+@ApiTags('WS Gateway')
 @Controller()
 export class EventsController {
   constructor(
@@ -73,11 +80,18 @@ export class EventsController {
   }
 
   @EventPattern('kpi.alert_triggered')
-  handleKpiAlert(@Payload() event: { managerId: string }): void {
-    if (!event?.managerId) return;
-    this.gateway.server
-      .to(`manager:${event.managerId}`)
-      .emit('kpi:alert', event);
+  handleKpiAlert(
+    @Payload() event: { managerId?: string; orgId?: string; userId?: string },
+  ): void {
+    if (event?.managerId) {
+      this.gateway.server.to(`manager:${event.managerId}`).emit('kpi:alert', event);
+    }
+    if (event?.orgId) {
+      this.gateway.server.to(`org:${event.orgId}`).emit('kpi:alert', event);
+    }
+    if (event?.userId) {
+      this.gateway.server.to(`user:${event.userId}`).emit('kpi:alert', event);
+    }
   }
 
   @EventPattern('report.export_ready')
@@ -86,6 +100,14 @@ export class EventsController {
     this.gateway.server
       .to(`user:${event.userId}`)
       .emit('report:export_ready', event);
+  }
+
+  @EventPattern('report.daily_summary_ready')
+  handleDailySummaryReady(@Payload() event: { userId: string }): void {
+    if (!event?.userId) return;
+    this.gateway.server
+      .to(`user:${event.userId}`)
+      .emit('report:daily_summary_ready', event);
   }
 
   @EventPattern('notification.created')
@@ -145,12 +167,12 @@ export class EventsController {
   }
 
   @Post('rooms/join')
+  @ApiOperation({ summary: 'Join a user socket to a project room' })
+  @ApiBody({ type: JoinRoomDto })
+  @ApiResponse({ status: 201, description: 'Join result returned' })
   async joinRoom(
     @Body()
-    body: {
-      userId: string;
-      projectId: string;
-    },
+    body: JoinRoomDto,
   ): Promise<{ joined: boolean }> {
     const socketId = await this.redis.get(`socket:${body.userId}`);
     if (!socketId) {

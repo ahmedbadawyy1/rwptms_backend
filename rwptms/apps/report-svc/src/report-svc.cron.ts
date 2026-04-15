@@ -85,6 +85,19 @@ export class ReportSvcCron {
             dateStr,
           );
           await this.kpiEvaluator.evaluateKpiThresholds(u.id, org.id, report);
+          this.eventClient.emit('report.daily_summary_ready', {
+            userId: u.id,
+            orgId: org.id,
+            reportDate: dateStr,
+            productivityScore:
+              report.policyAdjustedProductivityScore ?? report.productivityPct,
+            attendanceStatus: report.attendanceStatus,
+            tasksCompleted: report.tasksCompleted,
+            totalWorkSecs: report.totalWorkSecs,
+            netOvertimeSecs: report.netOvertimeSecs,
+            scoreConfidence: report.scoreConfidence,
+            requiresHumanReview: report.requiresHumanReview,
+          });
         } catch {
           // skip failed user
         }

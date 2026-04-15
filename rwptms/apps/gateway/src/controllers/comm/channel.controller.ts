@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -175,14 +176,24 @@ export class ChannelController {
   @ApiResponse({ status: 201 })
   async create(
     @CurrentUser() user: IAuthUser,
-    @Body() body: { name: string; description?: string; type?: string; memberIds?: string[] },
+    @Body()
+    body: {
+      name?: string;
+      description?: string;
+      type?: string;
+      memberIds?: string[];
+    } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.name?.trim()) {
+      throw new BadRequestException('name is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_CREATE, {
         userId: user.userId,
         orgId: user.orgId,
         ...body,
+        name: body.name.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -235,9 +246,14 @@ export class ChannelController {
   async update(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { name?: string; description?: string },
+    @Body() body: { name?: string; description?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body || Object.keys(body).length === 0) {
+      throw new BadRequestException(
+        'Body is required. Provide name and/or description.',
+      );
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_UPDATE, {
         userId: user.userId,
@@ -273,15 +289,18 @@ export class ChannelController {
   async addMember(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { userId: string },
+    @Body() body: { userId?: string } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (!body?.userId?.trim()) {
+      throw new BadRequestException('userId is required');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_ADD_MEMBER, {
         userId: user.userId,
         orgId: user.orgId,
         channelId: id,
-        targetUserId: body.userId,
+        targetUserId: body.userId.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -350,9 +369,12 @@ export class ChannelController {
   async mute(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
-    @Body() body: { isMuted: boolean },
+    @Body() body: { isMuted?: boolean } = {},
     @Req() req: { requestId?: string },
   ) {
+    if (typeof body?.isMuted !== 'boolean') {
+      throw new BadRequestException('isMuted must be boolean');
+    }
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_MUTE, {
         userId: user.userId,

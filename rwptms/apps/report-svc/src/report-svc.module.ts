@@ -10,6 +10,7 @@ import {
   KpiThreshold,
   KpiAlert,
   ReportExport,
+  ProductivityTarget,
 } from './entities';
 import { ReportSvcController } from './report-svc.controller';
 import { ReportSvcService } from './report-svc.service';
@@ -36,6 +37,7 @@ import { ProjectReportsService } from './services/project-reports.service';
           KpiThreshold,
           KpiAlert,
           ReportExport,
+          ProductivityTarget,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -48,6 +50,7 @@ import { ProjectReportsService } from './services/project-reports.service';
       KpiThreshold,
       KpiAlert,
       ReportExport,
+      ProductivityTarget,
     ]),
   ],
   controllers: [ReportSvcController],

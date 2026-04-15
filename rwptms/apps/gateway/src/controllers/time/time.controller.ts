@@ -1,12 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpException,
   HttpStatus,
   Inject,
   Logger,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -22,12 +24,31 @@ import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { HTTP_STATUS_MAP, type IPaginationMeta } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { StartBreakDto, CorrectSessionDto, CheckinDto } from './dto';
+import {
+  CheckoutDto,
+  CheckinDto,
+  CreateAttendanceDisputeDto,
+  CorrectSessionDto,
+  CreateHolidayDto,
+  CreateLeaveRequestDto,
+  CreateLocationPolicyDto,
+  CreateShiftAssignmentDto,
+  CreateShiftDto,
+  CreateWorkModePolicyDto,
+  ReconcileOfflineSessionDto,
+  ReviewAttendanceDisputeDto,
+  StartBreakDto,
+  UpdateWorkModePolicyDto,
+  UpdateHolidayDto,
+  UpdateLeaveRequestDto,
+  UpdateLocationPolicyDto,
+  UpdateShiftDto,
+} from './dto';
 
 @ApiTags('Time')
 @ApiBearerAuth('access-token')
@@ -118,6 +139,13 @@ export class TimeController {
           userId: user.userId,
           orgId: user.orgId,
           timezone: body?.timezone?.trim(),
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracyM: body?.accuracyM,
+          deviceInfo: body?.deviceInfo?.trim(),
+          force: body?.force,
+          overrideReason: body?.overrideReason?.trim(),
+          authRole: user.role,
         }),
       );
       return wrapResponse(data, undefined, this.reqId(req));
@@ -133,6 +161,7 @@ export class TimeController {
   @ApiResponse({ status: 200, description: 'Session ended' })
   async checkout(
     @CurrentUser() user: IAuthUser,
+    @Body() body: CheckoutDto | undefined,
     @Req() req: { requestId?: string },
   ) {
     try {
@@ -140,6 +169,14 @@ export class TimeController {
         this.timeClient.send(NATS_PATTERNS.TIME.CHECKOUT, {
           userId: user.userId,
           orgId: user.orgId,
+          timezone: body?.timezone?.trim(),
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracyM: body?.accuracyM,
+          deviceInfo: body?.deviceInfo?.trim(),
+          force: body?.force,
+          overrideReason: body?.overrideReason?.trim(),
+          authRole: user.role,
         }),
       );
       return wrapResponse(data, undefined, this.reqId(req));
@@ -148,6 +185,637 @@ export class TimeController {
       this.logger.warn(`Time checkout failed: ${code} - ${message}`);
       throw new HttpException({ code, message }, status);
     }
+  }
+
+  @Get('attendance/me')
+  @ApiOperation({ summary: 'Get my attendance/compliance summary for one day' })
+  async getMyAttendanceSummary(
+    @CurrentUser() user: IAuthUser,
+    @Query('date') date: string | undefined,
+    @Query('timezone') timezone: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.GET_COMPLIANCE_SUMMARY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        date: date?.trim(),
+        timezone: timezone?.trim(),
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('checkin-requirements/me')
+  @ApiOperation({
+    summary: 'Get required location/shift rules before check-in',
+  })
+  async getCheckinRequirements(
+    @CurrentUser() user: IAuthUser,
+    @Query('date') date: string | undefined,
+    @Query('timezone') timezone: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.GET_CHECKIN_REQUIREMENTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        date: date?.trim(),
+        timezone: timezone?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('shifts')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List shifts' })
+  async listShifts(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_SHIFTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('shifts')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create shift' })
+  async createShift(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateShiftDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('shifts/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update shift' })
+  async updateShift(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateShiftDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.UPDATE_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('shifts/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Delete shift' })
+  async deleteShift(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('shift-assignments')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List shift assignments' })
+  async listShiftAssignments(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') userIdFilter: string | undefined,
+    @Query('teamId') teamId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_SHIFT_ASSIGNMENTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        userIdFilter: userIdFilter?.trim(),
+        teamId: teamId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('shift-assignments')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create shift assignment' })
+  async createShiftAssignment(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateShiftAssignmentDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_SHIFT_ASSIGNMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('shift-assignments/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Delete shift assignment' })
+  async deleteShiftAssignment(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_SHIFT_ASSIGNMENT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('location-policies')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List location policies' })
+  async listLocationPolicies(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') userIdFilter: string | undefined,
+    @Query('teamId') teamId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_LOCATION_POLICIES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        userIdFilter: userIdFilter?.trim(),
+        teamId: teamId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('location-policies')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create location policy' })
+  async createLocationPolicy(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateLocationPolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_LOCATION_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('location-policies/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update location policy' })
+  async updateLocationPolicy(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateLocationPolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.UPDATE_LOCATION_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('location-policies/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Delete location policy' })
+  async deleteLocationPolicy(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_LOCATION_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('leave-requests')
+  @ApiOperation({ summary: 'List leave requests' })
+  async listLeaveRequests(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') targetUserId: string | undefined,
+    @Query('date') date: string | undefined,
+    @Query('status') status: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_LEAVE_REQUESTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        targetUserId: targetUserId?.trim(),
+        date: date?.trim(),
+        status: status?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('leave-requests')
+  @ApiOperation({ summary: 'Create leave request' })
+  async createLeaveRequest(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateLeaveRequestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_LEAVE_REQUEST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('leave-requests/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Approve or update leave request' })
+  async updateLeaveRequest(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateLeaveRequestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.UPDATE_LEAVE_REQUEST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('leave-requests/:id')
+  @ApiOperation({ summary: 'Delete leave request' })
+  async deleteLeaveRequest(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_LEAVE_REQUEST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('holidays')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List holidays' })
+  async listHolidays(
+    @CurrentUser() user: IAuthUser,
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_HOLIDAYS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        from: from?.trim(),
+        to: to?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('holidays')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create holiday' })
+  async createHoliday(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateHolidayDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_HOLIDAY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('holidays/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update holiday' })
+  async updateHoliday(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateHolidayDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.UPDATE_HOLIDAY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('holidays/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Delete holiday' })
+  async deleteHoliday(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_HOLIDAY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('work-mode-policies')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List work mode policies' })
+  async listWorkModePolicies(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') userIdFilter: string | undefined,
+    @Query('teamId') teamId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_WORK_MODE_POLICIES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        userIdFilter: userIdFilter?.trim(),
+        teamId: teamId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('work-mode-policies')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Create work mode policy' })
+  async createWorkModePolicy(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateWorkModePolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_WORK_MODE_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('work-mode-policies/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update work mode policy' })
+  async updateWorkModePolicy(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateWorkModePolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.UPDATE_WORK_MODE_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('work-mode-policies/:id')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Delete work mode policy' })
+  async deleteWorkModePolicy(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_WORK_MODE_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('disputes')
+  @ApiOperation({ summary: 'List attendance disputes' })
+  async listAttendanceDisputes(
+    @CurrentUser() user: IAuthUser,
+    @Query('status') status: string | undefined,
+    @Query('date') date: string | undefined,
+    @Query('userId') userIdFilter: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_ATTENDANCE_DISPUTES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        status: status?.trim(),
+        date: date?.trim(),
+        userIdFilter: userIdFilter?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('disputes')
+  @ApiOperation({ summary: 'Create attendance dispute' })
+  async createAttendanceDispute(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: CreateAttendanceDisputeDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CREATE_ATTENDANCE_DISPUTE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('disputes/:id/review')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Review attendance dispute' })
+  async reviewAttendanceDispute(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewAttendanceDisputeDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.REVIEW_ATTENDANCE_DISPUTE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('disputes/:id')
+  @ApiOperation({ summary: 'Delete attendance dispute' })
+  async deleteAttendanceDispute(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.DELETE_ATTENDANCE_DISPUTE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('reconcile/offline')
+  @ApiOperation({ summary: 'Reconcile offline agent session data' })
+  async reconcileOfflineSession(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: ReconcileOfflineSessionDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.RECONCILE_OFFLINE_SESSION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('reconcile/logs')
+  @ApiOperation({ summary: 'List offline reconciliation logs' })
+  async listReconciliationLogs(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') userIdFilter: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.LIST_RECONCILIATION_LOGS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        userIdFilter: userIdFilter?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Post('break/start')

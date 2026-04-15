@@ -440,6 +440,12 @@ export class AuthSvcController {
     return { success: true };
   }
 
+  @MessagePattern(NATS_PATTERNS.AUTH.MFA_DISABLE)
+  async mfaDisable(@Payload() payload: { userId: string }) {
+    await this.mfaService.setMfaEnabled(payload.userId, false);
+    return { success: true };
+  }
+
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_CHALLENGE)
   async mfaChallenge(@Payload() payload: MfaChallengePayload) {
     const mfaToken =

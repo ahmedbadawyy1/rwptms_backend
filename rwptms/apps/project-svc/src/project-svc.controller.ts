@@ -1,13 +1,11 @@
 import { Controller, Inject, Logger } from '@nestjs/common';
-import {
-  EventPattern,
-  MessagePattern,
-  Payload,
-  ClientProxy,
-  RpcException,
-} from '@nestjs/microservices';
+import { EventPattern } from '@nestjs/microservices/decorators/event-pattern.decorator';
+import { ClientProxy } from '@nestjs/microservices/client/client-proxy';
+import { MessagePattern } from '@nestjs/microservices/decorators/message-pattern.decorator';
+import { Payload } from '@nestjs/microservices/decorators/payload.decorator';
+import { RpcException } from '@nestjs/microservices/exceptions/rpc-exception';
 import { firstValueFrom } from 'rxjs';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectRepository } from '@nestjs/typeorm/dist/common/typeorm.decorators';
 import { Repository } from 'typeorm';
 import type {
   ProjectCapability,
