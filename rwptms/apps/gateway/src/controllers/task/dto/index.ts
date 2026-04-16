@@ -7,3 +7,4 @@ export * from './bulk-update-tasks.dto';
 export * from './comment.dto';
 export * from './dependency.dto';
 export * from './advanced-task.dto';
+export * from './responses.dto';

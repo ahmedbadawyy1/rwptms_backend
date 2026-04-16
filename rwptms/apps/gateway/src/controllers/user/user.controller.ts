@@ -22,10 +22,14 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiTags,
   ApiOperation,
-  ApiResponse,
   ApiBearerAuth,
   ApiConsumes,
   ApiBody,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -48,6 +52,23 @@ import {
   CreateTeamDto,
   UpdateTeamDto,
   AddTeamMemberDto,
+  ApiErrorResponseDto,
+  InviteBulkResponseDto,
+  InviteUserResponseDto,
+  MeResponseDto,
+  OrganizationResponseDto,
+  OrgStatsResponseDto,
+  SimpleSuccessResponseDto,
+  TeamMemberResponseDto,
+  TeamPaginatedResponseDto,
+  TeamResponseDto,
+  UserActionResponseDto,
+  UserActivitySummaryResponseDto,
+  UserCollectionResponseDto,
+  UserPaginatedResponseDto,
+  UserResponseDto,
+  TeamsListResponseDto,
+  UsersListResponseDto,
 } from './dto';
 import { AvatarStorageService } from './avatar-storage.service';
 
@@ -73,8 +94,18 @@ export class UserController {
   @Get('auth/me')
   @Get('users/me')
   @ApiOperation({ summary: 'Get current user profile' })
-  @ApiResponse({ status: 200, description: 'User and org data' })
-  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiOkResponse({
+    description: 'Current user profile and organization details.',
+    type: MeResponseDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing/invalid access token.',
+    type: ApiErrorResponseDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'User or organization not found / profile not initialized.',
+    type: ApiErrorResponseDto,
+  })
   async getMe(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -138,9 +169,17 @@ export class UserController {
 
   @Patch('auth/me')
   @Patch('users/me')
-  @ApiOperation({ summary: 'Update current user profile' })
-  @ApiResponse({ status: 200, description: 'Updated' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiOperation({
+    summary: 'Update current user profile',
+    description:
+      'Updates allowed user fields for the authenticated user. Only provided fields are changed (partial update).',
+  })
+  @ApiOkResponse({ type: MeResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Validation error.',
+    type: ApiErrorResponseDto,
+  })
+  @ApiUnauthorizedResponse({ type: ApiErrorResponseDto })
   async updateMe(
     @CurrentUser() user: IAuthUser,
     @Body() dto: UpdateMeDto,
@@ -168,8 +207,15 @@ export class UserController {
     },
   })
   @ApiOperation({ summary: 'Upload profile image (MinIO, PNG/JPEG → WebP)' })
-  @ApiResponse({ status: 200, description: 'Avatar updated' })
-  @ApiResponse({ status: 400, description: 'Invalid file type or size' })
+  @ApiOkResponse({
+    description: 'Updates the current user avatar and returns updated profile.',
+    type: MeResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Missing file, invalid file type, or file too large.',
+    type: ApiErrorResponseDto,
+  })
+  @ApiUnauthorizedResponse({ type: ApiErrorResponseDto })
   async uploadMyAvatar(
     @CurrentUser() user: IAuthUser,
     @UploadedFile() file: { buffer?: Buffer; mimetype?: string },
@@ -238,8 +284,14 @@ export class UserController {
 
   @Get('auth/me/avatar')
   @ApiOperation({ summary: 'Stream current user profile image' })
-  @ApiResponse({ status: 200, description: 'Image (image/webp)' })
-  @ApiResponse({ status: 404, description: 'No avatar set' })
+  @ApiOkResponse({
+    description: 'Image stream (image/webp).',
+    content: { 'image/webp': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiNotFoundResponse({
+    description: 'No avatar set or avatar file not found.',
+    type: ApiErrorResponseDto,
+  })
   async getMyAvatar(@CurrentUser() user: IAuthUser, @Res() res: Response) {
     let orgId = user.orgId;
     if (!orgId) {
@@ -281,7 +333,11 @@ export class UserController {
 
   @Delete('auth/me/avatar')
   @ApiOperation({ summary: 'Remove profile image' })
-  @ApiResponse({ status: 200, description: 'Avatar removed' })
+  @ApiOkResponse({
+    description: 'Removes avatar and returns updated profile.',
+    type: MeResponseDto,
+  })
+  @ApiUnauthorizedResponse({ type: ApiErrorResponseDto })
   async deleteMyAvatar(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -319,12 +375,17 @@ export class UserController {
   }
 
   @Post('auth/change-password')
-  @ApiOperation({ summary: 'Change password (authenticated)' })
-  @ApiResponse({ status: 200, description: 'Password changed' })
-  @ApiResponse({
-    status: 400,
-    description: 'Validation or wrong current password',
+  @ApiOperation({
+    summary: 'Change password (authenticated)',
+    description:
+      'Validates the current password with auth service, updates the password hash, and may revoke existing sessions depending on auth policy.',
   })
+  @ApiOkResponse({ type: SimpleSuccessResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Validation error or wrong current password.',
+    type: ApiErrorResponseDto,
+  })
+  @ApiUnauthorizedResponse({ type: ApiErrorResponseDto })
   async changePassword(
     @CurrentUser() user: IAuthUser,
     @Body() dto: ChangePasswordDto,
@@ -341,8 +402,15 @@ export class UserController {
   }
 
   @Get('organizations/me')
-  @ApiOperation({ summary: 'Get current organization' })
-  @ApiResponse({ status: 200, description: 'Organization' })
+  @ApiOperation({
+    summary: 'Get current organization',
+    description:
+      'Returns organization profile for the authenticated user’s org.',
+  })
+  @ApiOkResponse({
+    description: 'Organization profile.',
+    type: OrganizationResponseDto,
+  })
   async getOrg(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -359,6 +427,17 @@ export class UserController {
   @Patch('organizations/me')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({
+    summary: 'Update current organization (org admin)',
+    description:
+      'Updates allowed organization fields such as name, timezone, working hours, and work days.',
+  })
+  @ApiOkResponse({
+    description: 'Updated organization.',
+    type: OrganizationResponseDto,
+  })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
   async updateOrg(
     @CurrentUser() user: IAuthUser,
     @Body() body: Record<string, unknown>,
@@ -377,6 +456,14 @@ export class UserController {
   @Get('organizations/me/stats')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Organization stats (admins/managers)',
+    description:
+      'Returns aggregate organization statistics such as user count and team count.',
+  })
+  @ApiOkResponse({
+    type: OrgStatsResponseDto,
+  })
   async getOrgStats(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -393,6 +480,13 @@ export class UserController {
   @Get('users')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'List users in the organization (admins/managers)',
+    description:
+      'Returns a paginated list of users in the current organization, with optional search and filters (role, status, teamId).',
+  })
+  @ApiOkResponse({ type: UserPaginatedResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async listUsers(
     @CurrentUser() user: IAuthUser,
     @Query()
@@ -430,7 +524,10 @@ export class UserController {
     description:
       'Returns active users in the same org except the current user. Filter by optional search on email or name.',
   })
-  @ApiResponse({ status: 200 })
+  @ApiOkResponse({
+    description: 'List of peers (active users) in the same org.',
+    type: UserPaginatedResponseDto,
+  })
   async listOrgPeers(
     @CurrentUser() user: IAuthUser,
     @Query() query: { search?: string; limit?: number },
@@ -460,6 +557,14 @@ export class UserController {
   @Post('users/invite')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Invite a user to the organization',
+    description:
+      'Creates an invited user (status=invited) and generates an invitation token to be sent via email by notification/event services.',
+  })
+  @ApiOkResponse({ type: InviteUserResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async inviteUser(
     @CurrentUser() user: IAuthUser,
     @Body() dto: InviteUserDto,
@@ -478,6 +583,14 @@ export class UserController {
   @Post('users/invite-bulk')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Bulk invite users',
+    description:
+      'Creates multiple invitations in one request. Each item returns either an invited user + token or an error message for that item.',
+  })
+  @ApiOkResponse({ type: InviteBulkResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async inviteBulk(
     @CurrentUser() user: IAuthUser,
     @Body() dto: InviteBulkDto,
@@ -495,8 +608,11 @@ export class UserController {
 
   @Get('users/:id')
   @ApiOperation({ summary: 'Get user by ID (same org)' })
-  @ApiResponse({ status: 200, description: 'User' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiOkResponse({
+    description: 'User record.',
+    type: UserResponseDto,
+  })
+  @ApiNotFoundResponse({ type: ApiErrorResponseDto })
   async getUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -523,8 +639,11 @@ export class UserController {
 
   @Get('users/:id/avatar')
   @ApiOperation({ summary: 'Stream user profile image (same org)' })
-  @ApiResponse({ status: 200, description: 'Image (image/webp)' })
-  @ApiResponse({ status: 404, description: 'No avatar set' })
+  @ApiOkResponse({
+    description: 'Image stream (image/webp).',
+    content: { 'image/webp': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiNotFoundResponse({ type: ApiErrorResponseDto })
   async getUserAvatar(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -579,9 +698,12 @@ export class UserController {
     },
   })
   @ApiOperation({ summary: 'Upload profile image for a user (admin, MinIO)' })
-  @ApiResponse({ status: 200, description: 'User with updated avatarUrl' })
-  @ApiResponse({ status: 400, description: 'Invalid file type or size' })
-  @ApiResponse({ status: 403, description: 'Forbidden' })
+  @ApiOkResponse({
+    description: 'Uploads avatar and returns updated user record.',
+    type: UserResponseDto,
+  })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async uploadUserAvatar(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -661,6 +783,17 @@ export class UserController {
   @Patch('users/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Update a user (admins/managers)',
+    description:
+      'Updates allowed fields for a user in the same organization. Emits an event when the role changes.',
+  })
+  @ApiOkResponse({
+    description: 'Updated user record.',
+    type: UserResponseDto,
+  })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async updateUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -681,6 +814,16 @@ export class UserController {
   @Post('users/:id/deactivate')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Deactivate a user (admins/managers)',
+    description:
+      'Deactivates the user in user service and revokes tokens via auth service to immediately block access.',
+  })
+  @ApiOkResponse({
+    description: 'Deactivated user record.',
+    type: UserResponseDto,
+  })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async deactivateUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -699,6 +842,14 @@ export class UserController {
   @Post('users/:id/activate')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Activate a user (admins/managers)',
+    description: 'Activates an inactive/invited user.',
+  })
+  @ApiOkResponse({
+    type: UserResponseDto,
+  })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async activateUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -717,6 +868,14 @@ export class UserController {
   @Get('users/:id/activity-summary')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Get activity summary for a user (admins/managers)',
+    description:
+      'Fetches a rollup summary (via agent service) for the selected user and optional date range.',
+  })
+  @ApiOkResponse({
+    type: UserActivitySummaryResponseDto,
+  })
   async getActivitySummary(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -735,6 +894,11 @@ export class UserController {
   }
 
   @Get('teams')
+  @ApiOperation({
+    summary: 'List teams in the organization',
+    description: 'Returns paginated teams in the current organization.',
+  })
+  @ApiOkResponse({ type: TeamPaginatedResponseDto })
   async listTeams(
     @CurrentUser() user: IAuthUser,
     @Query() query: PaginationDto,
@@ -758,6 +922,14 @@ export class UserController {
   @Post('teams')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Create a team (admins/managers)',
+    description:
+      'Creates a new team and emits a team.created event for downstream consumers.',
+  })
+  @ApiOkResponse({ type: TeamResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async createTeam(
     @CurrentUser() user: IAuthUser,
     @Body() dto: CreateTeamDto,
@@ -776,6 +948,14 @@ export class UserController {
   @Patch('teams/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Update a team (admins/managers)',
+    description:
+      'Updates team fields. Emits a team.renamed event when the team name changes.',
+  })
+  @ApiOkResponse({ type: TeamResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async updateTeam(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -796,6 +976,12 @@ export class UserController {
   @Delete('teams/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Delete a team (admins/managers)',
+    description: 'Deletes a team and emits a team.deleted event.',
+  })
+  @ApiOkResponse({ type: SimpleSuccessResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async deleteTeam(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -814,6 +1000,14 @@ export class UserController {
   @Post('teams/:id/members')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Add a team member (admins/managers)',
+    description:
+      'Adds a user to a team (if not already a member) and emits a team.member_added event.',
+  })
+  @ApiOkResponse({ type: TeamMemberResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async addTeamMember(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -835,6 +1029,13 @@ export class UserController {
   @Delete('teams/:id/members/:userId')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Remove a team member (admins/managers)',
+    description:
+      'Removes a user from a team and emits a team.member_removed event.',
+  })
+  @ApiOkResponse({ type: SimpleSuccessResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async removeTeamMember(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,

@@ -15,9 +15,15 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -27,10 +33,22 @@ import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { ReportQueryDto } from './dto';
+import {
+  ReportCollectionResponseDto,
+  ReportPaginatedResponseDto,
+  ReportQueryDto,
+  ReportSuccessResponseDto,
+} from './dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Reports')
 @ApiBearerAuth('access-token')
+@ApiOkResponse({ type: ReportSuccessResponseDto })
+@ApiCreatedResponse({ type: ReportSuccessResponseDto })
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'reports', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class ReportController {
@@ -44,7 +62,7 @@ export class ReportController {
 
   @Get('me')
   @ApiOperation({ summary: 'Get my report' })
-  @ApiResponse({ status: 200, description: 'My productivity report' })
+  @ApiResponse({ status: 200, description: 'My productivity report', type: ReportSuccessResponseDto })
   async getMyReport(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -62,6 +80,7 @@ export class ReportController {
 
   @Get('compliance/me')
   @ApiOperation({ summary: 'Get my compliance report' })
+  @ApiResponse({ status: 200, description: 'My compliance report', type: ReportSuccessResponseDto })
   async getMyCompliance(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -79,6 +98,7 @@ export class ReportController {
 
   @Get('explain-score')
   @ApiOperation({ summary: 'Explain my daily productivity score' })
+  @ApiResponse({ status: 200, description: 'Score explanation', type: ReportSuccessResponseDto })
   async explainMyScore(
     @CurrentUser() user: IAuthUser,
     @Query('date') date: string | undefined,
@@ -103,7 +123,8 @@ export class ReportController {
   @ApiOperation({
     summary: 'Generate daily productivity + app usage rows now (single user, one day)',
   })
-  @ApiResponse({ status: 200, description: 'Aggregates written; use GET /reports/me to read' })
+  @ApiResponse({ status: 200, description: 'Aggregates written; use GET /reports/me to read', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Daily aggregation result', type: ReportSuccessResponseDto })
   async generateDailyNow(
     @CurrentUser() user: IAuthUser,
     @Query('date') date: string | undefined,
@@ -123,7 +144,8 @@ export class ReportController {
   @ApiOperation({
     summary: 'Per-task performance for the signed-in user (or another user for managers)',
   })
-  @ApiResponse({ status: 200, description: 'Task performance rows' })
+  @ApiResponse({ status: 200, description: 'Task performance rows', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Task performance result', type: ReportSuccessResponseDto })
   async getTasksPerformance(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -163,7 +185,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get user report' })
-  @ApiResponse({ status: 200, description: 'User report' })
+  @ApiResponse({ status: 200, description: 'User report', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'User report data', type: ReportSuccessResponseDto })
   async getUserReport(
     @CurrentUser() user: IAuthUser,
     @Param('userId') targetUserId: string,
@@ -185,7 +208,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get org productivity report (all teams)' })
-  @ApiResponse({ status: 200, description: 'Org report for all teams' })
+  @ApiResponse({ status: 200, description: 'Org report for all teams', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Organization productivity summary', type: ReportSuccessResponseDto })
   async getProductivityTeamAll(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -205,7 +229,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get team report' })
-  @ApiResponse({ status: 200, description: 'Team report' })
+  @ApiResponse({ status: 200, description: 'Team report', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Team productivity report', type: ReportSuccessResponseDto })
   async getTeamReport(
     @CurrentUser() user: IAuthUser,
     @Param('teamId') teamId: string,
@@ -227,6 +252,7 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get team compliance report' })
+  @ApiResponse({ status: 200, description: 'Team compliance report', type: ReportSuccessResponseDto })
   async getTeamCompliance(
     @CurrentUser() user: IAuthUser,
     @Param('teamId') teamId: string,
@@ -248,6 +274,7 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Team benchmark and percentile' })
+  @ApiResponse({ status: 200, description: 'Team benchmark result', type: ReportSuccessResponseDto })
   async getTeamBenchmark(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -268,7 +295,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get org report' })
-  @ApiResponse({ status: 200, description: 'Org report' })
+  @ApiResponse({ status: 200, description: 'Org report', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Organization report', type: ReportSuccessResponseDto })
   async getOrgReport(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -288,6 +316,7 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get org compliance report' })
+  @ApiResponse({ status: 200, description: 'Organization compliance report', type: ReportSuccessResponseDto })
   async getOrgCompliance(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -305,6 +334,7 @@ export class ReportController {
 
   @Get('analytics/advanced')
   @ApiOperation({ summary: 'Advanced productivity analytics for signed-in user' })
+  @ApiResponse({ status: 200, description: 'Advanced analytics', type: ReportSuccessResponseDto })
   async getAdvancedAnalytics(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -324,6 +354,7 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List productivity targets' })
+  @ApiResponse({ status: 200, description: 'Targets list', type: ReportCollectionResponseDto })
   async listTargets(
     @CurrentUser() user: IAuthUser,
     @Query('teamId') teamId: string | undefined,
@@ -375,7 +406,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get org productivity report (alias)' })
-  @ApiResponse({ status: 200, description: 'Org report' })
+  @ApiResponse({ status: 200, description: 'Org report', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Organization productivity report', type: ReportSuccessResponseDto })
   async getProductivityOrg(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -395,7 +427,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'App usage breakdown for one user' })
-  @ApiResponse({ status: 200, description: 'App usage breakdown' })
+  @ApiResponse({ status: 200, description: 'App usage breakdown', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'App usage breakdown data', type: ReportSuccessResponseDto })
   async getAppUsageBreakdown(
     @CurrentUser() user: IAuthUser,
     @Param('userId') targetUserId: string,
@@ -421,7 +454,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Full-day activity timeline for user' })
-  @ApiResponse({ status: 200, description: 'Activity timeline by hour' })
+  @ApiResponse({ status: 200, description: 'Activity timeline by hour', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Activity timeline data', type: ReportSuccessResponseDto })
   async getActivityTimeline(
     @CurrentUser() user: IAuthUser,
     @Param('userId') targetUserId: string,
@@ -444,7 +478,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Compare multiple employees' })
-  @ApiResponse({ status: 200, description: 'Side-by-side comparison' })
+  @ApiResponse({ status: 200, description: 'Side-by-side comparison', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Comparison result', type: ReportSuccessResponseDto })
   async getComparison(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto & { userIds?: string },
@@ -475,7 +510,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Manager dashboard' })
-  @ApiResponse({ status: 200, description: 'Dashboard data' })
+  @ApiResponse({ status: 200, description: 'Dashboard data', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Manager dashboard', type: ReportSuccessResponseDto })
   async managerDashboard(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -493,7 +529,8 @@ export class ReportController {
 
   @Post('export')
   @ApiOperation({ summary: 'Queue export' })
-  @ApiResponse({ status: 200, description: 'Export queued' })
+  @ApiResponse({ status: 200, description: 'Export queued', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Export job queued', type: ReportSuccessResponseDto })
   async queueExport(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -513,7 +550,8 @@ export class ReportController {
 
   @Get('export/:exportId')
   @ApiOperation({ summary: 'Get export status' })
-  @ApiResponse({ status: 200, description: 'Export status' })
+  @ApiResponse({ status: 200, description: 'Export status', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Export status result', type: ReportSuccessResponseDto })
   async getExportStatus(
     @CurrentUser() user: IAuthUser,
     @Param('exportId') exportId: string,
@@ -531,7 +569,8 @@ export class ReportController {
 
   @Get('export/:exportId/download')
   @ApiOperation({ summary: 'Get signed download URL for report export (PDF/CSV)' })
-  @ApiResponse({ status: 200, description: 'Signed download URL' })
+  @ApiResponse({ status: 200, description: 'Signed download URL', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Signed download URL result', type: ReportSuccessResponseDto })
   async getExportDownloadUrl(
     @CurrentUser() user: IAuthUser,
     @Param('exportId') exportId: string,
@@ -551,7 +590,7 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List alerts' })
-  @ApiResponse({ status: 200, description: 'Paginated alerts' })
+  @ApiResponse({ status: 200, description: 'Paginated alerts', type: ReportPaginatedResponseDto })
   async listAlerts(
     @CurrentUser() user: IAuthUser,
     @Query() query: { page?: number; limit?: number },
@@ -571,7 +610,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create threshold' })
-  @ApiResponse({ status: 200, description: 'Created' })
+  @ApiResponse({ status: 200, description: 'Created', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Threshold created', type: ReportSuccessResponseDto })
   async createThreshold(
     @CurrentUser() user: IAuthUser,
     @Body() body: Record<string, unknown> = {},
@@ -596,7 +636,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update threshold' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Threshold updated', type: ReportSuccessResponseDto })
   async updateThreshold(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -623,7 +664,8 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Delete threshold' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
+  @ApiResponse({ status: 200, description: 'Deleted', type: ReportSuccessResponseDto })
+  @ApiResponse({ status: 200, description: 'Threshold deleted', type: ReportSuccessResponseDto })
   async deleteThreshold(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

@@ -9,7 +9,14 @@ export class WsGatewayController {
 
   @Get()
   @ApiOperation({ summary: 'WS gateway health check' })
-  @ApiResponse({ status: 200, description: 'Gateway is reachable' })
+  @ApiResponse({
+    status: 200,
+    description: 'Gateway is reachable',
+    schema: {
+      type: 'string',
+      example: 'WS Gateway is running',
+    },
+  })
   getHello(): string {
     return this.wsGatewayService.getHello();
   }

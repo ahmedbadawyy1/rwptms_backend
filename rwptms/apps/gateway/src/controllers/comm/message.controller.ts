@@ -25,11 +25,15 @@ import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
   ApiBody,
   ApiConsumes,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -42,9 +46,18 @@ import {
   CHAT_ATTACHMENT_PREFIX,
   TaskAttachmentStorageService,
 } from '../task/task-attachment-storage.service';
+import {
+  CommCollectionResponseDto,
+  CommSuccessResponseDto,
+} from './dto/responses.dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Communication — Messages')
 @ApiBearerAuth('access-token')
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ version: '1' })
 @UseGuards(JwtAuthGuard)
 export class MessageController {
@@ -60,7 +73,7 @@ export class MessageController {
 
   @Get('channels/:id/messages')
   @ApiOperation({ summary: 'Get messages in a channel (cursor-based pagination)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async list(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -81,7 +94,7 @@ export class MessageController {
 
   @Post('channels/:id/messages')
   @ApiOperation({ summary: 'Send a message to a channel' })
-  @ApiResponse({ status: 201 })
+  @ApiResponse({ status: 201, type: CommSuccessResponseDto })
   async send(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -129,7 +142,7 @@ export class MessageController {
     description:
       'Stores the file in object storage and creates a message with a single attachment. Same auth as sending a message.',
   })
-  @ApiResponse({ status: 201 })
+  @ApiResponse({ status: 201, type: CommSuccessResponseDto })
   async uploadMessageFile(
     @CurrentUser() user: IAuthUser,
     @Param('id') channelId: string,
@@ -176,7 +189,7 @@ export class MessageController {
   @Get('messages/:messageId/attachments/:attachmentId/download')
   @ApiOperation({ summary: 'Download a chat message attachment (member of channel)' })
   @ApiResponse({ status: 200, description: 'File stream' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiResponse({ status: 404, description: 'Not found', type: ApiErrorEnvelopeDto })
   async downloadMessageAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('messageId') messageId: string,
@@ -230,7 +243,7 @@ export class MessageController {
 
   @Get('messages/:id/replies')
   @ApiOperation({ summary: 'List replies in a message thread (parent must be top-level)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async threadReplies(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -248,7 +261,7 @@ export class MessageController {
 
   @Get('messages/search')
   @ApiOperation({ summary: 'Search messages across accessible channels' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async search(
     @CurrentUser() user: IAuthUser,
     @Query() query: { q: string; channelId?: string },
@@ -267,7 +280,7 @@ export class MessageController {
 
   @Put('messages/:id')
   @ApiOperation({ summary: 'Edit own message' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async edit(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -291,7 +304,7 @@ export class MessageController {
 
   @Delete('messages/:id')
   @ApiOperation({ summary: 'Delete message (own or manager)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async delete(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -310,7 +323,7 @@ export class MessageController {
 
   @Post('messages/:id/reactions')
   @ApiOperation({ summary: 'Add or remove emoji reaction' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async react(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -333,7 +346,7 @@ export class MessageController {
 
   @Post('messages/:id/pin')
   @ApiOperation({ summary: 'Pin message in channel (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async pin(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -356,7 +369,7 @@ export class MessageController {
 
   @Delete('messages/:id/pin')
   @ApiOperation({ summary: 'Unpin message in channel (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async unpin(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

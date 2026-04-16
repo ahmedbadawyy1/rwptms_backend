@@ -14,9 +14,13 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -27,9 +31,19 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { PaginationDto } from '@rwptms/shared';
 import type { IPaginationMeta } from '@rwptms/shared';
+import {
+  NotificationCollectionResponseDto,
+  NotificationPaginatedResponseDto,
+  NotificationSuccessResponseDto,
+} from './dto/responses.dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Notifications')
 @ApiBearerAuth('access-token')
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'notifications', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class NotificationController {
@@ -43,7 +57,7 @@ export class NotificationController {
 
   @Get('unread-count')
   @ApiOperation({ summary: 'Get unread count' })
-  @ApiResponse({ status: 200, description: 'Unread count' })
+  @ApiResponse({ status: 200, description: 'Unread count', type: NotificationSuccessResponseDto })
   async getUnreadCount(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -59,7 +73,7 @@ export class NotificationController {
 
   @Patch(':id/read')
   @ApiOperation({ summary: 'Mark as read' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async markRead(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -77,7 +91,7 @@ export class NotificationController {
 
   @Post('mark-all-read')
   @ApiOperation({ summary: 'Mark all as read' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async markAllRead(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -93,7 +107,7 @@ export class NotificationController {
 
   @Patch(':id/dismiss')
   @ApiOperation({ summary: 'Dismiss notification' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async dismiss(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -111,7 +125,7 @@ export class NotificationController {
 
   @Get('preferences')
   @ApiOperation({ summary: 'Get notification preferences' })
-  @ApiResponse({ status: 200, description: 'Preferences' })
+  @ApiResponse({ status: 200, description: 'Preferences', type: NotificationSuccessResponseDto })
   async getPreferences(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -127,7 +141,7 @@ export class NotificationController {
 
   @Patch('preferences')
   @ApiOperation({ summary: 'Update notification preferences' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async updatePreferences(
     @CurrentUser() user: IAuthUser,
     @Body() body: Record<string, unknown>,
@@ -145,7 +159,7 @@ export class NotificationController {
 
   @Get()
   @ApiOperation({ summary: 'List notifications' })
-  @ApiResponse({ status: 200, description: 'Paginated list' })
+  @ApiResponse({ status: 200, description: 'Paginated list', type: NotificationPaginatedResponseDto })
   async list(
     @CurrentUser() user: IAuthUser,
     @Query() query: PaginationDto & { unreadOnly?: string },
@@ -169,7 +183,7 @@ export class NotificationController {
 
   @Get('webhooks')
   @ApiOperation({ summary: 'List webhooks' })
-  @ApiResponse({ status: 200, description: 'Webhooks' })
+  @ApiResponse({ status: 200, description: 'Webhooks', type: NotificationCollectionResponseDto })
   async listWebhooks(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -185,7 +199,7 @@ export class NotificationController {
 
   @Post('webhooks')
   @ApiOperation({ summary: 'Create webhook' })
-  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({ status: 201, description: 'Created', type: NotificationSuccessResponseDto })
   async createWebhook(
     @CurrentUser() user: IAuthUser,
     @Body()
@@ -217,7 +231,7 @@ export class NotificationController {
 
   @Patch('webhooks/:id')
   @ApiOperation({ summary: 'Update webhook' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async updateWebhook(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -249,7 +263,7 @@ export class NotificationController {
 
   @Post('webhooks/:id/test')
   @ApiOperation({ summary: 'Send test webhook' })
-  @ApiResponse({ status: 200, description: 'Test sent' })
+  @ApiResponse({ status: 200, description: 'Test sent', type: NotificationSuccessResponseDto })
   async testWebhook(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -267,7 +281,7 @@ export class NotificationController {
 
   @Delete('webhooks/:id')
   @ApiOperation({ summary: 'Delete webhook' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
+  @ApiResponse({ status: 200, description: 'Deleted', type: NotificationSuccessResponseDto })
   async deleteWebhook(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -285,7 +299,7 @@ export class NotificationController {
 
   @Get('webhooks/:id/deliveries')
   @ApiOperation({ summary: 'List webhook deliveries' })
-  @ApiResponse({ status: 200, description: 'Deliveries' })
+  @ApiResponse({ status: 200, description: 'Deliveries', type: NotificationCollectionResponseDto })
   async listDeliveries(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -305,7 +319,7 @@ export class NotificationController {
 
   @Post('deliveries/:id/retry')
   @ApiOperation({ summary: 'Retry webhook delivery' })
-  @ApiResponse({ status: 200, description: 'Retry queued' })
+  @ApiResponse({ status: 200, description: 'Retry queued', type: NotificationSuccessResponseDto })
   async retryDelivery(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

@@ -18,11 +18,16 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
   ApiBody,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiConsumes,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -40,9 +45,20 @@ import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { ScreenshotUploadService } from './screenshot-upload.service';
+import {
+  ScreenshotCollectionResponseDto,
+  ScreenshotPaginatedResponseDto,
+  ScreenshotSuccessResponseDto,
+} from './dto/responses.dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Screenshots')
 @ApiBearerAuth('access-token')
+@ApiOkResponse({ type: ScreenshotSuccessResponseDto })
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'screenshots', version: '1' })
 export class ScreenshotController {
   private signingKey: string;
@@ -76,7 +92,7 @@ export class ScreenshotController {
     },
   })
   @ApiOperation({ summary: 'Upload screenshot' })
-  @ApiResponse({ status: 200, description: 'Uploaded' })
+  @ApiResponse({ status: 200, description: 'Uploaded', type: ScreenshotSuccessResponseDto })
   async upload(
     @CurrentUser() user: IAuthUser,
     @UploadedFile()
@@ -108,7 +124,7 @@ export class ScreenshotController {
   @UseGuards(JwtAuthGuard)
   @SkipThrottle()
   @ApiOperation({ summary: 'List screenshots' })
-  @ApiResponse({ status: 200, description: 'Paginated list' })
+  @ApiResponse({ status: 200, description: 'Paginated list', type: ScreenshotPaginatedResponseDto })
   async list(
     @CurrentUser() user: IAuthUser,
     @Query()
@@ -241,6 +257,7 @@ export class ScreenshotController {
   @ApiResponse({
     status: 200,
     description: 'Counts: inserted, skippedExisting, etc.',
+    type: ScreenshotSuccessResponseDto,
   })
   async reconcileMinio(
     @CurrentUser() user: IAuthUser,
@@ -268,7 +285,7 @@ export class ScreenshotController {
   @UseGuards(JwtAuthGuard)
   @SkipThrottle()
   @ApiOperation({ summary: 'Get thumbnail URL' })
-  @ApiResponse({ status: 200, description: 'Thumbnail signed URL' })
+  @ApiResponse({ status: 200, description: 'Thumbnail signed URL', type: ScreenshotSuccessResponseDto })
   async thumbnail(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -290,8 +307,8 @@ export class ScreenshotController {
   @UseGuards(JwtAuthGuard)
   @SkipThrottle()
   @ApiOperation({ summary: 'Get screenshot' })
-  @ApiResponse({ status: 200, description: 'Screenshot metadata or URL' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiResponse({ status: 200, description: 'Screenshot metadata or URL', type: ScreenshotSuccessResponseDto })
+  @ApiResponse({ status: 404, description: 'Not found', type: ApiErrorEnvelopeDto })
   async get(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -312,7 +329,7 @@ export class ScreenshotController {
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Delete screenshot' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
+  @ApiResponse({ status: 200, description: 'Deleted', type: ScreenshotSuccessResponseDto })
   async delete(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

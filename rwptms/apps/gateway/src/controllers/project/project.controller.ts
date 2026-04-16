@@ -17,9 +17,16 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiBadRequestResponse,
+  ApiExtraModels,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiUnauthorizedResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -37,10 +44,34 @@ import {
   UpdateColumnDto,
   ReorderColumnsDto,
   AddMemberDto,
+  CompleteSprintDto,
+  CreateSprintDto,
+  UpdateBoardDto,
+  CreateVersionDto,
+  ProjectCollectionResponseDto,
+  ProjectPaginatedResponseDto,
+  ProjectSuccessResponseDto,
 } from './dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Projects')
 @ApiBearerAuth('access-token')
+@ApiExtraModels(
+  ProjectSuccessResponseDto,
+  ProjectCollectionResponseDto,
+  ProjectPaginatedResponseDto,
+)
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({
+  description: 'Missing/invalid access token.',
+  type: ApiErrorEnvelopeDto,
+})
+@ApiForbiddenResponse({
+  description:
+    'Insufficient permissions for org/project operation (role guard or service-level ACL).',
+  type: ApiErrorEnvelopeDto,
+})
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'projects', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class ProjectController {
@@ -57,8 +88,16 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create project' })
-  @ApiResponse({ status: 201, description: 'Created' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: ProjectSuccessResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error',
+    type: ApiErrorEnvelopeDto,
+  })
   async create(
     @CurrentUser() user: IAuthUser,
     @Body() dto: CreateProjectDto,
@@ -76,7 +115,11 @@ export class ProjectController {
 
   @Get()
   @ApiOperation({ summary: 'List projects' })
-  @ApiResponse({ status: 200, description: 'Paginated list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated list',
+    schema: { $ref: getSchemaPath(ProjectPaginatedResponseDto) },
+  })
   async list(
     @CurrentUser() user: IAuthUser,
     @Query() query: ListProjectsQueryDto,
@@ -104,6 +147,7 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Start sprint' })
+  @ApiResponse({ status: 200, description: 'Sprint started', type: ProjectSuccessResponseDto })
   async startSprint(
     @CurrentUser() user: IAuthUser,
     @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
@@ -124,15 +168,12 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Complete sprint' })
+  @ApiBody({ type: CompleteSprintDto })
+  @ApiResponse({ status: 200, description: 'Sprint completed', type: ProjectSuccessResponseDto })
   async completeSprint(
     @CurrentUser() user: IAuthUser,
     @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
-    @Body()
-    body: {
-      velocity?: number;
-      incompleteIssueStrategy?: 'backlog' | 'next_sprint' | 'keep';
-      nextSprintId?: string | null;
-    },
+    @Body() body: CompleteSprintDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -151,6 +192,11 @@ export class ProjectController {
 
   @Get(':id/sprints')
   @ApiOperation({ summary: 'List sprints for project' })
+  @ApiResponse({
+    status: 200,
+    description: 'Sprint collection',
+    type: ProjectPaginatedResponseDto,
+  })
   async listSprints(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -172,17 +218,12 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create sprint' })
+  @ApiBody({ type: CreateSprintDto })
+  @ApiResponse({ status: 201, description: 'Sprint created', type: ProjectSuccessResponseDto })
   async createSprint(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @Body()
-    body: {
-      name: string;
-      goal?: string;
-      startDate?: string;
-      endDate?: string;
-      capacity?: number;
-    },
+    @Body() body: CreateSprintDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -199,6 +240,11 @@ export class ProjectController {
 
   @Get(':id/epics')
   @ApiOperation({ summary: 'List epics (placeholder until task-svc aggregates)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Epic collection',
+    type: ProjectPaginatedResponseDto,
+  })
   async listEpics(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -217,6 +263,7 @@ export class ProjectController {
 
   @Get(':id/board')
   @ApiOperation({ summary: 'Get board config (JSON columns, WIP, swimlanes)' })
+  @ApiResponse({ status: 200, description: 'Board config', type: ProjectSuccessResponseDto })
   async getBoard(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -237,16 +284,12 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Update board config' })
+  @ApiBody({ type: UpdateBoardDto })
+  @ApiResponse({ status: 200, description: 'Board updated', type: ProjectSuccessResponseDto })
   async updateBoard(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @Body()
-    body: {
-      type?: string;
-      columns?: Array<Record<string, unknown>>;
-      swimlaneType?: string | null;
-      wipLimits?: Record<string, unknown> | null;
-    },
+    @Body() body: UpdateBoardDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -263,6 +306,11 @@ export class ProjectController {
 
   @Get(':id/versions')
   @ApiOperation({ summary: 'List versions / releases' })
+  @ApiResponse({
+    status: 200,
+    description: 'Version collection',
+    type: ProjectPaginatedResponseDto,
+  })
   async listVersions(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -284,16 +332,12 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create version' })
+  @ApiBody({ type: CreateVersionDto })
+  @ApiResponse({ status: 201, description: 'Version created', type: ProjectSuccessResponseDto })
   async createVersion(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @Body()
-    body: {
-      name: string;
-      description?: string;
-      releaseDate?: string;
-      status?: string;
-    },
+    @Body() body: CreateVersionDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -310,8 +354,16 @@ export class ProjectController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get project by ID' })
-  @ApiResponse({ status: 200, description: 'Project details' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiResponse({
+    status: 200,
+    description: 'Project details',
+    type: ProjectSuccessResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Not found',
+    type: ApiErrorEnvelopeDto,
+  })
   async getById(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -330,7 +382,11 @@ export class ProjectController {
 
   @Get(':id/members')
   @ApiOperation({ summary: 'List project members' })
-  @ApiResponse({ status: 200, description: 'Members list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Members list',
+    type: ProjectPaginatedResponseDto,
+  })
   async listMembers(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -351,7 +407,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Update project' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: ProjectSuccessResponseDto,
+  })
   async update(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -374,7 +434,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Archive project' })
-  @ApiResponse({ status: 200, description: 'Archived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Archived',
+    type: ProjectSuccessResponseDto,
+  })
   async archive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -395,7 +459,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Unarchive project (set status active)' })
-  @ApiResponse({ status: 200, description: 'Unarchived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Unarchived',
+    type: ProjectSuccessResponseDto,
+  })
   async unarchive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -417,7 +485,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Archive project (alias)' })
-  @ApiResponse({ status: 200, description: 'Archived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Archived',
+    type: ProjectSuccessResponseDto,
+  })
   async archiveAlias(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -436,7 +508,11 @@ export class ProjectController {
 
   @Get(':id/kanban')
   @ApiOperation({ summary: 'Get Kanban board' })
-  @ApiResponse({ status: 200, description: 'Board with columns and tasks' })
+  @ApiResponse({
+    status: 200,
+    description: 'Board with columns and tasks',
+    type: ProjectSuccessResponseDto,
+  })
   async getKanban(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -457,7 +533,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Reorder columns' })
-  @ApiResponse({ status: 200, description: 'Reordered' })
+  @ApiResponse({
+    status: 200,
+    description: 'Reordered',
+    type: ProjectSuccessResponseDto,
+  })
   async reorderColumns(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -481,7 +561,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Add column' })
-  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: ProjectSuccessResponseDto,
+  })
   async addColumn(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -504,7 +588,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Delete column' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
+  @ApiResponse({
+    status: 200,
+    description: 'Deleted',
+    type: ProjectSuccessResponseDto,
+  })
   async deleteColumn(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -527,7 +615,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Update column' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: ProjectSuccessResponseDto,
+  })
   async updateColumn(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -553,7 +645,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Add project member' })
-  @ApiResponse({ status: 201, description: 'Added' })
+  @ApiResponse({
+    status: 201,
+    description: 'Added',
+    type: ProjectSuccessResponseDto,
+  })
   async addMember(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -577,7 +673,11 @@ export class ProjectController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Remove project member' })
-  @ApiResponse({ status: 200, description: 'Removed' })
+  @ApiResponse({
+    status: 200,
+    description: 'Removed',
+    type: ProjectSuccessResponseDto,
+  })
   async removeMember(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

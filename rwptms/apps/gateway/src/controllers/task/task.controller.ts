@@ -21,11 +21,18 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadedFile } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiExtraModels,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiQuery,
+  ApiUnauthorizedResponse,
   ApiBody,
   ApiConsumes,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -55,10 +62,29 @@ import {
   AddWorklogDto,
   AddWatcherDto,
   AddIssueLinkDto,
+  TaskCollectionResponseDto,
+  TaskPaginatedResponseDto,
+  TaskSuccessResponseDto,
 } from './dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Tasks')
 @ApiBearerAuth('access-token')
+@ApiExtraModels(
+  TaskSuccessResponseDto,
+  TaskCollectionResponseDto,
+  TaskPaginatedResponseDto,
+)
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({
+  description: 'Missing/invalid access token.',
+  type: ApiErrorEnvelopeDto,
+})
+@ApiForbiddenResponse({
+  description:
+    'Insufficient permissions for the requested task operation.',
+  type: ApiErrorEnvelopeDto,
+})
 @Controller({ path: 'tasks', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class TaskController {
@@ -76,6 +102,9 @@ export class TaskController {
   @ApiOperation({
     summary: 'Sprint progress (story points, completed counts)',
   })
+  @ApiQuery({ name: 'projectId', required: true, example: '6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f' })
+  @ApiQuery({ name: 'sprintId', required: true, example: '9f97077b-f83d-4798-adde-cc2ba4e95a38' })
+  @ApiResponse({ status: 200, description: 'Sprint statistics', type: TaskSuccessResponseDto })
   async sprintStats(
     @CurrentUser() user: IAuthUser,
     @Query('projectId') projectId: string,
@@ -99,7 +128,21 @@ export class TaskController {
     summary:
       'List tasks (filter: project, assignee, status, priority, sprint, backlog, label)',
   })
-  @ApiResponse({ status: 200, description: 'Paginated task list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated task list',
+    schema: { $ref: getSchemaPath(TaskPaginatedResponseDto) },
+  })
+  @ApiQuery({ name: 'projectId', required: true })
+  @ApiQuery({ name: 'assigneeId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'priority', required: false })
+  @ApiQuery({ name: 'sprintId', required: false })
+  @ApiQuery({ name: 'inBacklog', required: false, description: 'true/false' })
+  @ApiQuery({ name: 'label', required: false })
+  @ApiQuery({ name: 'page', required: false, example: '1' })
+  @ApiQuery({ name: 'limit', required: false, example: '25' })
+  @ApiQuery({ name: 'archived', required: false, description: 'true/false' })
   async list(
     @CurrentUser() user: IAuthUser,
     @Query('projectId') projectId: string,
@@ -147,7 +190,19 @@ export class TaskController {
 
   @Get('archived')
   @ApiOperation({ summary: 'List archived tasks for a project' })
-  @ApiResponse({ status: 200, description: 'Paginated archived task list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated archived task list',
+    schema: { $ref: getSchemaPath(TaskPaginatedResponseDto) },
+  })
+  @ApiQuery({ name: 'projectId', required: true })
+  @ApiQuery({ name: 'assigneeId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'priority', required: false })
+  @ApiQuery({ name: 'sprintId', required: false })
+  @ApiQuery({ name: 'label', required: false })
+  @ApiQuery({ name: 'page', required: false, example: '1' })
+  @ApiQuery({ name: 'limit', required: false, example: '25' })
   async listArchived(
     @CurrentUser() user: IAuthUser,
     @Query('projectId') projectId: string,
@@ -192,7 +247,11 @@ export class TaskController {
 
   @Get('search')
   @ApiOperation({ summary: 'Search issues by RWQL / filters' })
-  @ApiResponse({ status: 200, description: 'Paginated issue search results' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated issue search results',
+    schema: { $ref: getSchemaPath(TaskPaginatedResponseDto) },
+  })
   async searchIssues(
     @CurrentUser() user: IAuthUser,
     @Query() query: SearchIssuesDto,
@@ -225,8 +284,16 @@ export class TaskController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create task' })
-  @ApiResponse({ status: 201, description: 'Created' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: TaskSuccessResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error',
+    type: ApiErrorEnvelopeDto,
+  })
   async create(
     @CurrentUser() user: IAuthUser,
     @Body() dto: CreateTaskDto,
@@ -246,6 +313,7 @@ export class TaskController {
   @Post('bulk')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Bulk update tasks (assignee, status, sprint)' })
+  @ApiResponse({ status: 200, description: 'Bulk update result', type: TaskSuccessResponseDto })
   async bulkUpdate(
     @CurrentUser() user: IAuthUser,
     @Body() dto: BulkUpdateTasksDto,
@@ -270,6 +338,7 @@ export class TaskController {
    */
   @Patch(':id/rank')
   @ApiOperation({ summary: 'Set rank and optionally sprint (backlog ↔ sprint)' })
+  @ApiResponse({ status: 200, description: 'Task rank updated', type: TaskSuccessResponseDto })
   async rankTask(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -291,7 +360,11 @@ export class TaskController {
 
   @Patch(':id/status')
   @ApiOperation({ summary: 'Change task status' })
-  @ApiResponse({ status: 200, description: 'Status updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Status updated',
+    type: TaskSuccessResponseDto,
+  })
   async changeStatus(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -313,7 +386,11 @@ export class TaskController {
 
   @Patch(':id/reorder')
   @ApiOperation({ summary: 'Reorder task within/between columns' })
-  @ApiResponse({ status: 200, description: 'Reordered' })
+  @ApiResponse({
+    status: 200,
+    description: 'Reordered',
+    type: TaskSuccessResponseDto,
+  })
   async reorder(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -325,7 +402,11 @@ export class TaskController {
 
   @Patch(':id/position')
   @ApiOperation({ summary: 'Reorder task (alias of /reorder)' })
-  @ApiResponse({ status: 200, description: 'Reordered' })
+  @ApiResponse({
+    status: 200,
+    description: 'Reordered',
+    type: TaskSuccessResponseDto,
+  })
   async reorderByPosition(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -361,7 +442,11 @@ export class TaskController {
     summary: 'Update task fields (PATCH alias path)',
     description: 'Same body as PATCH /v1/tasks/:id.',
   })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: TaskSuccessResponseDto,
+  })
   async updatePatchSuffix(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -373,7 +458,11 @@ export class TaskController {
 
   @Put(':id/update')
   @ApiOperation({ summary: 'Update task fields (PUT alias path)' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: TaskSuccessResponseDto,
+  })
   async updatePutSuffix(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -388,7 +477,11 @@ export class TaskController {
    */
   @Patch(':id')
   @ApiOperation({ summary: 'Update task fields (PATCH)' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: TaskSuccessResponseDto,
+  })
   async updatePatch(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -400,7 +493,7 @@ export class TaskController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Update task fields (PUT)' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: TaskSuccessResponseDto })
   async updatePut(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -412,6 +505,13 @@ export class TaskController {
 
   @Get(':id/activity')
   @ApiOperation({ summary: 'Issue activity / audit log (JP-004)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated activity entries',
+    type: TaskPaginatedResponseDto,
+  })
+  @ApiQuery({ name: 'limit', required: false, example: '50' })
+  @ApiQuery({ name: 'offset', required: false, example: '0' })
   async getIssueActivity(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -471,8 +571,20 @@ export class TaskController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get task by ID' })
-  @ApiResponse({ status: 200, description: 'Task details' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiResponse({
+    status: 200,
+    description: 'Task details',
+    type: TaskSuccessResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Not found',
+    type: ApiErrorEnvelopeDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Issue/task not found.',
+    type: ApiErrorEnvelopeDto,
+  })
   async getById(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -493,7 +605,11 @@ export class TaskController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({ summary: 'Archive task (Manager)' })
-  @ApiResponse({ status: 200, description: 'Archived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Archived',
+    type: TaskSuccessResponseDto,
+  })
   async archiveDelete(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -514,7 +630,11 @@ export class TaskController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({ summary: 'Archive task (Manager) — alias POST' })
-  @ApiResponse({ status: 200, description: 'Archived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Archived',
+    type: TaskSuccessResponseDto,
+  })
   async archive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -535,7 +655,11 @@ export class TaskController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({ summary: 'Unarchive task (restore soft-deleted issue)' })
-  @ApiResponse({ status: 200, description: 'Unarchived' })
+  @ApiResponse({
+    status: 200,
+    description: 'Unarchived',
+    type: TaskSuccessResponseDto,
+  })
   async unarchive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -555,7 +679,11 @@ export class TaskController {
   @Post(':id/comments')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Add comment' })
-  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: TaskSuccessResponseDto,
+  })
   async addComment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -577,7 +705,11 @@ export class TaskController {
   @Put(':id/comments/:commentId')
   @Patch(':id/comments/:commentId')
   @ApiOperation({ summary: 'Edit own comment' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Updated',
+    type: TaskSuccessResponseDto,
+  })
   async updateComment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -600,7 +732,11 @@ export class TaskController {
 
   @Delete(':id/comments/:commentId')
   @ApiOperation({ summary: 'Delete comment' })
-  @ApiResponse({ status: 200, description: 'Deleted' })
+  @ApiResponse({
+    status: 200,
+    description: 'Deleted',
+    type: TaskSuccessResponseDto,
+  })
   async deleteComment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -637,7 +773,11 @@ export class TaskController {
     },
   })
   @ApiOperation({ summary: 'Upload file attachment (multipart)' })
-  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: TaskSuccessResponseDto,
+  })
   async uploadAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -685,8 +825,20 @@ export class TaskController {
 
   @Get(':id/attachments/:attachId/download')
   @ApiOperation({ summary: 'Download attachment file' })
-  @ApiResponse({ status: 200, description: 'File stream' })
-  @ApiResponse({ status: 404, description: 'Not found' })
+  @ApiResponse({
+    status: 200,
+    description: 'File stream',
+    type: TaskSuccessResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Not found',
+    type: ApiErrorEnvelopeDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Attachment metadata or binary object not found.',
+    type: ApiErrorEnvelopeDto,
+  })
   async downloadAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -740,7 +892,11 @@ export class TaskController {
 
   @Delete(':id/attachments/:attachId')
   @ApiOperation({ summary: 'Remove attachment' })
-  @ApiResponse({ status: 200, description: 'Removed' })
+  @ApiResponse({
+    status: 200,
+    description: 'Removed',
+    type: TaskSuccessResponseDto,
+  })
   async deleteAttachment(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -777,7 +933,11 @@ export class TaskController {
 
   @Get(':id/history')
   @ApiOperation({ summary: 'Get task history' })
-  @ApiResponse({ status: 200, description: 'History entries' })
+  @ApiResponse({
+    status: 200,
+    description: 'History entries',
+    type: TaskPaginatedResponseDto,
+  })
   async getHistory(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -797,7 +957,11 @@ export class TaskController {
   @Post(':id/dependencies')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Add dependency' })
-  @ApiResponse({ status: 201, description: 'Created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Created',
+    type: TaskSuccessResponseDto,
+  })
   async addDependency(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -819,7 +983,11 @@ export class TaskController {
 
   @Delete(':id/dependencies/:depId')
   @ApiOperation({ summary: 'Remove dependency' })
-  @ApiResponse({ status: 200, description: 'Removed' })
+  @ApiResponse({
+    status: 200,
+    description: 'Removed',
+    type: TaskSuccessResponseDto,
+  })
   async deleteDependency(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -840,7 +1008,11 @@ export class TaskController {
 
   @Patch(':id/assignee')
   @ApiOperation({ summary: 'Assign issue to a user (or unassign with null)' })
-  @ApiResponse({ status: 200, description: 'Issue assignment updated' })
+  @ApiResponse({
+    status: 200,
+    description: 'Issue assignment updated',
+    type: TaskSuccessResponseDto,
+  })
   async assignIssue(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -862,7 +1034,11 @@ export class TaskController {
 
   @Post(':id/worklogs')
   @ApiOperation({ summary: 'Log work on issue' })
-  @ApiResponse({ status: 201, description: 'Worklog created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Worklog created',
+    type: TaskSuccessResponseDto,
+  })
   async addWorklog(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -883,7 +1059,11 @@ export class TaskController {
 
   @Get(':id/worklogs')
   @ApiOperation({ summary: 'List issue worklogs' })
-  @ApiResponse({ status: 200, description: 'Worklog list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Worklog list',
+    type: TaskPaginatedResponseDto,
+  })
   async listWorklogs(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -902,7 +1082,11 @@ export class TaskController {
 
   @Post(':id/watchers')
   @ApiOperation({ summary: 'Add issue watcher' })
-  @ApiResponse({ status: 201, description: 'Watcher added' })
+  @ApiResponse({
+    status: 201,
+    description: 'Watcher added',
+    type: TaskSuccessResponseDto,
+  })
   async addWatcher(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -923,7 +1107,11 @@ export class TaskController {
 
   @Delete(':id/watchers/:watchUserId')
   @ApiOperation({ summary: 'Remove issue watcher' })
-  @ApiResponse({ status: 200, description: 'Watcher removed' })
+  @ApiResponse({
+    status: 200,
+    description: 'Watcher removed',
+    type: TaskSuccessResponseDto,
+  })
   async removeWatcher(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -944,7 +1132,11 @@ export class TaskController {
 
   @Post(':id/links')
   @ApiOperation({ summary: 'Add issue link' })
-  @ApiResponse({ status: 201, description: 'Issue link added' })
+  @ApiResponse({
+    status: 201,
+    description: 'Issue link added',
+    type: TaskSuccessResponseDto,
+  })
   async addIssueLink(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -966,7 +1158,11 @@ export class TaskController {
 
   @Delete(':id/links/:linkId')
   @ApiOperation({ summary: 'Remove issue link' })
-  @ApiResponse({ status: 200, description: 'Issue link removed' })
+  @ApiResponse({
+    status: 200,
+    description: 'Issue link removed',
+    type: TaskSuccessResponseDto,
+  })
   async removeIssueLink(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

@@ -14,9 +14,15 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiExtraModels,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -26,10 +32,25 @@ import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { UpdatePolicyDto } from './dto';
+import {
+  AdminCollectionResponseDto,
+  AdminPaginatedResponseDto,
+  AdminSuccessResponseDto,
+  UpdatePolicyDto,
+} from './dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth('access-token')
+@ApiExtraModels(
+  AdminSuccessResponseDto,
+  AdminCollectionResponseDto,
+  AdminPaginatedResponseDto,
+)
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'admin', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class AdminController {
@@ -57,7 +78,7 @@ export class AdminController {
   /** Any org member may read policy (agent/portal UX). Hierarchy: employee+ */
   @Roles(UserRole.EMPLOYEE)
   @ApiOperation({ summary: 'Get org policy' })
-  @ApiResponse({ status: 200, description: 'Policy' })
+  @ApiResponse({ status: 200, description: 'Policy', type: AdminSuccessResponseDto })
   async getPolicy(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -77,7 +98,7 @@ export class AdminController {
   /** Managers and above may update monitoring/screenshot policy (org_admin, super_admin). */
   @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Update org policy' })
-  @ApiResponse({ status: 200, description: 'Updated' })
+  @ApiResponse({ status: 200, description: 'Updated', type: AdminSuccessResponseDto })
   async updatePolicy(
     @CurrentUser() user: IAuthUser,
     @Body() dto: UpdatePolicyDto,
@@ -98,7 +119,11 @@ export class AdminController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List policy acknowledgements' })
-  @ApiResponse({ status: 200, description: 'Paginated list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated list',
+    schema: { $ref: getSchemaPath(AdminPaginatedResponseDto) },
+  })
   async listPolicyAcknowledgements(
     @CurrentUser() user: IAuthUser,
     @Query() query: { page?: number; limit?: number },
@@ -118,7 +143,11 @@ export class AdminController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List audit logs' })
-  @ApiResponse({ status: 200, description: 'Paginated audit logs' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated audit logs',
+    schema: { $ref: getSchemaPath(AdminPaginatedResponseDto) },
+  })
   async listAuditLogs(
     @CurrentUser() user: IAuthUser,
     @Query()
@@ -144,7 +173,7 @@ export class AdminController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get audit log' })
-  @ApiResponse({ status: 200, description: 'Audit log entry' })
+  @ApiResponse({ status: 200, description: 'Audit log entry', type: AdminSuccessResponseDto })
   async getAuditLog(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -164,7 +193,11 @@ export class AdminController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List agent installations' })
-  @ApiResponse({ status: 200, description: 'Agent list' })
+  @ApiResponse({
+    status: 200,
+    description: 'Agent list',
+    schema: { $ref: getSchemaPath(AdminPaginatedResponseDto) },
+  })
   async listAgentInstallations(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -182,7 +215,7 @@ export class AdminController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Deregister agent' })
-  @ApiResponse({ status: 200, description: 'Deregistered' })
+  @ApiResponse({ status: 200, description: 'Deregistered', type: AdminSuccessResponseDto })
   async deregisterAgent(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,

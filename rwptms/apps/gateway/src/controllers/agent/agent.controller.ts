@@ -10,9 +10,13 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { firstValueFrom, catchError, throwError, timeout } from 'rxjs';
@@ -23,12 +27,17 @@ import type { IAuthUser } from '@rwptms/shared';
 import { validate as validateUuid } from 'uuid';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
-import { ActivityBatchDto, HeartbeatDto } from './dto';
+import { ActivityBatchDto, AgentSuccessResponseDto, HeartbeatDto } from './dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 const AGENT_SVC_TIMEOUT_MS = 15_000;
 
 @ApiTags('Agent')
 @ApiBearerAuth('access-token')
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 /** Heartbeats + activity batches exceed global IP limits; JWT identifies the agent user. */
 @SkipThrottle()
 @Controller({ path: 'agent', version: '1' })
@@ -57,7 +66,7 @@ export class AgentController {
 
   @Post('register')
   @ApiOperation({ summary: 'Register agent installation' })
-  @ApiResponse({ status: 200, description: 'Registered' })
+  @ApiResponse({ status: 200, description: 'Registered', type: AgentSuccessResponseDto })
   async register(
     @CurrentUser() user: IAuthUser,
     @Body() body: { hostname?: string; agentVersion?: string },
@@ -78,7 +87,7 @@ export class AgentController {
 
   @Get('config')
   @ApiOperation({ summary: 'Get agent config' })
-  @ApiResponse({ status: 200, description: 'Config' })
+  @ApiResponse({ status: 200, description: 'Config', type: AgentSuccessResponseDto })
   async getConfig(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -97,7 +106,7 @@ export class AgentController {
 
   @Post('session/sync')
   @ApiOperation({ summary: 'Reconcile agent state with server session' })
-  @ApiResponse({ status: 200, description: 'Session state' })
+  @ApiResponse({ status: 200, description: 'Session state', type: AgentSuccessResponseDto })
   async sessionSync(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -116,7 +125,7 @@ export class AgentController {
 
   @Post('activity/batch')
   @ApiOperation({ summary: 'Submit activity batch' })
-  @ApiResponse({ status: 200, description: 'Processed' })
+  @ApiResponse({ status: 200, description: 'Processed', type: AgentSuccessResponseDto })
   async activityBatch(
     @CurrentUser() user: IAuthUser,
     @Body() dto: ActivityBatchDto,
@@ -137,7 +146,7 @@ export class AgentController {
 
   @Post('activity/heartbeat')
   @ApiOperation({ summary: '30-second live status ping' })
-  @ApiResponse({ status: 200, description: 'OK' })
+  @ApiResponse({ status: 200, description: 'OK', type: AgentSuccessResponseDto })
   async heartbeat(
     @CurrentUser() user: IAuthUser,
     @Body() dto: HeartbeatDto,

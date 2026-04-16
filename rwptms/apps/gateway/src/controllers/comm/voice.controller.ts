@@ -11,9 +11,13 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -22,9 +26,18 @@ import { CurrentUser } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import {
+  CommCollectionResponseDto,
+  CommSuccessResponseDto,
+} from './dto/responses.dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Communication — Voice')
 @ApiBearerAuth('access-token')
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ version: '1' })
 @UseGuards(JwtAuthGuard)
 export class VoiceController {
@@ -38,7 +51,11 @@ export class VoiceController {
 
   @Post('channels/:id/voice')
   @ApiOperation({ summary: 'Create a voice room in a channel' })
-  @ApiResponse({ status: 201, description: 'Returns roomId and livekitToken' })
+  @ApiResponse({
+    status: 201,
+    description: 'Returns roomId and livekitToken',
+    type: CommSuccessResponseDto,
+  })
   async createRoom(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -62,7 +79,7 @@ export class VoiceController {
     summary:
       'Leave all active voice sessions (Discord-style: call when switching text channel away from voice)',
   })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async leaveAll(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -81,7 +98,7 @@ export class VoiceController {
     summary:
       'Voice presence for sidebar (Discord-style): per channel, users currently in voice. Resolve avatars via your users API using userId.',
   })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async voiceActivity(
     @CurrentUser() user: IAuthUser,
     @Req() req: { requestId?: string },
@@ -100,6 +117,7 @@ export class VoiceController {
   @ApiResponse({
     status: 200,
     description: 'Returns livekitToken, livekitWsUrl, and leftRoomIds (previous sessions auto-left)',
+    type: CommSuccessResponseDto,
   })
   async join(
     @CurrentUser() user: IAuthUser,
@@ -120,7 +138,7 @@ export class VoiceController {
 
   @Post('voice/:roomId/leave')
   @ApiOperation({ summary: 'Leave a voice room' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async leave(
     @CurrentUser() user: IAuthUser,
     @Param('roomId') roomId: string,
@@ -138,7 +156,7 @@ export class VoiceController {
 
   @Delete('voice/:roomId')
   @ApiOperation({ summary: 'End a voice room (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async endRoom(
     @CurrentUser() user: IAuthUser,
     @Param('roomId') roomId: string,
@@ -157,7 +175,7 @@ export class VoiceController {
 
   @Get('voice/:roomId/participants')
   @ApiOperation({ summary: 'List current participants in a voice room' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async listParticipants(
     @CurrentUser() user: IAuthUser,
     @Param('roomId') roomId: string,
@@ -175,7 +193,7 @@ export class VoiceController {
 
   @Post('voice/:roomId/mute/:targetId')
   @ApiOperation({ summary: 'Mute a participant in a voice room (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async muteParticipant(
     @CurrentUser() user: IAuthUser,
     @Param('roomId') roomId: string,
@@ -195,7 +213,7 @@ export class VoiceController {
 
   @Post('voice/dm/:targetUserId')
   @ApiOperation({ summary: 'Start a DM voice call with a user' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async startDm(
     @CurrentUser() user: IAuthUser,
     @Param('targetUserId') targetUserId: string,

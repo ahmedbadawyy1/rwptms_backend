@@ -3,6 +3,7 @@ import { ClientProxy, EventPattern, Payload } from '@nestjs/microservices';
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import Redis from 'ioredis';
 import { EventsGateway } from './events.gateway';
+import { WsJoinRoomResponseDto } from './dto/responses.dto';
 
 class JoinRoomDto {
   userId!: string;
@@ -169,7 +170,11 @@ export class EventsController {
   @Post('rooms/join')
   @ApiOperation({ summary: 'Join a user socket to a project room' })
   @ApiBody({ type: JoinRoomDto })
-  @ApiResponse({ status: 201, description: 'Join result returned' })
+  @ApiResponse({
+    status: 201,
+    description: 'Join result returned',
+    type: WsJoinRoomResponseDto,
+  })
   async joinRoom(
     @Body()
     body: JoinRoomDto,

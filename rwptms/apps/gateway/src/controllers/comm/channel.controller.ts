@@ -15,9 +15,13 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
@@ -26,6 +30,11 @@ import { CurrentUser } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import {
+  CommCollectionResponseDto,
+  CommSuccessResponseDto,
+} from './dto/responses.dto';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 type ChannelPeerInfo = {
   id: string;
@@ -43,6 +52,10 @@ type CommChannelLike = {
 
 @ApiTags('Communication — Channels')
 @ApiBearerAuth('access-token')
+@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'channels', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class ChannelController {
@@ -158,7 +171,7 @@ export class ChannelController {
 
   @Get()
   @ApiOperation({ summary: 'List all channels the user has access to' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async list(@CurrentUser() user: IAuthUser, @Req() req: { requestId?: string }) {
     const data = await firstValueFrom(
       this.commClient.send(NATS_PATTERNS.COMM.CHANNEL_LIST, {
@@ -173,7 +186,7 @@ export class ChannelController {
 
   @Post()
   @ApiOperation({ summary: 'Create a custom channel (manager+)' })
-  @ApiResponse({ status: 201 })
+  @ApiResponse({ status: 201, type: CommSuccessResponseDto })
   async create(
     @CurrentUser() user: IAuthUser,
     @Body()
@@ -205,7 +218,7 @@ export class ChannelController {
     description:
       'Use after page load / refresh to restore voice UI (Discord-style). Then call POST /v1/voice/:roomId/join with the returned room id.',
   })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async listActiveVoiceRooms(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -223,7 +236,7 @@ export class ChannelController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get channel detail with members' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async get(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -242,7 +255,7 @@ export class ChannelController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Update channel name/description (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async update(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -267,7 +280,7 @@ export class ChannelController {
 
   @Delete(':id')
   @ApiOperation({ summary: 'Archive channel (org admin+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async archive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -285,7 +298,7 @@ export class ChannelController {
 
   @Post(':id/members')
   @ApiOperation({ summary: 'Add user to channel (manager+)' })
-  @ApiResponse({ status: 201 })
+  @ApiResponse({ status: 201, type: CommSuccessResponseDto })
   async addMember(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -308,7 +321,7 @@ export class ChannelController {
 
   @Delete(':id/members/:targetUserId')
   @ApiOperation({ summary: 'Remove user from channel (manager+)' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async removeMember(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -328,7 +341,7 @@ export class ChannelController {
 
   @Post(':id/read')
   @ApiOperation({ summary: 'Mark channel as read' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async markRead(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -346,7 +359,7 @@ export class ChannelController {
 
   @Get(':id/pinned')
   @ApiOperation({ summary: 'Get pinned messages in channel' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommCollectionResponseDto })
   async pinned(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -365,7 +378,7 @@ export class ChannelController {
   @Put(':id/mute')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mute or unmute a channel for the current user' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async mute(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -388,7 +401,7 @@ export class ChannelController {
 
   @Get('dm/:targetUserId')
   @ApiOperation({ summary: 'Get or create a DM channel with another user' })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
   async getDm(
     @CurrentUser() user: IAuthUser,
     @Param('targetUserId') targetUserId: string,
