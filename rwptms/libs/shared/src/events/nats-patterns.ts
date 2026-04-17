@@ -259,6 +259,7 @@ export const NATS_PATTERNS = {
     GET_EXPORT_STATUS: 'report.get_export_status',
     GET_EXPORT_DOWNLOAD_URL: 'report.get_export_download_url',
     LIST_ALERTS: 'report.list_alerts',
+    LIST_THRESHOLDS: 'report.list_thresholds',
     CREATE_THRESHOLD: 'report.create_threshold',
     UPDATE_THRESHOLD: 'report.update_threshold',
     DELETE_THRESHOLD: 'report.delete_threshold',

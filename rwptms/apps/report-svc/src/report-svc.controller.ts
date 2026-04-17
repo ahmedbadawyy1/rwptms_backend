@@ -570,8 +570,8 @@ export class ReportSvcController {
       userId: string;
       orgId: string;
       id?: string;
-      teamId?: string;
-      targetUserId?: string;
+      teamId?: string | null;
+      targetUserId?: string | null;
       period?: 'day' | 'week';
       expectedStoryPoints?: number;
       expectedTasks?: number;
@@ -586,17 +586,29 @@ export class ReportSvcController {
         })
       : null;
     const rec = existing ?? this.targetRepo.create({ organizationId: payload.orgId });
-    rec.userId = payload.targetUserId ?? rec.userId ?? null;
-    rec.teamId = payload.teamId ?? rec.teamId ?? null;
+    if (payload.targetUserId !== undefined) {
+      rec.userId = payload.targetUserId ?? null;
+    }
+    if (payload.teamId !== undefined) {
+      rec.teamId = payload.teamId ?? null;
+    }
     rec.period = payload.period ?? rec.period ?? 'day';
-    rec.expectedStoryPoints =
-      payload.expectedStoryPoints != null
-        ? String(payload.expectedStoryPoints)
-        : rec.expectedStoryPoints ?? null;
-    rec.expectedTasks =
-      payload.expectedTasks != null ? payload.expectedTasks : rec.expectedTasks ?? null;
-    rec.effectiveFrom = payload.effectiveFrom ?? rec.effectiveFrom ?? null;
-    rec.effectiveTo = payload.effectiveTo ?? rec.effectiveTo ?? null;
+    if (payload.expectedStoryPoints !== undefined) {
+      rec.expectedStoryPoints =
+        payload.expectedStoryPoints != null
+          ? String(payload.expectedStoryPoints)
+          : null;
+    }
+    if (payload.expectedTasks !== undefined) {
+      rec.expectedTasks =
+        payload.expectedTasks != null ? payload.expectedTasks : null;
+    }
+    if (payload.effectiveFrom !== undefined) {
+      rec.effectiveFrom = payload.effectiveFrom ?? null;
+    }
+    if (payload.effectiveTo !== undefined) {
+      rec.effectiveTo = payload.effectiveTo ?? null;
+    }
     if (payload.isActive != null) rec.isActive = payload.isActive;
     return this.targetRepo.save(rec);
   }
@@ -1209,12 +1221,15 @@ export class ReportSvcController {
     payload: {
       userId: string;
       orgId: string;
-      page?: number;
-      limit?: number;
+      page?: number | string;
+      limit?: number | string;
     },
   ) {
-    const page = Math.max(1, payload.page ?? 1);
-    const limit = Math.min(100, Math.max(1, payload.limit ?? 20));
+    const page = Math.max(1, Number(payload.page) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number(payload.limit) || 20),
+    );
     const [data, total] = await this.alertRepo.findAndCount({
       where: { organizationId: payload.orgId },
       order: { triggeredAt: 'DESC' },
@@ -1224,6 +1239,38 @@ export class ReportSvcController {
     return {
       data,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.LIST_THRESHOLDS)
+  async listThresholds(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      page?: number | string;
+      limit?: number | string;
+    },
+  ) {
+    const page = Math.max(1, Number(payload.page) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number(payload.limit) || 20),
+    );
+    const [data, total] = await this.thresholdRepo.findAndCount({
+      where: { organizationId: payload.orgId },
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
     };
   }
 

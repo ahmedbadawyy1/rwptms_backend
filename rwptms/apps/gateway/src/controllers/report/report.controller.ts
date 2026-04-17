@@ -16,11 +16,13 @@ import {
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
+  ApiBody,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -36,8 +38,11 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 import {
   ReportCollectionResponseDto,
   ReportPaginatedResponseDto,
+  ReportPaginationQueryDto,
   ReportQueryDto,
   ReportSuccessResponseDto,
+  UpsertProductivityTargetDto,
+  buildUpsertTargetNatsPayload,
 } from './dto';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
@@ -375,28 +380,36 @@ export class ReportController {
   @Post('targets')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
-  @ApiOperation({ summary: 'Create or update productivity target' })
+  @ApiOperation({
+    summary: 'Create or update productivity target',
+    description:
+      'Accepts legacy fields (`expectedStoryPoints`, `expectedTasks`, `teamId`, `targetUserId`) or portal fields (`metric`, `value`, `scope`, `effectiveFrom`). Metrics containing "task" map `value` to expected tasks; otherwise to story points.',
+  })
+  @ApiBody({ type: UpsertProductivityTargetDto })
   async upsertTarget(
     @CurrentUser() user: IAuthUser,
-    @Body()
-    body: {
-      id?: string;
-      teamId?: string;
-      targetUserId?: string;
-      period?: 'day' | 'week';
-      expectedStoryPoints?: number;
-      expectedTasks?: number;
-      effectiveFrom?: string;
-      effectiveTo?: string;
-      isActive?: boolean;
-    },
+    @Body() body: UpsertProductivityTargetDto,
     @Req() req: { requestId?: string },
   ) {
+    if (body.scope === 'team' && !body.teamId?.trim()) {
+      throw new BadRequestException(
+        'teamId is required when scope is "team"',
+      );
+    }
+    if (
+      body.scope === 'user' &&
+      !(body.targetUserId?.trim() || body.userId?.trim())
+    ) {
+      throw new BadRequestException(
+        'userId or targetUserId is required when scope is "user"',
+      );
+    }
+    const mapped = buildUpsertTargetNatsPayload(body);
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.UPSERT_TARGET, {
         userId: user.userId,
         orgId: user.orgId,
-        ...body,
+        ...mapped,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -590,17 +603,47 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List alerts' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
   @ApiResponse({ status: 200, description: 'Paginated alerts', type: ReportPaginatedResponseDto })
   async listAlerts(
     @CurrentUser() user: IAuthUser,
-    @Query() query: { page?: number; limit?: number },
+    @Query() query: ReportPaginationQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.LIST_ALERTS, {
         userId: user.userId,
         orgId: user.orgId,
-        ...query,
+        page: query.page,
+        limit: query.limit,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('thresholds')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'List KPI thresholds' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated thresholds',
+    type: ReportPaginatedResponseDto,
+  })
+  async listThresholds(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportPaginationQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.LIST_THRESHOLDS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        page: query.page,
+        limit: query.limit,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
