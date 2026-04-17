@@ -288,3 +288,11 @@ Then continue others:
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm \
   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc \
   migrations pnpm schema:sync:all
+
+
+
+
+
+git pull
+docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache gateway
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate gateway  

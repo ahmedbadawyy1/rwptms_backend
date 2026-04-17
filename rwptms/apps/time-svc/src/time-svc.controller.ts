@@ -2138,6 +2138,40 @@ export class TimeSvcController {
       : null;
   }
 
+  @MessagePattern(NATS_PATTERNS.TIME.GET_ACTIVE_CHECKINS)
+  async getActiveCheckins(
+    @Payload() payload: { orgId: string; userId?: string; authRole?: string },
+  ) {
+    if (!this.canOverridePolicy(payload.authRole)) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only managers/admins can list active check-ins',
+      });
+    }
+    const sessions = await this.sessionRepo.find({
+      where: {
+        organizationId: payload.orgId,
+        status: In(['active', 'on_break']),
+        checkedOutAt: IsNull(),
+      },
+      order: { checkedInAt: 'DESC' },
+    });
+    return sessions.map((session) => ({
+      workSessionId: session.id,
+      userId: session.userId,
+      organizationId: session.organizationId,
+      status: session.status,
+      checkedInAt: session.checkedInAt,
+      shiftId: session.shiftId,
+      shiftName: session.shiftName,
+      checkInLat:
+        session.checkInLat != null ? Number.parseFloat(session.checkInLat) : null,
+      checkInLng:
+        session.checkInLng != null ? Number.parseFloat(session.checkInLng) : null,
+      locationValidationStatus: session.locationValidationStatus,
+    }));
+  }
+
   @MessagePattern(NATS_PATTERNS.TIME.GET_SESSIONS)
   async getSessions(
     @Payload()

@@ -15,6 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBody,
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiExtraModels,
@@ -49,6 +50,7 @@ import {
   ReconcileOfflineSessionDto,
   ReviewAttendanceDisputeDto,
   StartBreakDto,
+  TimeActiveCheckinsResponseDto,
   TimeCollectionResponseDto,
   TimePaginatedResponseDto,
   UpdateWorkModePolicyDto,
@@ -65,6 +67,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 @ApiExtraModels(
   TimeSuccessResponseDto,
   TimeCollectionResponseDto,
+  TimeActiveCheckinsResponseDto,
   TimePaginatedResponseDto,
 )
 @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
@@ -146,6 +149,7 @@ export class TimeController {
 
   @Post('checkin')
   @ApiOperation({ summary: 'Check in (start work session)' })
+  @ApiBody({ type: CheckinDto, required: false })
   @ApiResponse({ status: 200, description: 'Session started', type: TimeSuccessResponseDto })
   async checkin(
     @CurrentUser() user: IAuthUser,
@@ -177,6 +181,7 @@ export class TimeController {
 
   @Post('checkout')
   @ApiOperation({ summary: 'Check out (end work session)' })
+  @ApiBody({ type: CheckoutDto, required: false })
   @ApiResponse({ status: 200, description: 'Session ended', type: TimeSuccessResponseDto })
   async checkout(
     @CurrentUser() user: IAuthUser,
@@ -249,6 +254,31 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('active-checkins')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'List currently checked-in users with latest check-in location',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Active check-in collection',
+    type: TimeActiveCheckinsResponseDto,
+  })
+  async getActiveCheckins(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.GET_ACTIVE_CHECKINS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('shifts')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -276,6 +306,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create shift' })
+  @ApiBody({ type: CreateShiftDto })
   @ApiResponse({ status: 201, description: 'Shift created', type: TimeSuccessResponseDto })
   async createShift(
     @CurrentUser() user: IAuthUser,
@@ -297,6 +328,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update shift' })
+  @ApiBody({ type: UpdateShiftDto })
   @ApiResponse({ status: 200, description: 'Shift updated', type: TimeSuccessResponseDto })
   async updateShift(
     @CurrentUser() user: IAuthUser,
@@ -368,6 +400,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create shift assignment' })
+  @ApiBody({ type: CreateShiftAssignmentDto })
   @ApiResponse({ status: 201, description: 'Shift assignment created', type: TimeSuccessResponseDto })
   async createShiftAssignment(
     @CurrentUser() user: IAuthUser,
@@ -437,6 +470,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create location policy' })
+  @ApiBody({ type: CreateLocationPolicyDto })
   @ApiResponse({ status: 201, description: 'Location policy created', type: TimeSuccessResponseDto })
   async createLocationPolicy(
     @CurrentUser() user: IAuthUser,
@@ -458,6 +492,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update location policy' })
+  @ApiBody({ type: UpdateLocationPolicyDto })
   @ApiResponse({ status: 200, description: 'Location policy updated', type: TimeSuccessResponseDto })
   async updateLocationPolicy(
     @CurrentUser() user: IAuthUser,
@@ -527,6 +562,7 @@ export class TimeController {
 
   @Post('leave-requests')
   @ApiOperation({ summary: 'Create leave request' })
+  @ApiBody({ type: CreateLeaveRequestDto })
   @ApiResponse({ status: 201, description: 'Leave request created', type: TimeSuccessResponseDto })
   async createLeaveRequest(
     @CurrentUser() user: IAuthUser,
@@ -548,6 +584,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Approve or update leave request' })
+  @ApiBody({ type: UpdateLeaveRequestDto })
   @ApiResponse({ status: 200, description: 'Leave request updated', type: TimeSuccessResponseDto })
   async updateLeaveRequest(
     @CurrentUser() user: IAuthUser,
@@ -617,6 +654,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create holiday' })
+  @ApiBody({ type: CreateHolidayDto })
   @ApiResponse({ status: 201, description: 'Holiday created', type: TimeSuccessResponseDto })
   async createHoliday(
     @CurrentUser() user: IAuthUser,
@@ -638,6 +676,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update holiday' })
+  @ApiBody({ type: UpdateHolidayDto })
   @ApiResponse({ status: 200, description: 'Holiday updated', type: TimeSuccessResponseDto })
   async updateHoliday(
     @CurrentUser() user: IAuthUser,
@@ -709,6 +748,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create work mode policy' })
+  @ApiBody({ type: CreateWorkModePolicyDto })
   @ApiResponse({ status: 201, description: 'Work mode policy created', type: TimeSuccessResponseDto })
   async createWorkModePolicy(
     @CurrentUser() user: IAuthUser,
@@ -730,6 +770,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update work mode policy' })
+  @ApiBody({ type: UpdateWorkModePolicyDto })
   @ApiResponse({ status: 200, description: 'Work mode policy updated', type: TimeSuccessResponseDto })
   async updateWorkModePolicy(
     @CurrentUser() user: IAuthUser,
@@ -799,6 +840,7 @@ export class TimeController {
 
   @Post('disputes')
   @ApiOperation({ summary: 'Create attendance dispute' })
+  @ApiBody({ type: CreateAttendanceDisputeDto })
   @ApiResponse({ status: 201, description: 'Attendance dispute created', type: TimeSuccessResponseDto })
   async createAttendanceDispute(
     @CurrentUser() user: IAuthUser,
@@ -820,6 +862,7 @@ export class TimeController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Review attendance dispute' })
+  @ApiBody({ type: ReviewAttendanceDisputeDto })
   @ApiResponse({ status: 200, description: 'Attendance dispute reviewed', type: TimeSuccessResponseDto })
   async reviewAttendanceDispute(
     @CurrentUser() user: IAuthUser,
@@ -860,6 +903,7 @@ export class TimeController {
 
   @Post('reconcile/offline')
   @ApiOperation({ summary: 'Reconcile offline agent session data' })
+  @ApiBody({ type: ReconcileOfflineSessionDto })
   @ApiResponse({ status: 200, description: 'Offline sessions reconciled', type: TimeSuccessResponseDto })
   async reconcileOfflineSession(
     @CurrentUser() user: IAuthUser,
@@ -902,6 +946,7 @@ export class TimeController {
 
   @Post('break/start')
   @ApiOperation({ summary: 'Start break' })
+  @ApiBody({ type: StartBreakDto })
   @ApiResponse({ status: 200, description: 'Break started', type: TimeSuccessResponseDto })
   async breakStart(
     @CurrentUser() user: IAuthUser,
@@ -936,6 +981,14 @@ export class TimeController {
 
   @Post('task/:taskId/start')
   @ApiOperation({ summary: 'Start task timer (taskId in path)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        notes: { type: 'string', example: 'Continue backend API work' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer started', type: TimeSuccessResponseDto })
   async startTaskTimerByPath(
     @CurrentUser() user: IAuthUser,
@@ -948,6 +1001,16 @@ export class TimeController {
 
   @Post('task-timer/start')
   @ApiOperation({ summary: 'Start task timer (taskId in body)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['taskId'],
+      properties: {
+        taskId: { type: 'string', example: 'task-uuid' },
+        notes: { type: 'string', example: 'Continue backend API work' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer started', type: TimeSuccessResponseDto })
   async startTaskTimerByBody(
     @CurrentUser() user: IAuthUser,
@@ -999,6 +1062,15 @@ export class TimeController {
 
   @Post('task-timer/pause')
   @ApiOperation({ summary: 'Pause task timer (taskId in body)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['taskId'],
+      properties: {
+        taskId: { type: 'string', example: 'task-uuid' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer paused', type: TimeSuccessResponseDto })
   async pauseTaskTimerByBody(
     @CurrentUser() user: IAuthUser,
@@ -1048,6 +1120,15 @@ export class TimeController {
 
   @Post('task-timer/resume')
   @ApiOperation({ summary: 'Resume task timer (taskId in body)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['taskId'],
+      properties: {
+        taskId: { type: 'string', example: 'task-uuid' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer resumed', type: TimeSuccessResponseDto })
   async resumeTaskTimerByBody(
     @CurrentUser() user: IAuthUser,
@@ -1086,6 +1167,14 @@ export class TimeController {
 
   @Post('task/:taskId/stop')
   @ApiOperation({ summary: 'Stop task timer (taskId in path)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        notes: { type: 'string', example: 'Finishing task update' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer stopped', type: TimeSuccessResponseDto })
   async stopTaskTimerByPath(
     @CurrentUser() user: IAuthUser,
@@ -1098,6 +1187,15 @@ export class TimeController {
 
   @Post('task-timer/stop')
   @ApiOperation({ summary: 'Stop task timer (taskId in body)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', example: 'task-uuid' },
+        notes: { type: 'string', example: 'Finishing task update' },
+      },
+    },
+  })
   @ApiResponse({ status: 200, description: 'Timer stopped', type: TimeSuccessResponseDto })
   async stopTaskTimerByBody(
     @CurrentUser() user: IAuthUser,
@@ -1215,6 +1313,7 @@ export class TimeController {
 
   @Post('session/correct')
   @ApiOperation({ summary: 'Correct session (manager)' })
+  @ApiBody({ type: CorrectSessionDto })
   @ApiResponse({ status: 200, description: 'Corrected', type: TimeSuccessResponseDto })
   async correctSession(
     @CurrentUser() user: IAuthUser,

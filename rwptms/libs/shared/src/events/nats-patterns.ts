@@ -194,6 +194,7 @@ export const NATS_PATTERNS = {
     GET_TIMELINE: 'time.get_timeline',
     GET_SESSIONS: 'time.get_sessions',
     GET_ACTIVE_WORK_SESSION_TODAY: 'time.get_active_work_session_today',
+    GET_ACTIVE_CHECKINS: 'time.get_active_checkins',
     SUMMARY_TODAY: 'time.summary_today',
     /** Same productivity math as today summary, for one calendar `date` (YYYY-MM-DD) in user timezone. */
     SUMMARY_FOR_DATE: 'time.summary_for_date',
