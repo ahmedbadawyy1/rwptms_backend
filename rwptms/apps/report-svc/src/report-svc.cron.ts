@@ -26,7 +26,6 @@ export class ReportSvcCron {
     private readonly projectReports: ProjectReportsService,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
-    @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {
     const resolvedS3 = resolveS3Config(this.config);
@@ -49,44 +48,42 @@ export class ReportSvcCron {
     let orgs: { id: string }[] = [];
     try {
       const res = await firstValueFrom(
-        this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_ORGS, {}).pipe(
-          timeout(8000),
-          catchError(() => of({ data: [] })),
-        ),
+        this.userClient
+          .send(NATS_PATTERNS.USER.LIST_ORGS, { page: 1, limit: 500 })
+          .pipe(
+            timeout(8000),
+            catchError(() => of({ data: [] as { id: string }[] })),
+          ),
       );
       orgs = (res as { data?: { id: string }[] }).data ?? [];
     } catch {
       return;
     }
     for (const org of orgs) {
-      let users: { id: string }[] = [];
+      let userIds: string[] = [];
       try {
-        const uRes = await firstValueFrom(
+        const idRes = await firstValueFrom(
           this.userClient
-            .send(NATS_PATTERNS.USER.LIST_USERS, {
-              userId: org.id,
-              orgId: org.id,
-              limit: 500,
-            })
+            .send(NATS_PATTERNS.USER.LIST_ORG_MEMBER_IDS, { orgId: org.id })
             .pipe(
-              timeout(5000),
-              catchError(() => of({ data: [] })),
+              timeout(8000),
+              catchError(() => of({ userIds: [] as string[] })),
             ),
         );
-        users = (uRes as { data?: { id: string }[] }).data ?? [];
+        userIds = (idRes as { userIds?: string[] }).userIds ?? [];
       } catch {
         continue;
       }
-      for (const u of users) {
+      for (const uid of userIds) {
         try {
           const report = await this.reportGenerator.generateDailyReport(
-            u.id,
+            uid,
             org.id,
             dateStr,
           );
-          await this.kpiEvaluator.evaluateKpiThresholds(u.id, org.id, report);
+          await this.kpiEvaluator.evaluateKpiThresholds(uid, org.id, report);
           this.eventClient.emit('report.daily_summary_ready', {
-            userId: u.id,
+            userId: uid,
             orgId: org.id,
             reportDate: dateStr,
             productivityScore:
@@ -111,10 +108,12 @@ export class ReportSvcCron {
     let orgs: { id: string }[] = [];
     try {
       const res = await firstValueFrom(
-        this.adminClient.send(NATS_PATTERNS.ADMIN.LIST_ORGS, {}).pipe(
-          timeout(8000),
-          catchError(() => of({ data: [] })),
-        ),
+        this.userClient
+          .send(NATS_PATTERNS.USER.LIST_ORGS, { page: 1, limit: 500 })
+          .pipe(
+            timeout(8000),
+            catchError(() => of({ data: [] as { id: string }[] })),
+          ),
       );
       orgs = (res as { data?: { id: string }[] }).data ?? [];
     } catch {

@@ -11,7 +11,8 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import type Redis from 'ioredis';
 import { ConfigService } from '@nestjs/config';
-import { S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   NATS_PATTERNS,
   lastNDaysIsoDatesInTimezone,
@@ -30,6 +31,7 @@ import {
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ReportExportProcessor } from './services/report-export.processor';
+import { ProductivityExportDataService } from './services/productivity-export-data.service';
 import { ProjectReportsService } from './services/project-reports.service';
 type ReportQuery = {
   userId: string;
@@ -38,6 +40,8 @@ type ReportQuery = {
   endDate?: string;
   targetUserId?: string;
   teamId?: string;
+  /** JWT role for export scope checks */
+  authRole?: string;
   period?: string;
   page?: number;
   limit?: number;
@@ -48,8 +52,6 @@ type ReportQuery = {
 export class ReportSvcController {
   private s3: S3Client | null = null;
   private s3Bucket = 'rwptms-reports';
-  private s3Endpoint: string | null = null;
-  private s3ForcePathStyle = false;
 
   constructor(
     @InjectRepository(ProductivityReport)
@@ -73,6 +75,7 @@ export class ReportSvcController {
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('REDIS') private readonly redis: Redis,
     private readonly exportProcessor: ReportExportProcessor,
+    private readonly productivityExportData: ProductivityExportDataService,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     private readonly projectReports: ProjectReportsService,
     private readonly config: ConfigService,
@@ -81,8 +84,6 @@ export class ReportSvcController {
   onModuleInit() {
     const resolved = resolveS3Config(this.config, 'rwptms-reports');
     this.s3Bucket = resolved.bucket;
-    this.s3Endpoint = resolved.endpoint ?? null;
-    this.s3ForcePathStyle = resolved.forcePathStyle;
     this.s3 = new S3Client(resolved.clientConfig);
   }
 
@@ -1126,6 +1127,9 @@ export class ReportSvcController {
       format?: string;
       startDate?: string;
       endDate?: string;
+      authRole?: string;
+      targetUserId?: string;
+      teamId?: string;
     },
   ) {
     const format =
@@ -1141,6 +1145,9 @@ export class ReportSvcController {
           startDate: payload.startDate,
           endDate: payload.endDate,
           orgId: payload.orgId,
+          authRole: payload.authRole,
+          targetUserId: payload.targetUserId,
+          teamId: payload.teamId,
         },
         status: 'pending',
       }),
@@ -1153,6 +1160,20 @@ export class ReportSvcController {
       parameters: rec.parameters,
     });
     return { exportId: rec.id };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_PRODUCTIVITY_EXPORT_DATA)
+  async getProductivityExportData(@Payload() payload: ReportQuery) {
+    const { start, end } = this.resolveReportRange(payload);
+    return this.productivityExportData.loadBundle({
+      callerUserId: payload.userId,
+      orgId: payload.orgId,
+      startDate: start,
+      endDate: end,
+      authRole: payload.authRole,
+      targetUserId: payload.targetUserId,
+      teamId: payload.teamId,
+    });
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_EXPORT_STATUS)
@@ -1193,25 +1214,29 @@ export class ReportSvcController {
         message: 'Export is not ready for download yet',
       });
     }
-    if (!this.s3Endpoint) {
+    if (!this.s3) {
       throw new RpcException({
         code: 'SERVICE_UNAVAILABLE',
-        message: 'Storage endpoint unavailable',
+        message: 'Storage client unavailable',
       });
     }
-    const endpoint = this.s3Endpoint.replace(/\/+$/, '');
-    const encodedKey = rec.filePath
-      .split('/')
-      .map((seg) => encodeURIComponent(seg))
-      .join('/');
-    const downloadUrl = this.s3ForcePathStyle
-      ? `${endpoint}/${encodeURIComponent(this.s3Bucket)}/${encodedKey}`
-      : `${endpoint}/${encodedKey}`;
+    const expiresInSec = 24 * 3600;
+    const getObject = new GetObjectCommand({
+      Bucket: this.s3Bucket,
+      Key: rec.filePath,
+    });
+    const downloadUrl = await (
+      getSignedUrl as unknown as (
+        client: S3Client,
+        command: typeof getObject,
+        opts: { expiresIn: number },
+      ) => Promise<string>
+    )(this.s3, getObject, { expiresIn: expiresInSec });
     return {
       exportId: rec.id,
       format: rec.format,
       downloadUrl,
-      expiresInSec: 24 * 3600,
+      expiresInSec,
     };
   }
 

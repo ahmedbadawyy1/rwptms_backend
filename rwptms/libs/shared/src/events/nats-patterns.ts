@@ -48,6 +48,10 @@ export const NATS_PATTERNS = {
     ADD_TEAM_MEMBER: 'user.add_team_member',
     REMOVE_TEAM_MEMBER: 'user.remove_team_member',
     LIST_ORGS: 'user.list_orgs',
+    /** Internal: active user ids in org (cron/report-svc; no end-user JWT). */
+    LIST_ORG_MEMBER_IDS: 'user.list_org_member_ids',
+    /** Map user ids to display name + email (caller must be in org). */
+    RESOLVE_MEMBER_DISPLAY: 'user.resolve_member_display',
     LIST_USER_TEAM_IDS: 'user.list_user_team_ids',
     UPDATE_ORG_PLAN: 'user.update_org_plan',
     PLATFORM_STATS: 'user.platform_stats',
@@ -258,6 +262,8 @@ export const NATS_PATTERNS = {
     QUEUE_EXPORT: 'report.queue_export',
     GET_EXPORT_STATUS: 'report.get_export_status',
     GET_EXPORT_DOWNLOAD_URL: 'report.get_export_download_url',
+    /** Same rows as productivity CSV/PDF export, with resolved names (JSON for UI). */
+    GET_PRODUCTIVITY_EXPORT_DATA: 'report.get_productivity_export_data',
     LIST_ALERTS: 'report.list_alerts',
     LIST_THRESHOLDS: 'report.list_thresholds',
     CREATE_THRESHOLD: 'report.create_threshold',

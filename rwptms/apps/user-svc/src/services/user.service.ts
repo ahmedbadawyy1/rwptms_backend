@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { User } from '../entities/user.entity';
 import { Organization } from '../entities/organization.entity';
@@ -75,6 +75,18 @@ export class UserService {
     return rows.map((r) => r.id).filter((id) => id !== excludeUserId);
   }
 
+  /** All active user ids in org (internal jobs: report cron, exports). */
+  async listActiveUserIdsInOrg(orgId: string): Promise<string[]> {
+    const rows = await this.userRepo.find({
+      where: {
+        organizationId: orgId,
+        status: UserStatus.ACTIVE,
+      },
+      select: ['id'],
+    });
+    return rows.map((r) => r.id);
+  }
+
   async assertSameOrg(userId: string, orgId: string): Promise<void> {
     const user = await this.userRepo.findOne({
       where: { id: userId, organizationId: orgId },
@@ -128,7 +140,7 @@ export class UserService {
     }
 
     const [data, total] = await qb
-      .orderBy('user.created_at', 'DESC')
+      .orderBy('user.createdAt', 'DESC')
       .skip(skip)
       .take(limit)
       .getManyAndCount();
@@ -172,8 +184,8 @@ export class UserService {
       );
     }
     qb
-      .orderBy('user.first_name', 'ASC')
-      .addOrderBy('user.last_name', 'ASC')
+      .orderBy('user.firstName', 'ASC')
+      .addOrderBy('user.lastName', 'ASC')
       .take(limit);
     const rows = await qb.getMany();
     return rows.map((u) => ({
@@ -182,6 +194,30 @@ export class UserService {
       lastName: u.lastName,
       email: u.email,
     }));
+  }
+
+  /** First + last name when present; otherwise email; used by report exports. */
+  async resolveMemberDisplay(
+    orgId: string,
+    ids: string[],
+  ): Promise<Record<string, { displayName: string; email: string | null }>> {
+    if (ids.length === 0) return {};
+    const uniq = [...new Set(ids)];
+    const rows = await this.userRepo.find({
+      where: { organizationId: orgId, id: In(uniq) },
+      select: ['id', 'firstName', 'lastName', 'email'],
+    });
+    const out: Record<string, { displayName: string; email: string | null }> =
+      {};
+    for (const u of rows) {
+      const fn = (u.firstName ?? '').trim();
+      const ln = (u.lastName ?? '').trim();
+      const combined = [fn, ln].filter(Boolean).join(' ').trim();
+      const displayName =
+        combined.length > 0 ? combined : (u.email ?? u.id);
+      out[u.id] = { displayName, email: u.email };
+    }
+    return out;
   }
 
   async getUser(id: string, requestOrgId: string): Promise<User> {

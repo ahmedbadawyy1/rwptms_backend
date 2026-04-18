@@ -70,6 +70,7 @@ import {
   TeamsListResponseDto,
   UsersListResponseDto,
 } from './dto';
+import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { AvatarStorageService } from './avatar-storage.service';
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47];
@@ -481,22 +482,15 @@ export class UserController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({
-    summary: 'List users in the organization (admins/managers)',
+    summary: 'List org users (and team members when teamId is set)',
     description:
-      'Returns a paginated list of users in the current organization, with optional search and filters (role, status, teamId).',
+      'Returns a paginated list of users in the current organization. **Pass query `teamId`** to return only members of that team (team roster). Other optional filters: `search`, `role`, `status`, plus `page` and `limit`.',
   })
   @ApiOkResponse({ type: UserPaginatedResponseDto })
   @ApiForbiddenResponse({ type: ApiErrorResponseDto })
   async listUsers(
     @CurrentUser() user: IAuthUser,
-    @Query()
-    query: PaginationDto & {
-      search?: string;
-      role?: string;
-      status?: string;
-      /** Filter to members of this team (user-svc joins `team_members`). */
-      teamId?: string;
-    },
+    @Query() query: ListUsersQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(

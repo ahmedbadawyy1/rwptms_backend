@@ -286,6 +286,30 @@ export class UserSvcController {
     return this.orgRepo.save(org);
   }
 
+  /** Internal (report-svc cron, jobs): list active user ids — no caller userId check. */
+  @MessagePattern(NATS_PATTERNS.USER.LIST_ORG_MEMBER_IDS)
+  async listOrgMemberIds(@Payload() payload: { orgId: string }) {
+    const orgId = payload?.orgId?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    const userIds = await this.userService.listActiveUserIdsInOrg(orgId);
+    return { userIds };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.RESOLVE_MEMBER_DISPLAY)
+  async resolveMemberDisplay(
+    @Payload()
+    payload: { userId: string; orgId: string; memberIds: string[] },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const ids = Array.isArray(payload.memberIds) ? payload.memberIds : [];
+    return this.userService.resolveMemberDisplay(payload.orgId, ids);
+  }
+
   @MessagePattern(NATS_PATTERNS.USER.GET_ORG_STATS)
   async getOrgStats(@Payload() payload: { userId: string; orgId: string }) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);

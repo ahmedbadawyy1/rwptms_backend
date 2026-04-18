@@ -388,6 +388,60 @@ export interface ReportExportQueuedResponse {
   status?: string;
 }
 
+/** GET /v1/reports/export-data — Taskio productivity table + exports (see docs/FRONTEND_REPORTS_PAGE.md) */
+export interface TaskioProductivityExportRow {
+  reportDate: string;
+  userId: string;
+  displayName: string;
+  email: string | null;
+  attendanceStatus: string | null;
+  policyAdjustedProductivityScore: string | null;
+  rawProductivityScore: string | null;
+  productivityPct: string | null;
+  tasksCompleted: number | null;
+  tasksStarted: number | null;
+  tasksOverdue: number | null;
+  totalWorkSecs: number | null;
+  totalWorkHours: string;
+  activeSecs: number | null;
+  activeHours: string;
+  idleSecs: number | null;
+  idleHours: string;
+  focusSecs: number | null;
+  focusHours: string;
+  netOvertimeSecs: number | null;
+  netOvertimeHours: string;
+  isLate: boolean;
+  isHoliday: boolean;
+  isOnLeave: boolean;
+  efficiencyPct: string | null;
+  productiveAppPct: string | null;
+  topApp: string | null;
+  storyPointsCompleted: string | null;
+  scoreConfidence: string | null;
+  fairnessFlags: unknown;
+  requiresHumanReview: boolean;
+}
+
+export interface TaskioProductivityExportData {
+  brand: 'taskio';
+  organizationId: string;
+  period: { startDate: string; endDate: string };
+  generatedAtUtc: string;
+  scope: {
+    mode: 'organization' | 'team' | 'employee';
+    teamId: string | null;
+    employeeUserId: string | null;
+  };
+  summary: {
+    totalDailyRows: number;
+    uniqueEmployees: number;
+    averagePolicyScorePct: number | null;
+    notes: string[];
+  };
+  rows: TaskioProductivityExportRow[];
+}
+
 // --- Admin / monitoring policy (screenshots) ---
 /** GET /v1/admin/policy, GET /v1/monitoring/policy/me */
 export interface MonitoringPolicy {

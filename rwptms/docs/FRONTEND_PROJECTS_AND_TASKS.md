@@ -62,6 +62,183 @@ This document describes **gateway** (`/v1`) contracts: **requests**, **responses
 
 ---
 
+## 0. Admin Project Detail Page API map (what to call, by role)
+
+This section matches `AdminProjectDetailPage` usage and adds role-aware guidance so frontend can decide what to show for `org_admin` / `manager` vs `employee`.
+
+### 0.1 Core page data
+
+| UI block | API | Admin/Manager | Employee | Frontend handling |
+|---|---|---|---|---|
+| Project header / overview | `GET /projects/:projectId` | ✅ | ✅ (if member/allowed) | Load first; if `403`, show "no access". |
+| Kanban board data | `GET /projects/:projectId/kanban` | ✅ | ✅ | Primary source for columns + board cards. |
+| Fallback task feed | `GET /tasks?projectId=...` | ✅ | ✅ | Use only if kanban payload is partial in UI logic. |
+| Sprints list | `GET /projects/:projectId/sprints` | ✅ | ✅ | Required for sprint tabs, filters, create-task sprint select. |
+| Project members | `GET /projects/:projectId/members` | ✅ | ✅ | Populate member chips/avatars on details page. |
+| Project board settings view | `GET /projects/:projectId/board` | ✅ | ✅ | Read-only view allowed; write requires elevated role. |
+
+### 0.2 Member management and user picker
+
+| Action | API | Admin/Manager | Employee | Notes |
+|---|---|---|---|---|
+| Open user picker | `GET /users?page=&limit=&search=` | ✅ | ❌ | Gateway role-guarded (`org_admin`, `manager`). |
+| Read one user | `GET /users/:userId` | ✅ | ✅ | Useful for rendering chips if only ids are available. |
+| Add project member | `POST /projects/:projectId/members` | ✅ | ❌ | Body: `{ "userId": "<uuid>", "role"?: "member" }`. |
+| Remove project member | `DELETE /projects/:projectId/members/:memberUserId` | ✅ | ❌ | No body. |
+
+### 0.3 Board edits, backlog, sprints, archived
+
+| Domain | API | Admin/Manager | Employee | Notes |
+|---|---|---|---|---|
+| Add/update/delete/reorder columns | `POST/PATCH/DELETE /projects/:id/columns...`, `PATCH /projects/:id/columns/reorder` | ✅ | ❌ | Hide column settings for employees. |
+| Create task | `POST /tasks` | ✅ | ✅ (capability-based in service) | Include `projectId`, optional `columnId`, optional `sprintId`. |
+| Reorder/move task | `PATCH /tasks/:taskId/reorder` | ✅ | ✅ (capability-based) | Body from `ReorderTaskDto`. |
+| Update task fields / assignee | `PATCH /tasks/:taskId` (or `PATCH /tasks/:taskId/update`) | ✅ | ✅ (capability-based) | Same DTO; use alias if client/proxy path issues. |
+| Backlog/task list/filter | `GET /tasks?...` | ✅ | ✅ | Use query filters (`projectId`, `sprintId`, etc.). |
+| Archived task list | `GET /tasks/archived?projectId=...` | ✅ | ✅ | Separate tab/view recommended. |
+| Archive/unarchive task | `POST /tasks/:id/archive`, `POST /tasks/:id/unarchive` | ✅ | ⚠️ usually ❌ | Gateway enforces manager/org_admin/super_admin. |
+| Board settings save | `PUT /projects/:projectId/board` | ✅ | ❌ | Keep employee as read-only board settings. |
+| Sprint create/start/complete | `POST /projects/:id/sprints`, `POST /projects/sprints/:id/start`, `POST /projects/sprints/:id/complete` | ✅ | ❌ | Manager/admin only. |
+
+### 0.4 Task detail side panel APIs
+
+When task details open, the page may call:
+
+- `GET /tasks/:id`
+- `PATCH /tasks/:id` and `PATCH /tasks/:id/status`
+- `POST/PUT/PATCH/DELETE /tasks/:id/comments...`
+- `POST/GET/DELETE /tasks/:id/attachments...`
+- `GET /tasks/:id/history`, `GET /tasks/:id/activity`
+- `POST/DELETE /tasks/:id/dependencies...`
+- `POST /tasks/:id/archive`, `POST /tasks/:id/unarchive` (role-gated)
+
+### 0.5 Task timer APIs used from project page
+
+For task cards or task panel timer controls:
+
+- `POST /time/task/:taskId/start`
+- `POST /time/task/:taskId/pause`
+- `POST /time/task/:taskId/resume`
+- `POST /time/task/:taskId/stop`
+
+These are authenticated user actions and are typically available to both admin/manager and employee users who can access the task.
+
+### 0.6 Practical frontend orchestration (React Query-friendly)
+
+Use these query groups and invalidations to keep the page consistent:
+
+- **Core keys:** `project`, `projectMembers`, `projectKanban`, `projectSprints`, `projectBoard`, `projectTasks`, `projectArchivedTasks`.
+- **After member add/remove:** invalidate `projectMembers`, and optionally `project` if counts are shown.
+- **After column mutations:** invalidate `projectKanban` and `projectBoard`.
+- **After task create/update/reorder/status:** invalidate `projectKanban`, `projectTasks`, and affected `taskDetail`.
+- **After sprint lifecycle actions:** invalidate `projectSprints`, `projectTasks`, `projectKanban`, `sprintStats`.
+- **After archive/unarchive task:** invalidate both `projectTasks` and `projectArchivedTasks`.
+
+### 0.7 Request/response envelope reminder
+
+All endpoints return the gateway envelope:
+
+```json
+{
+  "success": true,
+  "data": {},
+  "meta": {},
+  "request_id": "..."
+}
+```
+
+On errors:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "FORBIDDEN|VALIDATION_ERROR|NOT_FOUND|...",
+    "message": "..."
+  }
+}
+```
+
+---
+
+## 0.8 Frontend completion checklist (admin + employee project pages)
+
+Use this as a delivery checklist. Mark each item done in your tracker.
+
+### A) Foundations
+
+- [ ] API base URL points to gateway `/v1` and auth token is attached to all project/task/time requests.
+- [ ] Global API error handler maps `401`, `403`, `404`, `VALIDATION_ERROR` to user-friendly messages/toasts.
+- [ ] Shared response parser expects `{ success, data, meta, request_id }` envelope on all calls.
+- [ ] React Query (or equivalent) keys are standardized (`project`, `projectKanban`, `projectMembers`, `projectTasks`, `projectSprints`, `projectBoard`, `projectArchivedTasks`).
+
+### B) Project detail core
+
+- [ ] Project header loads from `GET /projects/:projectId`.
+- [ ] Kanban board loads from `GET /projects/:projectId/kanban`.
+- [ ] Fallback list loads from `GET /tasks?projectId=...` if board payload is partial.
+- [ ] Members list loads from `GET /projects/:projectId/members`.
+- [ ] Sprints list loads from `GET /projects/:projectId/sprints`.
+- [ ] Board config loads from `GET /projects/:projectId/board`.
+
+### C) Admin/manager-only controls
+
+- [ ] Edit project (`PATCH /projects/:projectId`) wired and role-gated in UI.
+- [ ] Archive/unarchive project (`POST /projects/:id/archive`, `POST /projects/:id/unarchive`) wired and role-gated.
+- [ ] Member picker uses `GET /users` with search + pagination.
+- [ ] Add/remove member (`POST/DELETE /projects/:id/members...`) wired and role-gated.
+- [ ] Column CRUD + reorder (`POST/PATCH/DELETE /projects/:id/columns...`, `PATCH /columns/reorder`) wired and role-gated.
+- [ ] Board settings save (`PUT /projects/:id/board`) wired and role-gated.
+- [ ] Sprint create/start/complete APIs wired and role-gated.
+
+### D) Employee/contributor flows
+
+- [ ] Employee sees read-only controls where org-level operations are forbidden.
+- [ ] Employee can open board, task lists, and task detail when project membership allows.
+- [ ] Employee task mutations rely on backend capability results (handle `403` gracefully without breaking page state).
+
+### E) Task lifecycle
+
+- [ ] Create task (`POST /tasks`) supports `projectId`, optional `columnId`, optional `sprintId`.
+- [ ] Update task fields (`PATCH /tasks/:id` and/or alias `PATCH /tasks/:id/update`) wired.
+- [ ] Reorder/move task (`PATCH /tasks/:id/reorder`) wired from drag-and-drop.
+- [ ] Change status (`PATCH /tasks/:id/status`) wired from quick actions/detail panel.
+- [ ] Backlog and sprint filters via `GET /tasks` query params (`sprintId`, `inBacklog`, etc.) are implemented.
+- [ ] Archived tasks tab uses `GET /tasks/archived?projectId=...`.
+- [ ] Archive/unarchive task wired with proper role UX (manager/admin/super_admin only).
+
+### F) Task detail panel
+
+- [ ] Task detail fetch (`GET /tasks/:id`) implemented.
+- [ ] Comments CRUD implemented.
+- [ ] Attachments upload/download/delete implemented.
+- [ ] History/activity endpoints integrated where shown.
+- [ ] Dependencies add/remove integrated if panel exposes them.
+
+### G) Timer integration
+
+- [ ] Task timer start/pause/resume/stop endpoints integrated.
+- [ ] Timer state updates visible on card and detail panel.
+- [ ] Timer failures do not block other task actions.
+
+### H) Data consistency (must-have invalidations)
+
+- [ ] After member add/remove: invalidate `projectMembers` (+ optional `project`).
+- [ ] After column changes: invalidate `projectKanban` and `projectBoard`.
+- [ ] After task create/update/reorder/status: invalidate `projectKanban`, `projectTasks`, and affected `taskDetail`.
+- [ ] After sprint actions: invalidate `projectSprints`, `projectTasks`, `projectKanban`, `sprintStats`.
+- [ ] After task archive/unarchive: invalidate both active and archived task queries.
+
+### I) QA / acceptance
+
+- [ ] Admin user can complete full project management flow end-to-end without API errors.
+- [ ] Manager user can complete same flow except org-admin-only archive/delete project operations.
+- [ ] Employee user can work tasks but cannot access restricted admin endpoints/buttons.
+- [ ] Empty states, loading states, and retry states are present for every major panel.
+- [ ] Swagger-tested sample requests for all critical mutations are saved for QA regression.
+
+---
+
 ## 1. Success and error envelopes
 
 ### 1.1 Success

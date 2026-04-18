@@ -541,7 +541,20 @@ export class ReportController {
   }
 
   @Post('export')
-  @ApiOperation({ summary: 'Queue export' })
+  @ApiOperation({
+    summary:
+      'Queue PDF/CSV export (same filters as GET export-data: userId, teamId, dates)',
+  })
+  @ApiQuery({
+    name: 'userId',
+    required: false,
+    description: 'Limit export to one employee (managers / own id only).',
+  })
+  @ApiQuery({
+    name: 'teamId',
+    required: false,
+    description: 'Limit export to team members (managers / org admins only).',
+  })
   @ApiResponse({ status: 200, description: 'Export queued', type: ReportSuccessResponseDto })
   @ApiResponse({ status: 200, description: 'Export job queued', type: ReportSuccessResponseDto })
   async queueExport(
@@ -550,12 +563,56 @@ export class ReportController {
     @Body() body: { format?: string },
     @Req() req: { requestId?: string },
   ) {
+    const { userId: employeeUserId, teamId, ...range } = query;
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.QUEUE_EXPORT, {
-        ...query,
+        ...range,
         ...body,
         userId: user.userId,
         orgId: user.orgId,
+        authRole: user.role,
+        targetUserId: employeeUserId,
+        teamId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('export-data')
+  @ApiOperation({
+    summary:
+      'Productivity export (JSON) — same dataset as PDF/CSV; optional userId (one employee) or teamId (managers)',
+  })
+  @ApiQuery({
+    name: 'userId',
+    required: false,
+    description:
+      'Filter to this employee’s rows. Non-managers may only use their own id.',
+  })
+  @ApiQuery({
+    name: 'teamId',
+    required: false,
+    description: 'Filter to this team’s members. Managers / org admins only.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Taskio productivity export bundle',
+    type: ReportSuccessResponseDto,
+  })
+  async getProductivityExportData(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const { userId: employeeUserId, teamId, ...range } = query;
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_PRODUCTIVITY_EXPORT_DATA, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        targetUserId: employeeUserId,
+        teamId,
+        ...range,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

@@ -41,36 +41,3 @@ export class UpdateUserDto {
   @IsUrl({ require_tld: false })
   avatarUrl?: string;
 }
-
-export class ListUsersQueryDto {
-  @ApiPropertyOptional({ example: '1', description: 'Page number (>= 1).' })
-  @IsOptional()
-  @IsString()
-  page?: string;
-
-  @ApiPropertyOptional({
-    example: '25',
-    description: 'Page size (1..100).',
-  })
-  @IsOptional()
-  @IsString()
-  limit?: string;
-
-  @ApiPropertyOptional({
-    example: 'doe',
-    description: 'Search by email, firstName, lastName (service-dependent).',
-  })
-  @IsOptional()
-  @IsString()
-  search?: string;
-
-  @ApiPropertyOptional({ example: 'employee' })
-  @IsOptional()
-  @IsString()
-  role?: string;
-
-  @ApiPropertyOptional({ example: 'active' })
-  @IsOptional()
-  @IsString()
-  status?: string;
-}
