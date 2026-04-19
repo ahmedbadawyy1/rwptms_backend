@@ -108,12 +108,71 @@ See **[Notifications](./09-notifications.md)**. Highlights for the dashboard car
 
 ---
 
-## 5. Summary for backend / frontend
+## 5. My activity (new self endpoints)
+
+Employees can now fetch their own activity directly (no `userId` in the path):
+
+| Need | Method | Path | Query |
+|------|--------|------|-------|
+| Today timeline by hour | GET | `/activity/me/today` | `timezone` (optional, IANA zone; default `UTC`) |
+| Apps usage breakdown | GET | `/activity/me/apps` | `startDate`, `endDate` (`YYYY-MM-DD`), `timezone` (all optional) |
+
+### `GET /v1/activity/me/today`
+
+**Response:** `IApiResponse<{ byHour: Record<string, ActivityLog[]> }>`
+
+```ts
+{
+  success: true,
+  data: {
+    byHour: {
+      "2026-04-19T09:00:00.000+02:00": [
+        {
+          id: string;
+          userId: string;
+          appName: string;
+          windowTitle: string | null;
+          activeTabUrl: string | null;
+          activityType: "active" | "idle";
+          appCategory: "uncategorized" | "productive" | "unproductive" | "neutral";
+          startedAt: string;
+          endedAt: string | null;
+          durationSecs: number | null;
+        }
+      ]
+    }
+  },
+  request_id?: string
+}
+```
+
+### `GET /v1/activity/me/apps`
+
+If `startDate` and `endDate` are omitted, backend defaults to **today** in `timezone`.
+
+**Response:** `IApiResponse<Array<{ appName: string; totalSecs: number }>>`
+
+```ts
+{
+  success: true,
+  data: [
+    { appName: "Google Chrome", totalSecs: 5400 },
+    { appName: "Slack", totalSecs: 1800 }
+  ],
+  request_id?: string
+}
+```
+
+---
+
+## 6. Summary for backend / frontend
 
 | Area | Endpoint |
 |------|----------|
 | Employee dashboard (gauge + 7-day chart + today tasks done) | **`GET /v1/dashboard/employee?timezone=...`** |
 | Same “today” numbers as Work Session summary | **`GET /v1/time/summary/today?timezone=...`** (optional cross-check) |
+| My activity (hour buckets) | **`GET /v1/activity/me/today?timezone=...`** |
+| My app usage (date range) | **`GET /v1/activity/me/apps?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&timezone=...`** |
 | Tasks | **`GET/POST/PATCH /v1/tasks`**, **`/v1/time/task/:taskId/...`** |
 | Notifications | **`GET/PATCH/POST/DELETE /v1/notifications/...`** |
 

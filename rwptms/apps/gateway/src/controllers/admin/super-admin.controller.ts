@@ -46,6 +46,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 export class SuperAdminController {
   constructor(
     @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,
+    @Inject('REPORT_SERVICE') private readonly reportClient: ClientProxy,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -123,6 +124,46 @@ export class SuperAdminController {
   ) {
     const data = await firstValueFrom(
       this.adminClient.send(NATS_PATTERNS.ADMIN.PUBLISH_AGENT_VERSION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        role: user.role,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  /**
+   * Replays daily productivity aggregation for all org members (same as the 23:50 cron)
+   * for a past calendar day or up to 14 consecutive days. Use when production has activity
+   * data but `productivity_reports` is empty; run repeatedly for longer history.
+   */
+  @Post('reports/backfill-daily')
+  @ApiOperation({
+    summary:
+      'Backfill daily productivity rows (all users, optional org; single day or ≤14-day range)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Counts of succeeded vs failed user-day regenerations',
+    type: AdminSuccessResponseDto,
+  })
+  async backfillDailyReports(
+    @CurrentUser() user: IAuthUser,
+    @Body()
+    body: {
+      /** Single day (preferred) — YYYY-MM-DD */
+      date?: string;
+      /** Inclusive range; max 14 days; ignored if `date` is set */
+      startDate?: string;
+      endDate?: string;
+      /** Limit to one organization */
+      orgId?: string;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.BACKFILL_DAILY_REPORTS, {
         userId: user.userId,
         orgId: user.orgId,
         role: user.role,

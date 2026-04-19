@@ -221,6 +221,27 @@ export class ReportSvcController {
     return { productivityReports: reports, appUsageSummaries: summaries };
   }
 
+  /** Same as nightly cron per user-day; idempotent (deletes then regenerates). */
+  private async regenerateDailyReportForUser(
+    userId: string,
+    orgId: string,
+    date: string,
+  ): Promise<{ productivityReportId: string }> {
+    await this.reportRepo.delete({
+      userId,
+      organizationId: orgId,
+      reportDate: date,
+    });
+    await this.usageRepo.delete({ userId, reportDate: date });
+    const report = await this.reportGenerator.generateDailyReport(
+      userId,
+      orgId,
+      date,
+    );
+    await this.kpiEvaluator.evaluateKpiThresholds(userId, orgId, report);
+    return { productivityReportId: report.id };
+  }
+
   /**
    * Manual trigger for testing / backfill: same logic as `ReportSvcCron.generateAllDailyReports`
    * for one user. Replaces existing aggregates for that calendar day (idempotent re-run).
@@ -239,22 +260,130 @@ export class ReportSvcController {
         message: 'Invalid date; use YYYY-MM-DD',
       });
     }
-    await this.reportRepo.delete({
-      userId,
-      organizationId: orgId,
-      reportDate: date,
-    });
-    await this.usageRepo.delete({ userId, reportDate: date });
-    const report = await this.reportGenerator.generateDailyReport(
+    const { productivityReportId } = await this.regenerateDailyReportForUser(
       userId,
       orgId,
       date,
     );
-    await this.kpiEvaluator.evaluateKpiThresholds(userId, orgId, report);
     return {
       ok: true as const,
       reportDate: date,
-      productivityReportId: report.id,
+      productivityReportId,
+    };
+  }
+
+  /**
+   * Replay `generateAllDailyReports` for past calendar day(s). Use when `productivity_reports`
+   * was empty (cron misconfig, new env). Chunk long history into multiple calls (max 14 days).
+   */
+  @MessagePattern(NATS_PATTERNS.REPORT.BACKFILL_DAILY_REPORTS)
+  async backfillDailyReports(
+    @Payload()
+    payload: {
+      date?: string;
+      startDate?: string;
+      endDate?: string;
+      orgId?: string;
+    },
+  ) {
+    const maxSpanDays = 14;
+    let dates: string[] = [];
+    const d = payload.date?.trim();
+    if (d) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid date; use YYYY-MM-DD',
+        });
+      }
+      dates = [d];
+    } else {
+      const start = payload.startDate?.trim();
+      const end = payload.endDate?.trim();
+      if (!start || !end) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Provide either date=YYYY-MM-DD or startDate and endDate',
+        });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'startDate and endDate must be YYYY-MM-DD',
+        });
+      }
+      const startMs = Date.parse(`${start}T00:00:00.000Z`);
+      const endMs = Date.parse(`${end}T00:00:00.000Z`);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs > endMs) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid date range',
+        });
+      }
+      const spanDays =
+        Math.floor((endMs - startMs) / 86400000) + 1;
+      if (spanDays > maxSpanDays) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message: `Date range exceeds ${maxSpanDays} days; split into multiple requests`,
+        });
+      }
+      for (let t = startMs; t <= endMs; t += 86400000) {
+        dates.push(new Date(t).toISOString().slice(0, 10));
+      }
+    }
+
+    let orgs: { id: string }[] = [];
+    const orgId = payload.orgId?.trim();
+    if (orgId) {
+      orgs = [{ id: orgId }];
+    } else {
+      const res = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.LIST_ORGS, { page: 1, limit: 500 })
+          .pipe(
+            timeout(8000),
+            catchError(() => of({ data: [] as { id: string }[] })),
+          ),
+      );
+      orgs = (res as { data?: { id: string }[] }).data ?? [];
+    }
+
+    let succeeded = 0;
+    let failed = 0;
+    for (const dateStr of dates) {
+      for (const org of orgs) {
+        let userIds: string[] = [];
+        try {
+          const idRes = await firstValueFrom(
+            this.userClient
+              .send(NATS_PATTERNS.USER.LIST_ORG_MEMBER_IDS, { orgId: org.id })
+              .pipe(
+                timeout(8000),
+                catchError(() => of({ userIds: [] as string[] })),
+              ),
+          );
+          userIds = (idRes as { userIds?: string[] }).userIds ?? [];
+        } catch {
+          continue;
+        }
+        for (const uid of userIds) {
+          try {
+            await this.regenerateDailyReportForUser(uid, org.id, dateStr);
+            succeeded += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+      }
+    }
+
+    return {
+      ok: true as const,
+      dates,
+      orgCount: orgs.length,
+      succeeded,
+      failed,
     };
   }
 

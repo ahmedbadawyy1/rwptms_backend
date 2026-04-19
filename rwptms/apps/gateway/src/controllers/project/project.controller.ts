@@ -117,8 +117,34 @@ export class ProjectController {
   @ApiOperation({ summary: 'List projects' })
   @ApiResponse({
     status: 200,
-    description: 'Paginated list',
-    schema: { $ref: getSchemaPath(ProjectPaginatedResponseDto) },
+    description: 'Paginated list with team-size metrics',
+    schema: {
+      allOf: [{ $ref: getSchemaPath(ProjectPaginatedResponseDto) }],
+      example: {
+        success: true,
+        data: [
+          {
+            id: '6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f',
+            name: 'Website Redesign',
+            status: 'active',
+            orgId: 'b8a2a1d4-2c7c-4b0d-9a63-58c4d1b9ce5a',
+            createdAt: '2026-04-17T08:00:00.000Z',
+            startDate: '2026-04-20',
+            targetDate: '2026-06-30',
+            memberCount: 6,
+          },
+        ],
+        meta: {
+          total: 12,
+          page: 1,
+          limit: 20,
+          totalPages: 1,
+          hasNext: false,
+          hasPrev: false,
+          avgTeamSize: 5.25,
+        },
+      },
+    },
   })
   async list(
     @CurrentUser() user: IAuthUser,

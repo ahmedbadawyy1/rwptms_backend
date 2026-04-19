@@ -109,18 +109,61 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
 | `status` | `'active'` \| `'archived'` | Optional. Filter by active (non-archived) or archived projects. |
 | `search` | string | Optional. Search in project name and description (case-insensitive). |
 
-**Response:** `IApiResponse<Project[]>` with `meta: IPaginationMeta`
+**Response:** `IApiResponse<Project[]>` with extended list meta.
 
 ```ts
 {
   success: true,
-  data: Project[],
-  meta: { page, limit, total, totalPages, hasNext, hasPrev },
+  data: Array<Project & {
+    memberCount?: number; // number of members in this project
+    progress?: unknown;   // may be present depending on backend calculation
+  }>,
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasNext: boolean;
+    hasPrev: boolean;
+    avgTeamSize: number;  // average memberCount for projects in current page
+  },
   request_id?: string
 }
 ```
 
-List items may include a `progress` field (e.g. task counts) depending on the backend. **Frontend:** Store `data` and use `meta` for pagination (e.g. "Page meta.page of meta.totalPages", disable next if `!meta.hasNext`).
+**Example response (actual values):**
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f",
+      "name": "Website Redesign",
+      "status": "active",
+      "memberCount": 6
+    },
+    {
+      "id": "58f6a4af-88ad-4d30-954a-1517b40fd9f0",
+      "name": "Mobile App",
+      "status": "active",
+      "memberCount": 4
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 25,
+    "total": 2,
+    "totalPages": 1,
+    "hasNext": false,
+    "hasPrev": false,
+    "avgTeamSize": 5
+  }
+}
+```
+
+List items may include a `progress` field (e.g. task counts) depending on the backend.  
+**Frontend:** Store `data` and use `meta` for pagination and top-level KPIs. `avgTeamSize` is page-scoped (recomputed for the returned page), not global across all pages.
 
 ---
 

@@ -391,15 +391,42 @@ export class ProjectSvcController {
     qb.orderBy('p.created_at', 'DESC').skip(skip).take(limit);
 
     const [projects, total] = await qb.getManyAndCount();
+    const projectIds = projects.map((project) => project.id);
+
+    const memberCountByProject = new Map<string, number>();
+    if (projectIds.length > 0) {
+      const memberCounts = await this.projectMemberRepo
+        .createQueryBuilder('pm')
+        .select('pm.project_id', 'projectId')
+        .addSelect('COUNT(*)', 'memberCount')
+        .where('pm.project_id IN (:...projectIds)', { projectIds })
+        .groupBy('pm.project_id')
+        .getRawMany<{ projectId: string; memberCount: string }>();
+
+      for (const row of memberCounts) {
+        memberCountByProject.set(row.projectId, parseInt(row.memberCount, 10) || 0);
+      }
+    }
+
     const withProgress = await Promise.all(
       projects.map(async (project) => ({
         ...project,
+        memberCount: memberCountByProject.get(project.id) ?? 0,
         progress: await this.projectService.computeProgress(
           project.id,
           this.taskClient,
         ),
       })),
     );
+
+    const totalMembersOnPage = withProgress.reduce(
+      (sum, project) => sum + (project.memberCount ?? 0),
+      0,
+    );
+    const avgTeamSize =
+      withProgress.length > 0
+        ? Number((totalMembersOnPage / withProgress.length).toFixed(2))
+        : 0;
 
     return {
       data: withProgress,
@@ -408,6 +435,7 @@ export class ProjectSvcController {
         page,
         limit,
         totalPages: Math.ceil(total / limit),
+        avgTeamSize,
       },
     };
   }

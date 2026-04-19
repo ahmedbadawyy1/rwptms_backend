@@ -10,6 +10,7 @@ import {
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -20,6 +21,10 @@ import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import {
+  ActivityAppUsageResponseDto,
+  ActivityTodayResponseDto,
+} from './dto/responses.dto';
 
 @ApiTags('Activity')
 @ApiBearerAuth('access-token')
@@ -57,6 +62,80 @@ export class ActivityController {
         userId: user.userId,
         orgId: user.orgId,
         ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('me/today')
+  @Roles(UserRole.EMPLOYEE)
+  @ApiOperation({ summary: 'Live activity stream for current user today' })
+  @ApiQuery({
+    name: 'timezone',
+    required: false,
+    example: 'Africa/Cairo',
+    description: 'IANA timezone; defaults to UTC.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Today activity by hour',
+    type: ActivityTodayResponseDto,
+  })
+  async getMyTodayActivity(
+    @CurrentUser() user: IAuthUser,
+    @Query('timezone') timezone: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.GET_TODAY_ACTIVITY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId: user.userId,
+        timezone: timezone?.trim() || 'UTC',
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('me/apps')
+  @Roles(UserRole.EMPLOYEE)
+  @ApiOperation({ summary: 'App usage breakdown for current user (date range)' })
+  @ApiQuery({
+    name: 'startDate',
+    required: false,
+    example: '2026-04-01',
+    description: 'Local date in YYYY-MM-DD. Optional.',
+  })
+  @ApiQuery({
+    name: 'endDate',
+    required: false,
+    example: '2026-04-19',
+    description: 'Local date in YYYY-MM-DD. Optional.',
+  })
+  @ApiQuery({
+    name: 'timezone',
+    required: false,
+    example: 'Africa/Cairo',
+    description: 'IANA timezone used with date filters; defaults to UTC.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'App usage summary',
+    type: ActivityAppUsageResponseDto,
+  })
+  async getMyAppUsage(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: { startDate?: string; endDate?: string; timezone?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.GET_APP_USAGE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId: user.userId,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        timezone: query.timezone?.trim() || 'UTC',
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

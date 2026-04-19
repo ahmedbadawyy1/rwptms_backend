@@ -240,6 +240,8 @@ export const NATS_PATTERNS = {
     GET_MY_REPORT: 'report.get_my_report',
     /** One-off / backfill: same as nightly cron’s generateDailyReport for a single user + day */
     GENERATE_DAILY_REPORT: 'report.generate_daily_report',
+    /** Super-admin: replay nightly aggregation for one day or a short date range (all orgs / optional org) */
+    BACKFILL_DAILY_REPORTS: 'report.backfill_daily_reports',
     GET_USER_REPORT: 'report.get_user_report',
     GET_TEAM_REPORT: 'report.get_team_report',
     GET_ORG_REPORT: 'report.get_org_report',

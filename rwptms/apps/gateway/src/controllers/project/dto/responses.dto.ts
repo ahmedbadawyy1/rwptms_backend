@@ -25,6 +25,12 @@ export class ProjectDataDto {
 
   @ApiPropertyOptional({ example: '2026-06-30' })
   targetDate?: string;
+
+  @ApiPropertyOptional({
+    example: 6,
+    description: 'Number of members assigned to this project.',
+  })
+  memberCount?: number;
 }
 
 export class ProjectActionDataDto {
@@ -53,10 +59,19 @@ export class ProjectCollectionResponseDto extends ApiSuccessEnvelopeDto {
   data!: ProjectDataDto[];
 }
 
+export class ProjectListMetaDto extends ApiPaginationMetaDto {
+  @ApiProperty({
+    example: 5.25,
+    description:
+      'Average team size (member count) across the projects in the current response page.',
+  })
+  avgTeamSize!: number;
+}
+
 export class ProjectPaginatedResponseDto extends ApiSuccessEnvelopeDto {
   @ApiProperty({ type: [ProjectDataDto] })
   data!: ProjectDataDto[];
 
-  @ApiProperty({ type: ApiPaginationMetaDto })
-  declare meta: ApiPaginationMetaDto;
+  @ApiProperty({ type: ProjectListMetaDto })
+  declare meta: ProjectListMetaDto;
 }
