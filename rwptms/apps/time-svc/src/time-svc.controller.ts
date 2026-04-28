@@ -1,8 +1,10 @@
 import { Controller, Inject, Logger } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { EventPattern } from '@nestjs/microservices';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not, IsNull, In, Brackets } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -53,6 +55,8 @@ type CheckoutPayload = {
   force?: boolean;
   overrideReason?: string;
   authRole?: string;
+  checkoutAt?: string;
+  autoCheckout?: boolean;
 };
 
 type BreakStartPayload = {
@@ -111,6 +115,16 @@ type DisputePayload = ListByOrgPayload & {
 @Controller()
 export class TimeSvcController {
   private readonly logger = new Logger(TimeSvcController.name);
+  private readonly orgTimezoneCache = new Map<
+    string,
+    { timezone: string; fetchedAt: number }
+  >();
+  private readonly orgTimezoneCacheTtlMs = 15 * 60 * 1000;
+  private readonly orgAutoCheckoutSchedule = new Map<
+    string,
+    { timezone: string; nextAutoCheckoutAtMs: number }
+  >();
+  private readonly autoCheckoutLockKey = 915_001;
 
   constructor(
     @InjectRepository(WorkSession)
@@ -137,11 +151,13 @@ export class TimeSvcController {
     private readonly attendanceDisputeAuditRepo: Repository<AttendanceDisputeAudit>,
     @InjectRepository(SessionReconciliationLog)
     private readonly reconciliationRepo: Repository<SessionReconciliationLog>,
+    private readonly dataSource: DataSource,
     private readonly timezoneService: TimezoneService,
     private readonly sessionMetrics: SessionMetricsService,
     private readonly workforcePolicy: WorkforcePolicyService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   private emit(event: string, payload: Record<string, unknown>): void {
@@ -227,6 +243,265 @@ export class TimeSvcController {
 
   private toDateTime(date: Date, timezone: string): DateTime {
     return DateTime.fromJSDate(date).setZone(timezone);
+  }
+
+  private buildSessionDayEnd(sessionDate: string, timezone: string): Date {
+    return DateTime.fromISO(`${sessionDate}T23:59:59.999`, {
+      zone: timezone || 'UTC',
+    }).toJSDate();
+  }
+
+  private enforceSameDayCheckout(
+    session: WorkSession,
+    proposedCheckoutAt: Date,
+    timezone: string,
+  ): Date {
+    const checkinDate = DateTime.fromJSDate(new Date(session.checkedInAt), {
+      zone: timezone || 'UTC',
+    }).toISODate();
+    const checkoutDate = DateTime.fromJSDate(proposedCheckoutAt, {
+      zone: timezone || 'UTC',
+    }).toISODate();
+    if (checkoutDate === checkinDate) return proposedCheckoutAt;
+    const sessionDay =
+      session.date ??
+      checkinDate ??
+      DateTime.fromJSDate(new Date(session.checkedInAt), { zone: 'utc' }).toISODate() ??
+      new Date(session.checkedInAt).toISOString().slice(0, 10);
+    const dayEnd = this.buildSessionDayEnd(sessionDay, timezone);
+    return new Date(Math.max(dayEnd.getTime(), new Date(session.checkedInAt).getTime()));
+  }
+
+  private async getOrgTimezoneMap(orgIds: string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    if (orgIds.length === 0) return result;
+    const nowMs = Date.now();
+    const uniqueOrgIds = Array.from(new Set(orgIds));
+    const missing = new Set<string>();
+
+    for (const orgId of uniqueOrgIds) {
+      const cached = this.orgTimezoneCache.get(orgId);
+      if (cached && nowMs - cached.fetchedAt < this.orgTimezoneCacheTtlMs) {
+        result.set(orgId, cached.timezone);
+      } else {
+        missing.add(orgId);
+      }
+    }
+    if (missing.size === 0) return result;
+
+    let page = 1;
+    const limit = 500;
+    while (true) {
+      const res = (await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.LIST_ORGS, { page, limit })
+          .pipe(
+            timeout(10_000),
+            catchError(() => of({ data: [] as Array<{ id: string; timezone?: string }> })),
+          ),
+      )) as { data?: Array<{ id: string; timezone?: string }> };
+
+      const rows = res?.data ?? [];
+      for (const org of rows) {
+        if (missing.has(org.id)) {
+          const timezone = org.timezone?.trim() || 'UTC';
+          result.set(org.id, timezone);
+          this.orgTimezoneCache.set(org.id, { timezone, fetchedAt: nowMs });
+          missing.delete(org.id);
+        }
+      }
+      if (missing.size === 0) break;
+      if (rows.length < limit) break;
+      page += 1;
+    }
+    for (const orgId of missing) {
+      result.set(orgId, 'UTC');
+      this.orgTimezoneCache.set(orgId, { timezone: 'UTC', fetchedAt: nowMs });
+    }
+    return result;
+  }
+
+  private computeNextOrgAutoCheckoutAtMs(
+    timezone: string,
+    fromDate: Date = new Date(),
+  ): number {
+    return DateTime.fromJSDate(fromDate)
+      .setZone(timezone || 'UTC')
+      .plus({ days: 1 })
+      .startOf('day')
+      .toUTC()
+      .toMillis();
+  }
+
+  private async listOrgsWithOpenSessions(): Promise<string[]> {
+    const rows = (await this.sessionRepo
+      .createQueryBuilder('s')
+      .select('DISTINCT s.organizationId', 'organizationId')
+      .where('s.status IN (:...statuses)', { statuses: ['active', 'on_break'] })
+      .andWhere('s.checkedOutAt IS NULL')
+      .getRawMany()) as Array<{ organizationId: string | null }>;
+    return rows
+      .map((row) => row.organizationId?.trim())
+      .filter((id): id is string => Boolean(id));
+  }
+
+  private async finalizeSessionCheckout(
+    session: WorkSession,
+    checkedOutAt: Date,
+    options?: { autoCheckout?: boolean; actorUserId?: string; orgId?: string },
+  ): Promise<WorkSession | null> {
+    const guard = await this.sessionRepo.update(
+      {
+        id: session.id,
+        checkedOutAt: IsNull(),
+        status: In(['active', 'on_break']),
+      },
+      {
+        checkedOutAt,
+        status: 'completed',
+        autoCheckout: options?.autoCheckout ?? false,
+      },
+    );
+    if (!guard.affected) {
+      return this.sessionRepo.findOne({ where: { id: session.id } });
+    }
+
+    const totalSecs = Math.floor(
+      (checkedOutAt.getTime() - new Date(session.checkedInAt).getTime()) / 1000,
+    );
+
+    let activeSecs = 0;
+    let idleSecs = 0;
+    try {
+      const metrics = await firstValueFrom(
+        this.agentClient
+          .send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS, {
+            workSessionId: session.id,
+          })
+          .pipe(
+            timeout(5000),
+            catchError(() => of({ activeSecs: 0, idleSecs: 0 })),
+          ),
+      );
+      activeSecs = metrics?.activeSecs ?? 0;
+      idleSecs = metrics?.idleSecs ?? 0;
+    } catch {
+      activeSecs = 0;
+      idleSecs = 0;
+    }
+
+    const denominator = activeSecs + idleSecs;
+    const productivityPct =
+      denominator > 0
+        ? this.sessionMetrics.computeProductivityPct(activeSecs, idleSecs)
+        : null;
+
+    const shift =
+      session.shiftId != null
+        ? await this.shiftRepo.findOne({
+            where: { id: session.shiftId, organizationId: session.organizationId },
+          })
+        : null;
+    const timezone = session.shiftTimezone?.trim() || 'UTC';
+    const shiftWindow = shift
+      ? this.workforcePolicy.buildShiftWindow(session.date, shift, timezone)
+      : null;
+    const effectiveStartTime =
+      session.effectiveStartTime ??
+      (shiftWindow
+        ? new Date(
+            Math.max(
+              new Date(session.checkedInAt).getTime(),
+              shiftWindow.startUtc.getTime(),
+            ),
+          )
+        : new Date(session.checkedInAt));
+    const effectiveEndTime = shiftWindow
+      ? new Date(
+          Math.min(checkedOutAt.getTime(), shiftWindow.endUtc.getTime()),
+        )
+      : checkedOutAt;
+    const effectiveWorkSecs = Math.max(
+      0,
+      Math.floor(
+        (effectiveEndTime.getTime() - effectiveStartTime.getTime()) / 1000,
+      ),
+    );
+    const effectiveActiveSecs = this.ratioPortion(
+      activeSecs,
+      effectiveWorkSecs,
+      totalSecs || 1,
+    );
+    const effectiveIdleSecs = this.ratioPortion(
+      idleSecs,
+      effectiveWorkSecs,
+      totalSecs || 1,
+    );
+    const overtimeSeconds =
+      shiftWindow == null
+        ? 0
+        : Math.max(
+            0,
+            Math.floor(
+              (checkedOutAt.getTime() - shiftWindow.endUtc.getTime()) / 1000,
+            ),
+          );
+    const idleOvertimeSeconds = this.ratioPortion(
+      idleSecs,
+      overtimeSeconds,
+      totalSecs || 1,
+    );
+    const netOvertimeSeconds = Math.max(
+      0,
+      overtimeSeconds - idleOvertimeSeconds,
+    );
+    const leftEarly = Boolean(
+      shiftWindow && checkedOutAt.getTime() < shiftWindow.endUtc.getTime(),
+    );
+
+    await this.sessionRepo.update(session.id, {
+      totalSecs,
+      activeSecs,
+      idleSecs,
+      effectiveStartTime,
+      effectiveEndTime,
+      effectiveWorkSecs,
+      effectiveActiveSecs,
+      effectiveIdleSecs,
+      overtimeSeconds,
+      idleOvertimeSeconds,
+      netOvertimeSeconds,
+      leftEarly,
+      productivityPct: productivityPct != null ? String(productivityPct) : null,
+    });
+
+    const openTaskSessions = await this.taskSessionRepo.find({
+      where: { userId: session.userId, status: 'active' as SessionStatus },
+    });
+    for (const ts of openTaskSessions) {
+      this.emit('time.close_open_sessions', {
+        taskId: ts.taskId,
+        userId: session.userId,
+      });
+    }
+
+    const updated = await this.sessionRepo.findOne({ where: { id: session.id } });
+    this.emit('employee.checked_out', {
+      userId: session.userId,
+      orgId: options?.orgId ?? session.organizationId,
+      sessionId: session.id,
+      metrics: {
+        totalSecs: updated?.totalSecs,
+        activeSecs: updated?.activeSecs,
+        idleSecs: updated?.idleSecs,
+        productivityPct: updated?.productivityPct,
+        overtimeSeconds: updated?.overtimeSeconds,
+        netOvertimeSeconds: updated?.netOvertimeSeconds,
+      },
+      autoCheckout: options?.autoCheckout ?? false,
+      checkedOutBy: options?.actorUserId ?? null,
+    });
+    return updated;
   }
 
   private buildAttendanceStatus(input: {
@@ -648,38 +923,14 @@ export class TimeSvcController {
         });
       }
 
-      const checkedOutAt = new Date();
-      const totalSecs = Math.floor(
-        (checkedOutAt.getTime() - new Date(session.checkedInAt).getTime()) /
-          1000,
+      const requestedCheckoutAt = payload.checkoutAt
+        ? new Date(payload.checkoutAt)
+        : new Date();
+      const checkedOutAt = this.enforceSameDayCheckout(
+        session,
+        requestedCheckoutAt,
+        timezone,
       );
-      const breakSecs = await this.sessionMetrics.sumBreakDuration(session.id);
-
-      let activeSecs = 0;
-      let idleSecs = 0;
-      try {
-        const metrics = await firstValueFrom(
-          this.agentClient
-            .send(NATS_PATTERNS.AGENT.GET_SESSION_METRICS, {
-              workSessionId: session.id,
-            })
-            .pipe(
-              timeout(5000),
-              catchError(() => of({ activeSecs: 0, idleSecs: 0 })),
-            ),
-        );
-        activeSecs = metrics?.activeSecs ?? 0;
-        idleSecs = metrics?.idleSecs ?? 0;
-      } catch {
-        activeSecs = 0;
-        idleSecs = 0;
-      }
-
-      const denominator = activeSecs + idleSecs;
-      const productivityPct =
-        denominator > 0
-          ? this.sessionMetrics.computeProductivityPct(activeSecs, idleSecs)
-          : null;
 
       const [locationPolicy, workModePolicy] = await Promise.all([
         this.workforcePolicy.resolveLocationPolicy(payload.userId, orgId),
@@ -702,83 +953,7 @@ export class TimeSvcController {
         });
       }
 
-      const shift =
-        session.shiftId != null
-          ? await this.shiftRepo.findOne({
-              where: { id: session.shiftId, organizationId: orgId },
-            })
-          : null;
-      const shiftWindow = shift
-        ? this.workforcePolicy.buildShiftWindow(session.date, shift, timezone)
-        : null;
-      const effectiveStartTime =
-        session.effectiveStartTime ??
-        (shiftWindow
-          ? new Date(
-              Math.max(
-                new Date(session.checkedInAt).getTime(),
-                shiftWindow.startUtc.getTime(),
-              ),
-            )
-          : new Date(session.checkedInAt));
-      const effectiveEndTime = shiftWindow
-        ? new Date(
-            Math.min(checkedOutAt.getTime(), shiftWindow.endUtc.getTime()),
-          )
-        : checkedOutAt;
-      const effectiveWorkSecs = Math.max(
-        0,
-        Math.floor(
-          (effectiveEndTime.getTime() - effectiveStartTime.getTime()) / 1000,
-        ),
-      );
-      const effectiveActiveSecs = this.ratioPortion(
-        activeSecs,
-        effectiveWorkSecs,
-        totalSecs || 1,
-      );
-      const effectiveIdleSecs = this.ratioPortion(
-        idleSecs,
-        effectiveWorkSecs,
-        totalSecs || 1,
-      );
-      const overtimeSeconds =
-        shiftWindow == null
-          ? 0
-          : Math.max(
-              0,
-              Math.floor(
-                (checkedOutAt.getTime() - shiftWindow.endUtc.getTime()) / 1000,
-              ),
-            );
-      const idleOvertimeSeconds = this.ratioPortion(
-        idleSecs,
-        overtimeSeconds,
-        totalSecs || 1,
-      );
-      const netOvertimeSeconds = Math.max(
-        0,
-        overtimeSeconds - idleOvertimeSeconds,
-      );
-      const leftEarly = Boolean(
-        shiftWindow && checkedOutAt.getTime() < shiftWindow.endUtc.getTime(),
-      );
-
       await this.sessionRepo.update(session.id, {
-        checkedOutAt,
-        status: 'completed',
-        totalSecs,
-        activeSecs,
-        idleSecs,
-        effectiveStartTime,
-        effectiveEndTime,
-        effectiveWorkSecs,
-        effectiveActiveSecs,
-        effectiveIdleSecs,
-        overtimeSeconds,
-        idleOvertimeSeconds,
-        netOvertimeSeconds,
-        leftEarly,
         checkOutLat:
           payload.lat != null && Number.isFinite(payload.lat)
             ? String(payload.lat)
@@ -800,35 +975,12 @@ export class TimeSvcController {
         locationOverrideReason: overrideApplied
           ? payload.overrideReason?.trim() || 'Manager override'
           : session.locationOverrideReason,
-        productivityPct:
-          productivityPct != null ? String(productivityPct) : null,
       });
 
-      const openTaskSessions = await this.taskSessionRepo.find({
-        where: { userId: payload.userId, status: 'active' as SessionStatus },
-      });
-      for (const ts of openTaskSessions) {
-        this.emit('time.close_open_sessions', {
-          taskId: ts.taskId,
-          userId: payload.userId,
-        });
-      }
-
-      const updated = await this.sessionRepo.findOne({
-        where: { id: session.id },
-      });
-      this.emit('employee.checked_out', {
-        userId: payload.userId,
+      const updated = await this.finalizeSessionCheckout(session, checkedOutAt, {
+        actorUserId: payload.userId,
         orgId: payload.orgId,
-        sessionId: session.id,
-        metrics: {
-          totalSecs: updated?.totalSecs,
-          activeSecs: updated?.activeSecs,
-          idleSecs: updated?.idleSecs,
-          productivityPct: updated?.productivityPct,
-          overtimeSeconds: updated?.overtimeSeconds,
-          netOvertimeSeconds: updated?.netOvertimeSeconds,
-        },
+        autoCheckout: payload.autoCheckout ?? false,
       });
       return updated;
     } catch (err) {
@@ -842,6 +994,118 @@ export class TimeSvcController {
         message:
           'Check-out failed. Ensure time-svc database is running and reachable.',
       });
+    }
+  }
+
+  @Cron('*/5 * * * *')
+  async autoCheckoutOpenSessionsAtMidnight() {
+    const lockRow = (await this.dataSource.query(
+      'SELECT pg_try_advisory_lock($1) AS acquired',
+      [this.autoCheckoutLockKey],
+    )) as Array<{ acquired?: boolean }>;
+    const lockAcquired = Boolean(lockRow?.[0]?.acquired);
+    if (!lockAcquired) {
+      return;
+    }
+    try {
+    const orgIds = await this.listOrgsWithOpenSessions();
+    if (orgIds.length === 0) {
+      this.orgAutoCheckoutSchedule.clear();
+      return;
+    }
+    const orgTimezoneMap = await this.getOrgTimezoneMap(orgIds);
+    const nowMs = Date.now();
+    const dueOrgIds: string[] = [];
+
+    for (const orgId of orgIds) {
+      const timezone = orgTimezoneMap.get(orgId) ?? 'UTC';
+      const cached = this.orgAutoCheckoutSchedule.get(orgId);
+      const nextAutoCheckoutAtMs =
+        !cached || cached.timezone !== timezone
+          ? this.computeNextOrgAutoCheckoutAtMs(timezone)
+          : cached.nextAutoCheckoutAtMs;
+      this.orgAutoCheckoutSchedule.set(orgId, { timezone, nextAutoCheckoutAtMs });
+      if (nowMs >= nextAutoCheckoutAtMs) {
+        dueOrgIds.push(orgId);
+      }
+    }
+    if (dueOrgIds.length === 0) return;
+
+    const openSessions = await this.sessionRepo.find({
+      where: {
+        organizationId: In(dueOrgIds),
+        status: In(['active', 'on_break']),
+        checkedOutAt: IsNull(),
+      },
+      order: { checkedInAt: 'ASC' },
+    });
+    if (openSessions.length === 0) {
+      for (const orgId of dueOrgIds) {
+        const timezone = orgTimezoneMap.get(orgId) ?? 'UTC';
+        this.orgAutoCheckoutSchedule.set(orgId, {
+          timezone,
+          nextAutoCheckoutAtMs: this.computeNextOrgAutoCheckoutAtMs(
+            timezone,
+            new Date(nowMs + 1000),
+          ),
+        });
+      }
+      return;
+    }
+
+    const failures: string[] = [];
+    for (const session of openSessions) {
+      const orgTimezone = orgTimezoneMap.get(session.organizationId) ?? 'UTC';
+      const orgToday = this.timezoneService.todayInTz(orgTimezone);
+      if (orgToday === session.date) {
+        continue;
+      }
+      const forcedAt = this.enforceSameDayCheckout(
+        session,
+        new Date(),
+        orgTimezone,
+      );
+      let completed = false;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await this.finalizeSessionCheckout(session, forcedAt, {
+            autoCheckout: true,
+            orgId: session.organizationId,
+          });
+          completed = true;
+          break;
+        } catch (err) {
+          if (attempt === 3) {
+            failures.push(session.id);
+            this.logger.warn(
+              `Auto checkout failed for ${session.id} after retries: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
+      if (!completed) {
+        continue;
+      }
+    }
+    for (const orgId of dueOrgIds) {
+      const timezone = orgTimezoneMap.get(orgId) ?? 'UTC';
+      this.orgAutoCheckoutSchedule.set(orgId, {
+        timezone,
+        nextAutoCheckoutAtMs: this.computeNextOrgAutoCheckoutAtMs(
+          timezone,
+          new Date(nowMs + 1000),
+        ),
+      });
+    }
+    if (failures.length > 0) {
+      this.logger.warn(
+        `Auto checkout partial failure: ${failures.length}/${openSessions.length}`,
+      );
+    }
+    } finally {
+      await this.dataSource.query('SELECT pg_advisory_unlock($1)', [
+        this.autoCheckoutLockKey,
+      ]);
     }
   }
 

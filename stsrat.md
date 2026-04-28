@@ -296,3 +296,23 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 git pull
 docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache gateway
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate gateway  
+
+
+
+ docker compose exec postgres-auth psql -U rwptms -d rwptms_auth -c "
+ INSERT INTO auth_users (id, email, password_hash, status, failed_login_attempts, locked_until)
+   VALUES (
+     '46be2538-4f3c-4f66-9700-fe94a92b36bd',
+    'belal.abbass@strategizeit.us',
+    '\$2b\$12\$oLks1Fa3tsWJf5S4..YkY.5aKimKi6rTzwKA7b.8YOX5UL4zuFA3q',
+    'active',
+     0,
+    NULL
+  )
+   ON CONFLICT (email) DO UPDATE SET
+    password_hash = EXCLUDED.password_hash,
+     status = 'active',
+     failed_login_attempts = 0,
+    locked_until = NULL,
+   updated_at = NOW();
+ "
