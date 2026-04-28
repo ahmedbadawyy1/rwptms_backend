@@ -38,6 +38,7 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
 | **Create** project | POST | `/v1/projects` | Create a new project (and default columns). |
 | **List** projects | GET | `/v1/projects` | Paginated list for the org. |
 | **Get** one project | GET | `/v1/projects/:id` | Full project details. |
+| **Get** project stats | GET | `/v1/projects/:id/stats` | Professional task KPIs for dashboard cards. |
 | **Update** project | PATCH | `/v1/projects/:id` | Update name, description, dates, color, estimatedHours, etc. |
 | **Update status / archive** | POST or DELETE | `/v1/projects/:id/archive` or `DELETE /v1/projects/:id` | Archive the project (sets it inactive). |
 | **List** members | GET | `/v1/projects/:id/members` | Members of the project. |
@@ -126,6 +127,8 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
     hasNext: boolean;
     hasPrev: boolean;
     avgTeamSize: number;  // average memberCount for projects in current page
+    activeProjects: number; // active projects in current filtered scope
+    overdueTasks: number;   // overdue tasks across all projects in current filtered scope
   },
   request_id?: string
 }
@@ -157,13 +160,16 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
     "totalPages": 1,
     "hasNext": false,
     "hasPrev": false,
-    "avgTeamSize": 5
+    "avgTeamSize": 5,
+    "activeProjects": 2,
+    "overdueTasks": 0
   }
 }
 ```
 
 List items may include a `progress` field (e.g. task counts) depending on the backend.  
 **Frontend:** Store `data` and use `meta` for pagination and top-level KPIs. `avgTeamSize` is page-scoped (recomputed for the returned page), not global across all pages.
+`overdueTasks` is aggregated across all projects in the current filtered scope (not just the current page rows).
 
 ---
 
@@ -174,6 +180,55 @@ List items may include a `progress` field (e.g. task counts) depending on the ba
 **Response:** `IApiResponse<Project>`
 
 **Frontend:** Use `response.data` to show project details; handle 404 if the user has no access or project does not exist.
+
+---
+
+## 3.1 Get project stats (dashboard KPI endpoint)
+
+**GET** `/v1/projects/:id/stats`
+
+**Response:** `IApiResponse<ProjectStats>`
+
+```ts
+type ProjectStats = {
+  totalCount: number;
+  doneCount: number;
+  overdueCount: number;
+  progressPct: number;      // professional progress %, one decimal
+  todoCount: number;
+  inProgressCount: number;
+  reviewCount: number;
+  cancelledCount: number;
+  completionPct: number;    // alias of progressPct (backward compatibility)
+};
+```
+
+**Example response:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "totalCount": 24,
+    "doneCount": 7,
+    "overdueCount": 2,
+    "progressPct": 29.2,
+    "todoCount": 8,
+    "inProgressCount": 6,
+    "reviewCount": 3,
+    "cancelledCount": 0,
+    "completionPct": 29.2
+  }
+}
+```
+
+**Professional frontend handling:**
+- Use this endpoint for project cards/summary widgets instead of recomputing from task list on client.
+- Render `progressPct` directly for progress bars and KPI chips (keep one decimal).
+- Treat `overdueCount > 0` as warning state (orange/red accent + tooltip).
+- Keep fallback: if `progressPct` is missing in old environments, use `completionPct`.
+- Display empty-safe labels: when `totalCount === 0`, show `0%` and "No tasks yet".
+- Access scope: org_admin/super_admin can read any org project; manager/employee can read only projects where they are members.
 
 ---
 

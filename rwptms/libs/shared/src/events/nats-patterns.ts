@@ -97,6 +97,8 @@ export const NATS_PATTERNS = {
     CHECK_CAPABILITY: 'project.check_capability',
     /** JP-020/021 — workflow transitions JSON */
     GET_WORKFLOW: 'project.get_workflow',
+    /** Project dashboard stats (total/done/overdue/progress) */
+    GET_STATS: 'project.get_stats',
     /** V2 board/workflow separation */
     LIST_BOARDS: 'project.list_boards',
     CREATE_BOARD: 'project.create_board',
@@ -126,6 +128,9 @@ export const NATS_PATTERNS = {
     GET_OVERDUE_TASKS: 'task.get_overdue_tasks',
     LIST_FOR_KANBAN: 'task.list_for_kanban',
     PROJECT_STATUS_COUNTS: 'task.project_status_counts',
+    /** Project-level dashboard stats used by project-svc */
+    PROJECT_PROGRESS_STATS: 'task.project_progress_stats',
+    COUNT_OVERDUE_BY_PROJECT_IDS: 'task.count_overdue_by_project_ids',
     COUNT_BY_COLUMN: 'task.count_by_column',
     /** §16.2 — aliases / extended issue API */
     SEARCH_ISSUES: 'task.search_issues',

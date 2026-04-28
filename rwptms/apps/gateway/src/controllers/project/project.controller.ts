@@ -50,6 +50,7 @@ import {
   CreateVersionDto,
   ProjectCollectionResponseDto,
   ProjectPaginatedResponseDto,
+  ProjectStatsResponseDto,
   ProjectSuccessResponseDto,
 } from './dto';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
@@ -60,6 +61,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   ProjectSuccessResponseDto,
   ProjectCollectionResponseDto,
   ProjectPaginatedResponseDto,
+  ProjectStatsResponseDto,
 )
 @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
 @ApiUnauthorizedResponse({
@@ -142,6 +144,8 @@ export class ProjectController {
           hasNext: false,
           hasPrev: false,
           avgTeamSize: 5.25,
+          activeProjects: 10,
+          overdueTasks: 9,
         },
       },
     },
@@ -373,6 +377,32 @@ export class ProjectController {
         projectId: id,
         ...body,
         authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/stats')
+  @ApiOperation({
+    summary:
+      'Get professional project task stats (total, done, overdue, progress)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Project dashboard stats',
+    type: ProjectStatsResponseDto,
+  })
+  async getStats(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_STATS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

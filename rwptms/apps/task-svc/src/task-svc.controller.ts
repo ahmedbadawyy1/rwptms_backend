@@ -1302,6 +1302,66 @@ export class TaskSvcController {
     return counts;
   }
 
+  @MessagePattern(NATS_PATTERNS.TASK.PROJECT_PROGRESS_STATS)
+  async projectProgressStats(@Payload() payload: { projectId: string }) {
+    const rows = await this.issueRepo
+      .createQueryBuilder('i')
+      .select('COUNT(*)', 'total')
+      .addSelect(
+        "SUM(CASE WHEN i.status = 'done' THEN 1 ELSE 0 END)",
+        'done',
+      )
+      .addSelect(
+        "SUM(CASE WHEN i.status = 'in_progress' THEN 1 ELSE 0 END)",
+        'inProgress',
+      )
+      .addSelect(
+        "SUM(CASE WHEN i.status = 'review' THEN 1 ELSE 0 END)",
+        'review',
+      )
+      .addSelect(
+        "SUM(CASE WHEN i.status = 'todo' THEN 1 ELSE 0 END)",
+        'todo',
+      )
+      .addSelect(
+        "SUM(CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END)",
+        'cancelled',
+      )
+      .addSelect(
+        `SUM(
+          CASE
+            WHEN i.due_date IS NOT NULL
+              AND i.due_date < CURRENT_DATE
+              AND i.status NOT IN ('done', 'cancelled')
+            THEN 1
+            ELSE 0
+          END
+        )`,
+        'overdue',
+      )
+      .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.deleted_at IS NULL')
+      .getRawOne<{
+        total: string;
+        done: string;
+        inProgress: string;
+        review: string;
+        todo: string;
+        cancelled: string;
+        overdue: string;
+      }>();
+
+    return {
+      totalCount: Number(rows?.total ?? 0),
+      doneCount: Number(rows?.done ?? 0),
+      inProgressCount: Number(rows?.inProgress ?? 0),
+      reviewCount: Number(rows?.review ?? 0),
+      todoCount: Number(rows?.todo ?? 0),
+      cancelledCount: Number(rows?.cancelled ?? 0),
+      overdueCount: Number(rows?.overdue ?? 0),
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.TASK.COUNT_BY_COLUMN)
   async countByColumn(
     @Payload()
@@ -1334,6 +1394,31 @@ export class TaskSvcController {
       },
     });
     return { count: result };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.COUNT_OVERDUE_BY_PROJECT_IDS)
+  async countOverdueByProjectIds(
+    @Payload()
+    payload: {
+      projectIds: string[];
+    },
+  ) {
+    const projectIds = Array.isArray(payload.projectIds)
+      ? payload.projectIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+      : [];
+    if (projectIds.length === 0) {
+      return { overdueCount: 0 };
+    }
+    const overdueCount = await this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.project_id IN (:...projectIds)', { projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('i.due_date IS NOT NULL')
+      .andWhere('i.due_date < CURRENT_DATE')
+      .andWhere("i.status NOT IN ('done', 'cancelled')")
+      .getCount();
+
+    return { overdueCount };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.GET_STATS_FOR_USER)

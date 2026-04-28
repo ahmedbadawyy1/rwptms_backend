@@ -2325,6 +2325,14 @@
           }
         },
         {
+          "name": "Get Project Stats",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/projects/:id/stats",
+            "description": "Endpoint: GET /v1/projects/:id/stats\nPath params: id=<string>\nReturns: totalCount, doneCount, overdueCount, progressPct, and detailed status buckets."
+          }
+        },
+        {
           "name": "List Project Members",
           "request": {
             "method": "GET",

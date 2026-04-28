@@ -388,6 +388,28 @@ export class ProjectSvcController {
       });
     }
 
+    const summaryQb = qb.clone();
+    const allScopedProjects = await summaryQb.select(['p.id', 'p.status']).getMany();
+    const scopedProjectIds = allScopedProjects.map((project) => project.id);
+    const activeProjects = allScopedProjects.filter(
+      (project) => String(project.status ?? '').toLowerCase() !== 'archived',
+    ).length;
+    let overdueTasks = 0;
+    if (scopedProjectIds.length > 0) {
+      try {
+        const overdue = await firstValueFrom(
+          this.taskClient.send(NATS_PATTERNS.TASK.COUNT_OVERDUE_BY_PROJECT_IDS, {
+            projectIds: scopedProjectIds,
+          }),
+        );
+        overdueTasks = Number(
+          (overdue as { overdueCount?: number }).overdueCount ?? 0,
+        );
+      } catch {
+        overdueTasks = 0;
+      }
+    }
+
     qb.orderBy('p.created_at', 'DESC').skip(skip).take(limit);
 
     const [projects, total] = await qb.getManyAndCount();
@@ -436,6 +458,8 @@ export class ProjectSvcController {
         limit,
         totalPages: Math.ceil(total / limit),
         avgTeamSize,
+        activeProjects,
+        overdueTasks,
       },
     };
   }
@@ -483,6 +507,45 @@ export class ProjectSvcController {
       board,
       stats: progress,
     };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_STATS)
+  async getProjectStats(
+    @Payload()
+    payload: { userId: string; orgId?: string; projectId: string; authRole?: string },
+  ) {
+    const role = (payload.authRole ?? '').toLowerCase();
+    const isOrgWideRole = role === 'org_admin' || role === 'super_admin';
+    if (isOrgWideRole) {
+      await this.projectService.assertViewAccess(
+        payload.userId,
+        payload.projectId,
+        payload.orgId,
+        payload.authRole,
+      );
+    } else {
+      // Managers/employees must be explicit members for this endpoint.
+      await this.projectService.assertMembership(
+        payload.userId,
+        payload.projectId,
+        payload.orgId,
+      );
+    }
+
+    const where: { id: string; organizationId?: string } = { id: payload.projectId };
+    if (payload.orgId && payload.orgId.trim()) {
+      where.organizationId = payload.orgId;
+    }
+
+    const project = await this.projectRepo.findOne({ where });
+    if (!project) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Project not found',
+      });
+    }
+
+    return this.projectService.computeProgress(payload.projectId, this.taskClient);
   }
 
   @MessagePattern(NATS_PATTERNS.PROJECT.LIST_MEMBERS)

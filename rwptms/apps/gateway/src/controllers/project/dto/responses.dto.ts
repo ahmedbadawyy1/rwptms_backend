@@ -41,6 +41,39 @@ export class ProjectActionDataDto {
   message?: string;
 }
 
+export class ProjectStatsDataDto {
+  @ApiProperty({ example: 24 })
+  totalCount!: number;
+
+  @ApiProperty({ example: 7 })
+  doneCount!: number;
+
+  @ApiProperty({ example: 2 })
+  overdueCount!: number;
+
+  @ApiProperty({ example: 29.2 })
+  progressPct!: number;
+
+  @ApiProperty({ example: 8 })
+  todoCount!: number;
+
+  @ApiProperty({ example: 6 })
+  inProgressCount!: number;
+
+  @ApiProperty({ example: 3 })
+  reviewCount!: number;
+
+  @ApiProperty({ example: 0 })
+  cancelledCount!: number;
+
+  @ApiProperty({
+    example: 29.2,
+    description:
+      'Backward-compatible alias for progressPct to avoid frontend breakage.',
+  })
+  completionPct!: number;
+}
+
 export class ProjectSuccessResponseDto extends ApiSuccessEnvelopeDto {
   @ApiProperty({
     type: ProjectDataDto,
@@ -59,6 +92,11 @@ export class ProjectCollectionResponseDto extends ApiSuccessEnvelopeDto {
   data!: ProjectDataDto[];
 }
 
+export class ProjectStatsResponseDto extends ApiSuccessEnvelopeDto {
+  @ApiProperty({ type: ProjectStatsDataDto })
+  data!: ProjectStatsDataDto;
+}
+
 export class ProjectListMetaDto extends ApiPaginationMetaDto {
   @ApiProperty({
     example: 5.25,
@@ -66,6 +104,20 @@ export class ProjectListMetaDto extends ApiPaginationMetaDto {
       'Average team size (member count) across the projects in the current response page.',
   })
   avgTeamSize!: number;
+
+  @ApiProperty({
+    example: 12,
+    description:
+      'Number of active (non-archived) projects within the current filtered scope.',
+  })
+  activeProjects!: number;
+
+  @ApiProperty({
+    example: 9,
+    description:
+      'Total overdue tasks across all projects in the current filtered scope.',
+  })
+  overdueTasks!: number;
 }
 
 export class ProjectPaginatedResponseDto extends ApiSuccessEnvelopeDto {

@@ -76,36 +76,52 @@ export class ProjectService {
     projectId: string,
     taskClient: ClientProxy,
   ): Promise<{
+    totalCount: number;
     todoCount: number;
     inProgressCount: number;
     reviewCount: number;
     doneCount: number;
+    overdueCount: number;
+    cancelledCount: number;
+    progressPct: number;
     completionPct: number;
   }> {
     try {
       const stats = await firstValueFrom(
-        taskClient.send(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS, {
+        taskClient.send(NATS_PATTERNS.TASK.PROJECT_PROGRESS_STATS, {
           projectId,
         }),
       );
+      const totalCount = stats.totalCount ?? 0;
       const todoCount = stats.todoCount ?? 0;
       const inProgressCount = stats.inProgressCount ?? 0;
       const reviewCount = stats.reviewCount ?? 0;
       const doneCount = stats.doneCount ?? 0;
-      const total = todoCount + inProgressCount + reviewCount + doneCount;
+      const overdueCount = stats.overdueCount ?? 0;
+      const cancelledCount = stats.cancelledCount ?? 0;
+      const progressPct =
+        totalCount > 0 ? Number(((doneCount / totalCount) * 100).toFixed(1)) : 0;
       return {
+        totalCount,
         todoCount,
         inProgressCount,
         reviewCount,
         doneCount,
-        completionPct: total > 0 ? Math.round((doneCount / total) * 100) : 0,
+        overdueCount,
+        cancelledCount,
+        progressPct,
+        completionPct: progressPct,
       };
     } catch {
       return {
+        totalCount: 0,
         todoCount: 0,
         inProgressCount: 0,
         reviewCount: 0,
         doneCount: 0,
+        overdueCount: 0,
+        cancelledCount: 0,
+        progressPct: 0,
         completionPct: 0,
       };
     }
