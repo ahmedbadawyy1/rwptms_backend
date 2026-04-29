@@ -465,6 +465,84 @@ export class UserSvcController {
     return { results };
   }
 
+  @MessagePattern(NATS_PATTERNS.USER.RESEND_INVITE)
+  async resendInvite(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const target = await this.userRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!target) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'User not found',
+      });
+    }
+    if (target.status !== UserStatus.INVITED) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Can only resend invites for pending invited users',
+      });
+    }
+
+    await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.INVITE_REVOKE, {
+        orgId: payload.orgId,
+        email: target.email.toLowerCase(),
+      }),
+    );
+    const { token } = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.INVITE_CREATE, {
+        orgId: payload.orgId,
+        email: target.email.toLowerCase(),
+        role: target.role,
+      }),
+    );
+
+    this.eventClient.emit('user.invited', {
+      userId: target.id,
+      email: target.email,
+      orgId: payload.orgId,
+      invitationToken: token,
+      role: target.role,
+    });
+
+    return { user: target, invitationToken: token };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.DELETE_PENDING_INVITE)
+  async deletePendingInvite(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    const target = await this.userRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
+    if (!target) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'User not found',
+      });
+    }
+    if (target.status !== UserStatus.INVITED) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Only pending invited users can be permanently deleted',
+      });
+    }
+
+    await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.INVITE_REVOKE, {
+        orgId: payload.orgId,
+        email: target.email.toLowerCase(),
+      }),
+    );
+    await this.userRepo.delete({ id: target.id, organizationId: payload.orgId });
+
+    return { success: true };
+  }
+
   @MessagePattern(NATS_PATTERNS.USER.GET_USER)
   async getUser(
     @Payload() payload: { userId: string; orgId: string; id: string },

@@ -15,6 +15,7 @@ export const NATS_PATTERNS = {
     INVITE_VALIDATE: 'auth.invite.validate',
     INVITE_CREATE: 'auth.invite.create',
     INVITE_ACCEPT: 'auth.invite.accept',
+    INVITE_REVOKE: 'auth.invite.revoke',
     FORGOT_PASSWORD: 'auth.forgot_password',
     PASSWORD_RESET: 'auth.password.reset',
     CHANGE_PASSWORD: 'auth.change_password',
@@ -36,6 +37,8 @@ export const NATS_PATTERNS = {
     LIST_ORG_PEERS: 'user.list_org_peers',
     INVITE_USER: 'user.invite_user',
     INVITE_BULK: 'user.invite_bulk',
+    RESEND_INVITE: 'user.resend_invite',
+    DELETE_PENDING_INVITE: 'user.delete_pending_invite',
     GET_USER: 'user.get_user',
     UPDATE_USER: 'user.update_user',
     DEACTIVATE_USER: 'user.deactivate_user',
@@ -73,6 +76,12 @@ export const NATS_PATTERNS = {
     DELETE_COLUMN: 'project.delete_column',
     ADD_MEMBER: 'project.add_member',
     REMOVE_MEMBER: 'project.remove_member',
+    /** Exclude a team member from auto-sync into a project */
+    EXCLUDE_TEAM_MEMBER: 'project.exclude_team_member',
+    /** Remove team member exclusion from auto-sync */
+    UNEXCLUDE_TEAM_MEMBER: 'project.unexclude_team_member',
+    /** List exclusions for project/team member auto-sync */
+    LIST_TEAM_MEMBER_EXCLUSIONS: 'project.list_team_member_exclusions',
     /** §16.1 — sprints */
     LIST_SPRINTS: 'project.list_sprints',
     CREATE_SPRINT: 'project.create_sprint',

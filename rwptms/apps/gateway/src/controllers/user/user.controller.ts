@@ -600,6 +600,58 @@ export class UserController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('users/:id/invite-resend')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Resend pending invite email',
+    description:
+      'Regenerates invite token for a pending invited user and sends invitation email again.',
+  })
+  @ApiOkResponse({ type: InviteUserResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  async resendInvite(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.RESEND_INVITE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('users/:id/pending-invite')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Hard delete pending invited user',
+    description:
+      'Permanently deletes a user record only when status is invited, and revokes outstanding invite tokens.',
+  })
+  @ApiOkResponse({ type: UserActionResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  async deletePendingInvite(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.DELETE_PENDING_INVITE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('users/:id')
   @ApiOperation({ summary: 'Get user by ID (same org)' })
   @ApiOkResponse({

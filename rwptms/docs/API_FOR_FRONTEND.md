@@ -56,3 +56,14 @@ Endpoints are grouped by tag: **Auth**, **Users**, **Projects**, **Tasks**, **Ti
 - **TypeScript request/response interfaces:** [docs/api/frontend-types.ts](./api/frontend-types.ts) — copy into your frontend or point Cursor at it.
 - **Per-domain endpoint docs (request + response for each route):**
   - [Auth](./api/01-auth.md) · [Users](./api/02-users.md) · [Projects](./api/03-projects.md) · [Tasks](./api/04-tasks.md) · [Time](./api/05-time.md) · [Agent](./api/06-agent.md) · [Screenshots](./api/07-screenshots.md) · [Reports](./api/08-reports.md) · [Notifications](./api/09-notifications.md) · [Admin](./api/10-admin.md) · [Super Admin](./api/11-super-admin.md) · [Communication (chat, voice, threads)](./api/26-communication-frontend-integration.md)
+
+---
+
+## Pending invite lifecycle (frontend)
+
+For users with `status: "invited"`:
+
+- **Resend invite:** `POST /v1/users/:id/invite-resend`
+- **Delete pending invite:** `DELETE /v1/users/:id/pending-invite`
+
+Both are restricted to org admins/managers and are intended for invite management before acceptance.

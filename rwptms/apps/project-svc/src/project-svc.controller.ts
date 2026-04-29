@@ -25,6 +25,7 @@ import {
   ProjectKeySequence,
   ProjectMember,
   ProjectTeam,
+  ProjectTeamMemberExclusion,
   ProjectVersion,
   Sprint,
   SprintSnapshot,
@@ -54,6 +55,8 @@ export class ProjectSvcController {
     private readonly projectMemberRepo: Repository<ProjectMember>,
     @InjectRepository(ProjectTeam)
     private readonly projectTeamRepo: Repository<ProjectTeam>,
+    @InjectRepository(ProjectTeamMemberExclusion)
+    private readonly projectTeamMemberExclusionRepo: Repository<ProjectTeamMemberExclusion>,
     @InjectRepository(KanbanColumn)
     private readonly columnRepo: Repository<KanbanColumn>,
     @InjectRepository(ProjectBoard)
@@ -170,6 +173,26 @@ export class ProjectSvcController {
     return `P${Date.now().toString(36)}`.toUpperCase().slice(0, 10);
   }
 
+  private async ensureProjectMember(
+    projectId: string,
+    userId: string,
+    role: 'admin' | 'manager' | 'developer' = 'developer',
+  ): Promise<void> {
+    const existing = await this.projectMemberRepo.findOne({
+      where: { projectId, userId },
+    });
+    if (!existing) {
+      await this.projectMemberRepo.save(
+        this.projectMemberRepo.create({ projectId, userId, role }),
+      );
+      return;
+    }
+    if (existing.role !== role) {
+      existing.role = role;
+      await this.projectMemberRepo.save(existing);
+    }
+  }
+
   @MessagePattern(NATS_PATTERNS.PROJECT.CREATE)
   async createProject(
     @Payload()
@@ -178,6 +201,12 @@ export class ProjectSvcController {
       orgId: string;
       name: string;
       description?: string;
+      startDate?: string;
+      targetDate?: string;
+      estimatedHours?: number;
+      memberUserIds?: string[];
+      excludedMemberUserIds?: string[];
+      managerUserId?: string;
       key?: string;
       type?: string;
       leadId?: string;
@@ -209,8 +238,14 @@ export class ProjectSvcController {
         name: normalizedName.slice(0, 150),
         key,
         description: payload.description ?? null,
+        startDate: payload.startDate ?? null,
+        targetDate: payload.targetDate ?? null,
+        estimatedHours:
+          payload.estimatedHours !== undefined
+            ? String(payload.estimatedHours)
+            : null,
+        leadId: payload.managerUserId ?? payload.leadId ?? null,
         type: payload.type?.trim() || 'scrum',
-        leadId: payload.leadId ?? null,
         iconUrl: payload.iconUrl ?? null,
         color: payload.color ?? '#6366F1',
         isPrivate: payload.isPrivate ?? false,
@@ -294,19 +329,47 @@ export class ProjectSvcController {
     }));
     await this.boardRepo.save(board);
 
-    await this.projectMemberRepo.save(
-      this.projectMemberRepo.create({
-        projectId: project.id,
-        userId: payload.userId,
-        role: 'admin',
-      }),
-    );
+    await this.ensureProjectMember(project.id, payload.userId, 'admin');
+    if (payload.managerUserId) {
+      await this.ensureProjectMember(project.id, payload.managerUserId, 'manager');
+    }
+    if (Array.isArray(payload.memberUserIds)) {
+      for (const memberUserId of payload.memberUserIds) {
+        if (memberUserId && memberUserId !== payload.userId) {
+          await this.ensureProjectMember(project.id, memberUserId, 'developer');
+        }
+      }
+    }
 
     if (payload.teamIds?.length) {
       for (const teamId of payload.teamIds) {
         await this.projectTeamRepo.save(
           this.projectTeamRepo.create({ projectId: project.id, teamId }),
         );
+      }
+    }
+    if (
+      Array.isArray(payload.teamIds) &&
+      payload.teamIds.length > 0 &&
+      Array.isArray(payload.excludedMemberUserIds) &&
+      payload.excludedMemberUserIds.length > 0
+    ) {
+      const uniqueTeamIds = [...new Set(payload.teamIds.map((id) => String(id)))];
+      const uniqueExcluded = [
+        ...new Set(payload.excludedMemberUserIds.map((id) => String(id))),
+      ];
+      for (const teamId of uniqueTeamIds) {
+        for (const memberUserId of uniqueExcluded) {
+          await this.projectTeamMemberExclusionRepo
+            .save(
+              this.projectTeamMemberExclusionRepo.create({
+                projectId: project.id,
+                teamId,
+                userId: memberUserId,
+              }),
+            )
+            .catch(() => undefined);
+        }
       }
     }
 
@@ -636,6 +699,32 @@ export class ProjectSvcController {
       project.description =
         typeof payload.description === 'string' ? payload.description : null;
     }
+    if (payload.startDate !== undefined) {
+      project.startDate =
+        typeof payload.startDate === 'string' ? payload.startDate : null;
+    }
+    if (payload.targetDate !== undefined) {
+      project.targetDate =
+        typeof payload.targetDate === 'string' ? payload.targetDate : null;
+    }
+    if (payload.estimatedHours !== undefined) {
+      project.estimatedHours =
+        typeof payload.estimatedHours === 'number' &&
+        Number.isFinite(payload.estimatedHours)
+          ? String(payload.estimatedHours)
+          : null;
+    }
+    if (payload.managerUserId !== undefined) {
+      project.leadId =
+        typeof payload.managerUserId === 'string' ? payload.managerUserId : null;
+    }
+    if (
+      payload.ownerUserId !== undefined &&
+      typeof payload.ownerUserId === 'string' &&
+      payload.ownerUserId.trim().length > 0
+    ) {
+      project.createdBy = payload.ownerUserId;
+    }
     if (payload.color !== undefined && typeof payload.color === 'string') {
       project.color = payload.color;
     }
@@ -668,6 +757,55 @@ export class ProjectSvcController {
     }
 
     const saved = await this.projectRepo.save(project);
+
+    if (payload.teamIds !== undefined && Array.isArray(payload.teamIds)) {
+      const uniqueTeamIds = [...new Set(payload.teamIds.map((id) => String(id)))];
+      await this.projectTeamRepo.delete({ projectId: saved.id });
+      await this.projectTeamMemberExclusionRepo.delete({ projectId: saved.id });
+      if (uniqueTeamIds.length > 0) {
+        await this.projectTeamRepo.save(
+          uniqueTeamIds.map((teamId) =>
+            this.projectTeamRepo.create({ projectId: saved.id, teamId }),
+          ),
+        );
+      }
+      if (
+        Array.isArray(payload.excludedMemberUserIds) &&
+        payload.excludedMemberUserIds.length > 0
+      ) {
+        const uniqueExcluded = [
+          ...new Set(payload.excludedMemberUserIds.map((id) => String(id))),
+        ];
+        for (const teamId of uniqueTeamIds) {
+          for (const memberUserId of uniqueExcluded) {
+            await this.projectTeamMemberExclusionRepo
+              .save(
+                this.projectTeamMemberExclusionRepo.create({
+                  projectId: saved.id,
+                  teamId,
+                  userId: memberUserId,
+                }),
+              )
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
+
+    if (payload.ownerUserId && typeof payload.ownerUserId === 'string') {
+      await this.ensureProjectMember(saved.id, payload.ownerUserId, 'admin');
+    }
+    if (payload.managerUserId && typeof payload.managerUserId === 'string') {
+      await this.ensureProjectMember(saved.id, payload.managerUserId, 'manager');
+    }
+    if (Array.isArray(payload.memberUserIds)) {
+      const users = [...new Set(payload.memberUserIds.map((id) => String(id)))];
+      for (const memberUserId of users) {
+        if (memberUserId) {
+          await this.ensureProjectMember(saved.id, memberUserId, 'developer');
+        }
+      }
+    }
 
     const board = await this.boardRepo.findOne({
       where: { projectId: saved.id },
@@ -983,6 +1121,132 @@ export class ProjectSvcController {
     return { success: true };
   }
 
+  @MessagePattern(NATS_PATTERNS.PROJECT.EXCLUDE_TEAM_MEMBER)
+  async excludeTeamMember(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      teamId: string;
+      memberUserId: string;
+      authRole?: string;
+    },
+  ) {
+    const allowed = await this.isProjectAdminOrOrgAdmin(
+      payload.userId,
+      payload.authRole,
+      payload.projectId,
+    );
+    if (!allowed) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient permissions',
+      });
+    }
+    const exists = await this.projectTeamRepo.findOne({
+      where: { projectId: payload.projectId, teamId: payload.teamId },
+    });
+    if (!exists) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Team is not assigned to this project',
+      });
+    }
+
+    const exclusion = this.projectTeamMemberExclusionRepo.create({
+      projectId: payload.projectId,
+      teamId: payload.teamId,
+      userId: payload.memberUserId,
+    });
+    await this.projectTeamMemberExclusionRepo
+      .save(exclusion)
+      .catch(async () =>
+        this.projectTeamMemberExclusionRepo.findOne({
+          where: {
+            projectId: payload.projectId,
+            teamId: payload.teamId,
+            userId: payload.memberUserId,
+          },
+        }),
+      );
+
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UNEXCLUDE_TEAM_MEMBER)
+  async unexcludeTeamMember(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      teamId: string;
+      memberUserId: string;
+      authRole?: string;
+    },
+  ) {
+    const allowed = await this.isProjectAdminOrOrgAdmin(
+      payload.userId,
+      payload.authRole,
+      payload.projectId,
+    );
+    if (!allowed) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient permissions',
+      });
+    }
+
+    await this.projectTeamMemberExclusionRepo.delete({
+      projectId: payload.projectId,
+      teamId: payload.teamId,
+      userId: payload.memberUserId,
+    });
+
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_TEAM_MEMBER_EXCLUSIONS)
+  async listTeamMemberExclusions(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      teamId?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    const where: {
+      projectId: string;
+      teamId?: string;
+    } = { projectId: payload.projectId };
+    if (payload.teamId && payload.teamId.trim()) {
+      where.teamId = payload.teamId;
+    }
+    const exclusions = await this.projectTeamMemberExclusionRepo.find({
+      where,
+      order: { createdAt: 'DESC' },
+    });
+    return {
+      projectId: payload.projectId,
+      teamId: payload.teamId ?? null,
+      exclusions: exclusions.map((row) => ({
+        id: row.id,
+        teamId: row.teamId,
+        userId: row.userId,
+        createdAt: row.createdAt,
+      })),
+    };
+  }
+
   @EventPattern('team.member_added')
   async syncTeamMembership(
     @Payload() payload: { teamId: string; userId: string; orgId: string },
@@ -995,6 +1259,14 @@ export class ProjectSvcController {
       .getMany();
 
     for (const pt of projectTeams) {
+      const isExcluded = await this.projectTeamMemberExclusionRepo.findOne({
+        where: {
+          projectId: pt.projectId,
+          teamId: payload.teamId,
+          userId: payload.userId,
+        },
+      });
+      if (isExcluded) continue;
       const exists = await this.projectMemberRepo.findOne({
         where: { projectId: pt.projectId, userId: payload.userId },
       });

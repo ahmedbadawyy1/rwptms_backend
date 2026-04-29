@@ -1520,6 +1520,54 @@
           ]
         },
         {
+          "name": "Resend Invite",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/users/:id/invite-resend",
+            "description": "Endpoint: POST /v1/users/:id/invite-resend\nPath params: id=<invited-user-uuid>\nNo body."
+          },
+          "response": [
+            {
+              "name": "200 Success",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"user\": {\n      \"id\": \"2c7f3a7d-10e2-4d7b-a2e7-7f0a7b0b2b1c\",\n      \"status\": \"invited\"\n    },\n    \"invitationToken\": \"inv_xxx\"\n  }\n}"
+            },
+            {
+              "name": "400 Bad Request",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"VALIDATION_ERROR\",\n    \"message\": \"Can only resend invites for pending invited users\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Delete Pending Invite",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/v1/users/:id/pending-invite",
+            "description": "Endpoint: DELETE /v1/users/:id/pending-invite\nPath params: id=<invited-user-uuid>\nNo body."
+          },
+          "response": [
+            {
+              "name": "200 Success",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"success\": true\n  }\n}"
+            },
+            {
+              "name": "400 Bad Request",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"VALIDATION_ERROR\",\n    \"message\": \"Only pending invited users can be permanently deleted\"\n  }\n}"
+            }
+          ]
+        },
+        {
           "name": "Get User By Id",
           "request": {
             "method": "GET",
@@ -2185,9 +2233,27 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Website Redesign\",\n  \"description\": \"Revamp marketing website and onboarding flow.\",\n  \"startDate\": \"2026-04-20\",\n  \"targetDate\": \"2026-06-30\",\n  \"teamIds\": [\n    \"6b4d9f0c-7f1f-4a77-b2c8-7a2b4d08f6e3\"\n  ],\n  \"color\": \"#3b82f6\",\n  \"estimatedHours\": 120\n}"
+              "raw": "{\n  \"name\": \"Website Redesign\",\n  \"description\": \"Revamp marketing website and onboarding flow.\",\n  \"startDate\": \"2026-04-20\",\n  \"targetDate\": \"2026-06-30\",\n  \"teamIds\": [\n    \"6b4d9f0c-7f1f-4a77-b2c8-7a2b4d08f6e3\"\n  ],\n  \"memberUserIds\": [\n    \"8d57c3d1-6c65-4e9c-8b2a-ea8c8d2b1b8f\"\n  ],\n  \"excludedMemberUserIds\": [\n    \"01b2f87f-3a0f-4bc9-9ef7-7d9853f7d7f2\"\n  ],\n  \"managerUserId\": \"8d57c3d1-6c65-4e9c-8b2a-ea8c8d2b1b8f\",\n  \"color\": \"#3b82f6\",\n  \"estimatedHours\": 120\n}"
             },
             "description": "Endpoint: POST /v1/projects\nBody fields: JSON object (see example body)."
+          }
+        },
+        {
+          "name": "Preview Team Members",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/projects/teams/members-preview",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"teamIds\": [\n    \"6b4d9f0c-7f1f-4a77-b2c8-7a2b4d08f6e3\"\n  ]\n}"
+            },
+            "description": "Endpoint: POST /v1/projects/teams/members-preview\nBody fields: teamIds[]"
           }
         },
         {
@@ -2325,6 +2391,14 @@
           }
         },
         {
+          "name": "Get Project Overview",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/projects/:id/overview",
+            "description": "Endpoint: GET /v1/projects/:id/overview\nPath params: id=<string>\nReturns full overview data for cards/details/task statistics."
+          }
+        },
+        {
           "name": "Get Project Stats",
           "request": {
             "method": "GET",
@@ -2353,9 +2427,27 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Website Redesign v2\",\n  \"description\": \"Expanded scope with analytics revamp.\",\n  \"status\": \"active\",\n  \"startDate\": \"2026-04-20\",\n  \"targetDate\": \"2026-07-15\",\n  \"teamIds\": [\n    \"6b4d9f0c-7f1f-4a77-b2c8-7a2b4d08f6e3\"\n  ],\n  \"color\": \"#22c55e\",\n  \"estimatedHours\": 180,\n  \"isArchived\": false\n}"
+              "raw": "{\n  \"name\": \"Website Redesign v2\",\n  \"description\": \"Expanded scope with analytics revamp.\",\n  \"status\": \"active\",\n  \"startDate\": \"2026-04-20\",\n  \"targetDate\": \"2026-07-15\",\n  \"teamIds\": [\n    \"6b4d9f0c-7f1f-4a77-b2c8-7a2b4d08f6e3\"\n  ],\n  \"memberUserIds\": [\n    \"8d57c3d1-6c65-4e9c-8b2a-ea8c8d2b1b8f\"\n  ],\n  \"excludedMemberUserIds\": [\n    \"01b2f87f-3a0f-4bc9-9ef7-7d9853f7d7f2\"\n  ],\n  \"managerUserId\": \"8d57c3d1-6c65-4e9c-8b2a-ea8c8d2b1b8f\",\n  \"ownerUserId\": \"5f68dd24-1d07-430e-91b8-49f864793fce\",\n  \"color\": \"#22c55e\",\n  \"estimatedHours\": 180,\n  \"isArchived\": false\n}"
             },
             "description": "Endpoint: PATCH /v1/projects/:id\nPath params: id=<string>\nBody fields: JSON object (see example body)."
+          }
+        },
+        {
+          "name": "Change Project Ownership",
+          "request": {
+            "method": "PATCH",
+            "url": "{{base_url}}/v1/projects/:id/ownership",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ownerUserId\": \"5f68dd24-1d07-430e-91b8-49f864793fce\",\n  \"managerUserId\": \"8d57c3d1-6c65-4e9c-8b2a-ea8c8d2b1b8f\"\n}"
+            },
+            "description": "Endpoint: PATCH /v1/projects/:id/ownership\nPath params: id=<string>\nBody fields: ownerUserId, managerUserId"
           }
         },
         {
@@ -2488,6 +2580,30 @@
             "method": "DELETE",
             "url": "{{base_url}}/v1/projects/:id/members/:memberUserId",
             "description": "Endpoint: DELETE /v1/projects/:id/members/:memberUserId\nPath params: id=<string>, memberUserId=<string>\nNo request body required."
+          }
+        },
+        {
+          "name": "Exclude Team Member From Project Auto Sync",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude",
+            "description": "Endpoint: POST /v1/projects/:id/teams/:teamId/members/:memberUserId/exclude\nPath params: id=<string>, teamId=<string>, memberUserId=<string>\nPrevents future team-member auto sync into this project for this user."
+          }
+        },
+        {
+          "name": "Remove Team Member Auto Sync Exclusion",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude",
+            "description": "Endpoint: DELETE /v1/projects/:id/teams/:teamId/members/:memberUserId/exclude\nPath params: id=<string>, teamId=<string>, memberUserId=<string>\nRe-enables future team-member auto sync for this user."
+          }
+        },
+        {
+          "name": "List Team Member Auto Sync Exclusions",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/projects/:id/teams/exclusions?teamId=",
+            "description": "Endpoint: GET /v1/projects/:id/teams/exclusions\nPath params: id=<string>\nQuery: optional teamId=<string>"
           }
         }
       ]

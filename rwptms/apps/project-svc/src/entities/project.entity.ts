@@ -32,6 +32,15 @@ export class Project {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
+  @Column({ name: 'start_date', type: 'date', nullable: true })
+  startDate!: string | null;
+
+  @Column({ name: 'target_date', type: 'date', nullable: true })
+  targetDate!: string | null;
+
+  @Column({ name: 'estimated_hours', type: 'numeric', nullable: true })
+  estimatedHours!: string | null;
+
   @Column({ type: 'varchar', length: 20, default: 'scrum' })
   type!: string;
 

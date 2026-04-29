@@ -27,6 +27,12 @@ export class ProjectDataDto {
   targetDate?: string;
 
   @ApiPropertyOptional({
+    example: 120,
+    description: 'Estimated project effort in hours.',
+  })
+  estimatedHours?: number;
+
+  @ApiPropertyOptional({
     example: 6,
     description: 'Number of members assigned to this project.',
   })
@@ -95,6 +101,67 @@ export class ProjectCollectionResponseDto extends ApiSuccessEnvelopeDto {
 export class ProjectStatsResponseDto extends ApiSuccessEnvelopeDto {
   @ApiProperty({ type: ProjectStatsDataDto })
   data!: ProjectStatsDataDto;
+}
+
+export class ProjectOverviewSummaryDto {
+  @ApiProperty({ example: 3 })
+  members!: number;
+
+  @ApiProperty({ example: 120, nullable: true })
+  estimatedHours!: number | null;
+
+  @ApiProperty({ example: 22.2 })
+  progressPct!: number;
+}
+
+export class ProjectOverviewDetailsDto {
+  @ApiPropertyOptional({ example: '2026-04-20', nullable: true })
+  startDate?: string | null;
+
+  @ApiPropertyOptional({ example: '2026-07-15', nullable: true })
+  targetDate?: string | null;
+
+  @ApiProperty({ example: 'active' })
+  status!: string;
+}
+
+export class ProjectOverviewTaskStatisticsDto {
+  @ApiProperty({ example: 9 })
+  total!: number;
+
+  @ApiProperty({ example: 2 })
+  done!: number;
+
+  @ApiProperty({ example: 4 })
+  overdue!: number;
+
+  @ApiProperty({ example: 0 })
+  managedTeams!: number;
+}
+
+export class ProjectOverviewDataDto {
+  @ApiProperty({ example: '6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f' })
+  id!: string;
+
+  @ApiProperty({ example: 'Website Redesign' })
+  name!: string;
+
+  @ApiProperty({ type: ProjectOverviewSummaryDto })
+  summary!: ProjectOverviewSummaryDto;
+
+  @ApiProperty({ type: ProjectOverviewDetailsDto })
+  details!: ProjectOverviewDetailsDto;
+
+  @ApiProperty({ type: ProjectOverviewTaskStatisticsDto })
+  taskStatistics!: ProjectOverviewTaskStatisticsDto;
+
+  @ApiProperty({ type: ProjectStatsDataDto })
+  stats!: ProjectStatsDataDto;
+}
+
+export class ProjectOverviewResponseDto extends ApiSuccessEnvelopeDto {
+  @ApiProperty({ type: ProjectOverviewDataDto })
+  data!: ProjectOverviewDataDto;
 }
 
 export class ProjectListMetaDto extends ApiPaginationMetaDto {

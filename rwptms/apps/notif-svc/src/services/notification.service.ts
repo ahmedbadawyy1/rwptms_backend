@@ -49,6 +49,7 @@ export class NotificationService {
     body: string | null = null,
     referenceType: string | null = null,
     referenceId: string | null = null,
+    data: Record<string, unknown> | null = null,
   ): Promise<Notification> {
     const notif = this.notifRepo.create({
       userId,
@@ -59,6 +60,7 @@ export class NotificationService {
       body,
       referenceType,
       referenceId,
+      data,
     });
     const saved = await this.notifRepo.save(notif);
     this.eventClient.emit('notification.created', {

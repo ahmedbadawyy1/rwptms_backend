@@ -171,6 +171,10 @@ export class NotifSvcController {
         body,
         'message',
         payload.messageId,
+        {
+          channelId: payload.channelId,
+          channelName: payload.channelName ?? null,
+        },
       );
     }
   }

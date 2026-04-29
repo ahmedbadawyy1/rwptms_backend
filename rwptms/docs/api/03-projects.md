@@ -36,14 +36,20 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
 | Action | Method | Path | Description |
 |--------|--------|------|-------------|
 | **Create** project | POST | `/v1/projects` | Create a new project (and default columns). |
+| **Preview** team members | POST | `/v1/projects/teams/members-preview` | Resolve members from selected teams for selection UI before save. |
 | **List** projects | GET | `/v1/projects` | Paginated list for the org. |
 | **Get** one project | GET | `/v1/projects/:id` | Full project details. |
+| **Get** project overview | GET | `/v1/projects/:id/overview` | Professional one-call payload for overview page cards/sections. |
 | **Get** project stats | GET | `/v1/projects/:id/stats` | Professional task KPIs for dashboard cards. |
 | **Update** project | PATCH | `/v1/projects/:id` | Update name, description, dates, color, estimatedHours, etc. |
+| **Change** owner and manager | PATCH | `/v1/projects/:id/ownership` | Update project owner and manager in one call. |
 | **Update status / archive** | POST or DELETE | `/v1/projects/:id/archive` or `DELETE /v1/projects/:id` | Archive the project (sets it inactive). |
 | **List** members | GET | `/v1/projects/:id/members` | Members of the project. |
 | **Add** member | POST | `/v1/projects/:id/members` | Add a user to the project with a role. |
 | **Remove** member | DELETE | `/v1/projects/:id/members/:memberUserId` | Remove a member. |
+| **Exclude team member from auto-sync** | POST | `/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude` | Keep user in team, but prevent future auto-add to this project from team sync. |
+| **Remove auto-sync exclusion** | DELETE | `/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude` | Re-enable future team-to-project auto-sync for this user. |
+| **List auto-sync exclusions** | GET | `/v1/projects/:id/teams/exclusions` | List excluded users for all teams (or filter by `teamId`). |
 | **Get Kanban** | GET | `/v1/projects/:id/kanban` | Board with columns and tasks per column. |
 | **Create** column | POST | `/v1/projects/:id/columns` | Add a Kanban column. |
 | **Update** column | PATCH | `/v1/projects/:id/columns/:columnId` | Rename column, color, or isDoneCol. |
@@ -65,6 +71,9 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
   startDate?: string;        // date, e.g. "2025-01-15"
   targetDate?: string;       // date
   teamIds?: string[];       // UUIDs of teams to link
+  memberUserIds?: string[]; // selected users to add as project members
+  excludedMemberUserIds?: string[]; // users to exclude from future team auto-sync
+  managerUserId?: string;   // project manager
   color?: string;           // hex, e.g. "#3B82F6"
   estimatedHours?: number;
 }
@@ -94,6 +103,41 @@ These are also in **`docs/api/frontend-types.ts`** as `ProjectStatus`, `ProjectL
 ```
 
 **Frontend:** After create, use `response.data` as the new project; you can push it to your list or navigate to `/projects/${response.data.id}`.
+
+---
+
+## 1.1 Preview members for selected teams
+
+**POST** `/v1/projects/teams/members-preview`
+
+```ts
+// request
+{
+  teamIds: string[];
+}
+
+// response.data
+{
+  teamIds: string[];
+  teams: Array<{
+    teamId: string;
+    members: Array<{
+      userId: string;
+      email: string;
+      firstName: string;
+      lastName: string;
+      selected: true;
+    }>
+  }>
+}
+```
+
+Frontend flow:
+- user selects team chips
+- call preview endpoint
+- render members with checkboxes
+- send checked users via `memberUserIds`
+- send unchecked via `excludedMemberUserIds`
 
 ---
 
@@ -183,6 +227,41 @@ List items may include a `progress` field (e.g. task counts) depending on the ba
 
 ---
 
+## 3.0 Get project overview (single-call UI payload)
+
+**GET** `/v1/projects/:id/overview`
+
+Use this endpoint for the full Overview page (top cards + details + task statistics) in one call.
+
+```ts
+{
+  success: true,
+  data: {
+    id: string;
+    name: string;
+    summary: {
+      members: number;
+      estimatedHours: number | null;
+      progressPct: number;
+    };
+    details: {
+      startDate: string | null;
+      targetDate: string | null;
+      status: string;
+    };
+    taskStatistics: {
+      total: number;
+      done: number;
+      overdue: number;
+      managedTeams: number;
+    };
+    stats: ProjectStats; // same object from /:id/stats
+  };
+}
+```
+
+---
+
 ## 3.1 Get project stats (dashboard KPI endpoint)
 
 **GET** `/v1/projects/:id/stats`
@@ -248,6 +327,10 @@ Send **only the fields you want to change**. Omitted fields are left unchanged.
   startDate?: string;       // date
   targetDate?: string;       // date
   teamIds?: string[];       // UUIDs
+  memberUserIds?: string[]; // selected members to keep/add
+  excludedMemberUserIds?: string[]; // excluded from future auto-sync
+  managerUserId?: string;   // project manager
+  ownerUserId?: string;     // project owner (defaults creator on create)
   color?: string;           // hex
   estimatedHours?: number;
   isArchived?: boolean;     // true → status archived, false → status active
@@ -263,6 +346,25 @@ Send **only the fields you want to change**. Omitted fields are left unchanged.
 **Response:** `IApiResponse<Project>` — full updated project.
 
 **Frontend:** Replace the project in state with `response.data`, or merge: `setProject(prev => ({ ...prev, ...response.data }))`.
+
+---
+
+## 4.1 Change owner and manager
+
+**PATCH** `/v1/projects/:id/ownership`
+
+```ts
+{
+  ownerUserId: string;
+  managerUserId: string;
+}
+```
+
+This updates:
+- owner (`createdBy`)
+- manager (`leadId`)
+
+And ensures both are project members with suitable roles.
 
 ---
 
@@ -337,6 +439,26 @@ Both set the project to archived. **No request body.**
 **Response:** `IApiResponse<{ deleted?: boolean }>` or similar success payload.
 
 **Frontend:** Remove the user from your local members list (filter out `memberUserId`) or refetch the list.
+
+---
+
+## 8.1 Team member auto-sync exclusion (professional control)
+
+When teams are assigned to projects, new team members are auto-added to project members.  
+Use exclusion endpoints when you need an exception for one user.
+
+- **POST** `/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude`
+  - Adds an exclusion rule for that project+team+user.
+  - Future `team.member_added` sync will skip this user for this project.
+- **DELETE** `/v1/projects/:id/teams/:teamId/members/:memberUserId/exclude`
+  - Removes that exclusion rule and re-enables future auto-sync.
+- **GET** `/v1/projects/:id/teams/exclusions?teamId=<optional-team-id>`
+  - Returns current exclusions to render edit-state checkboxes.
+
+Notes:
+- This controls **future auto-sync only**.
+- If you also want to remove a currently assigned project member, call:
+  - `DELETE /v1/projects/:id/members/:memberUserId`
 
 ---
 

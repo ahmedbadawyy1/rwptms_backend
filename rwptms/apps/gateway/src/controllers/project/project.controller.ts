@@ -24,6 +24,7 @@ import {
   ApiNotFoundResponse,
   ApiUnauthorizedResponse,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
   getSchemaPath,
@@ -48,7 +49,10 @@ import {
   CreateSprintDto,
   UpdateBoardDto,
   CreateVersionDto,
+  TeamMembersPreviewRequestDto,
+  UpdateProjectOwnershipDto,
   ProjectCollectionResponseDto,
+  ProjectOverviewResponseDto,
   ProjectPaginatedResponseDto,
   ProjectStatsResponseDto,
   ProjectSuccessResponseDto,
@@ -60,6 +64,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 @ApiExtraModels(
   ProjectSuccessResponseDto,
   ProjectCollectionResponseDto,
+  ProjectOverviewResponseDto,
   ProjectPaginatedResponseDto,
   ProjectStatsResponseDto,
 )
@@ -79,6 +84,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 export class ProjectController {
   constructor(
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -113,6 +119,57 @@ export class ProjectController {
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('teams/members-preview')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Preview members resolved from selected team ids',
+  })
+  @ApiBody({ type: TeamMembersPreviewRequestDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Resolved members for team assignment UI',
+    type: ProjectSuccessResponseDto,
+  })
+  async previewTeamMembers(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: TeamMembersPreviewRequestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const teamIds = [...new Set((body.teamIds ?? []).map((id) => String(id)))];
+    const teams = await Promise.all(
+      teamIds.map(async (teamId) => {
+        const res = (await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.LIST_USERS, {
+            userId: user.userId,
+            orgId: user.orgId,
+            teamId,
+            page: 1,
+            limit: 500,
+          }),
+        ).catch(() => ({ data: [] }))) as { data?: Array<Record<string, unknown>> };
+        const members = Array.isArray(res.data)
+          ? res.data.map((u) => ({
+              userId: String(u.id ?? ''),
+              email: String(u.email ?? ''),
+              firstName: String(u.firstName ?? ''),
+              lastName: String(u.lastName ?? ''),
+              selected: true,
+            }))
+          : [];
+        return { teamId, members };
+      }),
+    );
+    return wrapResponse(
+      {
+        teamIds,
+        teams,
+      },
+      undefined,
+      this.reqId(req),
+    );
   }
 
   @Get()
@@ -408,6 +465,84 @@ export class ProjectController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get(':id/overview')
+  @ApiOperation({
+    summary: 'Get complete professional overview data for project page',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Overview payload with summary, details, and task statistics',
+    type: ProjectOverviewResponseDto,
+  })
+  async getOverview(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = (await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        id,
+      }),
+    )) as {
+      id: string;
+      name: string;
+      status?: string;
+      startDate?: string | null;
+      targetDate?: string | null;
+      estimatedHours?: string | number | null;
+      members?: unknown[];
+      teams?: unknown[];
+      stats?: {
+        totalCount?: number;
+        doneCount?: number;
+        overdueCount?: number;
+        progressPct?: number;
+        completionPct?: number;
+      } & Record<string, unknown>;
+    };
+    const membersCount = Array.isArray(data.members) ? data.members.length : 0;
+    const managedTeams = Array.isArray(data.teams) ? data.teams.length : 0;
+    const stats = data.stats ?? {};
+    const progressPct = Number(stats.progressPct ?? stats.completionPct ?? 0);
+    const estimatedRaw = data.estimatedHours;
+    const estimatedHours =
+      estimatedRaw === null || estimatedRaw === undefined
+        ? null
+        : Number(estimatedRaw);
+
+    return wrapResponse(
+      {
+        id: data.id,
+        name: data.name,
+        summary: {
+          members: membersCount,
+          estimatedHours:
+            estimatedHours !== null && Number.isFinite(estimatedHours)
+              ? estimatedHours
+              : null,
+          progressPct,
+        },
+        details: {
+          startDate: data.startDate ?? null,
+          targetDate: data.targetDate ?? null,
+          status: data.status ?? 'active',
+        },
+        taskStatistics: {
+          total: Number(stats.totalCount ?? 0),
+          done: Number(stats.doneCount ?? 0),
+          overdue: Number(stats.overdueCount ?? 0),
+          managedTeams,
+        },
+        stats,
+      },
+      undefined,
+      this.reqId(req),
+    );
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get project by ID' })
   @ApiResponse({
@@ -481,6 +616,35 @@ export class ProjectController {
         role: user.role,
         id,
         ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/ownership')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Change project owner and manager' })
+  @ApiBody({ type: UpdateProjectOwnershipDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Ownership updated',
+    type: ProjectSuccessResponseDto,
+  })
+  async updateOwnership(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: UpdateProjectOwnershipDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        role: user.role,
+        id,
+        ownerUserId: body.ownerUserId,
+        managerUserId: body.managerUserId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -747,6 +911,99 @@ export class ProjectController {
         authRole: user.role,
         projectId: id,
         memberUserId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/teams/:teamId/members/:memberUserId/exclude')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary:
+      'Exclude a team member from project auto-sync (future team sync will skip this user)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Excluded from team-to-project auto assignment',
+    type: ProjectSuccessResponseDto,
+  })
+  async excludeTeamMember(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @Param('memberUserId') memberUserId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.EXCLUDE_TEAM_MEMBER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        teamId,
+        memberUserId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/teams/:teamId/members/:memberUserId/exclude')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Remove team member project auto-sync exclusion' })
+  @ApiResponse({
+    status: 200,
+    description: 'Exclusion removed',
+    type: ProjectSuccessResponseDto,
+  })
+  async unexcludeTeamMember(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @Param('memberUserId') memberUserId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UNEXCLUDE_TEAM_MEMBER, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        teamId,
+        memberUserId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/teams/exclusions')
+  @ApiOperation({
+    summary: 'List team-member auto-sync exclusions for a project',
+  })
+  @ApiQuery({
+    name: 'teamId',
+    required: false,
+    description: 'Optional team id to filter exclusions by team.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Exclusions for all teams or for a specific team',
+    type: ProjectSuccessResponseDto,
+  })
+  async listTeamMemberExclusions(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Query('teamId') teamId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_TEAM_MEMBER_EXCLUSIONS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        teamId: teamId?.trim() || undefined,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

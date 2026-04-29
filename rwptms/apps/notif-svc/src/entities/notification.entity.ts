@@ -58,6 +58,9 @@ export class Notification {
   @Column({ name: 'reference_id', type: 'uuid', nullable: true })
   referenceId!: string | null;
 
+  @Column({ type: 'jsonb', nullable: true })
+  data!: Record<string, unknown> | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

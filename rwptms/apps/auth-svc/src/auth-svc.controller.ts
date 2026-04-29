@@ -774,4 +774,13 @@ export class AuthSvcController {
       role: inv.role,
     };
   }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.INVITE_REVOKE)
+  async inviteRevoke(@Payload() payload: { orgId: string; email: string }) {
+    await this.invitationRepo.delete({
+      orgId: payload.orgId,
+      email: payload.email.toLowerCase(),
+    });
+    return { success: true };
+  }
 }

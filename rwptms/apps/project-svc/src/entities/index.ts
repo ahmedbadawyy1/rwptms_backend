@@ -6,6 +6,7 @@ export * from './project-version.entity';
 export * from './project-label.entity';
 export * from './project-member.entity';
 export * from './project-team.entity';
+export * from './project-team-member-exclusion.entity';
 export * from './kanban-column.entity';
 export * from './automation-rule.entity';
 export * from './workflow.entity';

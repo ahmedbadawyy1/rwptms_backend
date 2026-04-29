@@ -115,6 +115,34 @@ e.g. `{ id, name, slug, timezone, logoUrl, plan, maxUsers, workStartTime, workEn
 
 ---
 
+## POST /v1/users/:id/invite-resend
+
+**Who:** `org_admin` or `manager` (same organization only).
+
+Resends invitation for a **pending invited** user only (`status = invited`).
+
+- Revokes old invite tokens for that email in the org.
+- Generates a fresh token.
+- Triggers invitation email event again.
+
+**Response:** `IApiResponse<{ user: User; invitationToken: string }>`
+
+---
+
+## DELETE /v1/users/:id/pending-invite
+
+**Who:** `org_admin` or `manager` (same organization only).
+
+Hard-deletes a user **only when** their status is still `invited` (not accepted yet).
+
+- Revokes outstanding invite tokens for that email in the org.
+- Permanently removes pending invited user record.
+- Allows inviting the same email again later.
+
+**Response:** `IApiResponse<{ success: true }>`
+
+---
+
 ## GET /v1/users/:id
 
 **Response:** `IApiResponse<User>`
@@ -183,3 +211,25 @@ e.g. `{ id, name, slug, timezone, logoUrl, plan, maxUsers, workStartTime, workEn
 ## DELETE /v1/teams/:id/members/:userId
 
 **Response:** `IApiResponse<{ deleted: boolean }>`
+
+---
+
+## Frontend handling for pending invites
+
+Recommended SaaS-style states and actions in users table:
+
+- `status = invited`:
+  - Show **Resend invite** action -> `POST /v1/users/:id/invite-resend`
+  - Show **Delete pending invite** action -> `DELETE /v1/users/:id/pending-invite`
+- `status != invited`:
+  - Hide/disable both actions
+
+Suggested error UX:
+
+- `VALIDATION_ERROR`: show clear inline message (e.g. "User already accepted invite" or "Only invited users can be deleted")
+- `NOT_FOUND`: show "User no longer exists", then refresh list
+
+After success:
+
+- On resend: show toast "Invitation resent"
+- On delete pending: remove row from list (or refetch users) and allow reinvite flow
