@@ -17,6 +17,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadedFile } from '@nestjs/common';
 import {
@@ -37,6 +38,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { ConfigService } from '@nestjs/config';
+import type { Cache } from 'cache-manager';
 import type { Response } from 'express';
 import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
@@ -92,10 +94,154 @@ export class TaskController {
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     private readonly config: ConfigService,
     private readonly attachmentStorage: TaskAttachmentStorageService,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  @Get('stats')
+  @ApiOperation({
+    summary: 'Range-level task KPIs (assigned-to) for a user',
+    description:
+      'Returns task delivery KPIs for a user over an inclusive date range, interpreted as **calendar days in `timezone`**. ' +
+      'Designed for the "My Report" task summary card and the manager drill-down. Cached at the gateway for ~10 minutes per ' +
+      '`(orgId,userId,scope,startDate,endDate,timezone,compareToPrevious)` key.',
+  })
+  @ApiQuery({
+    name: 'startDate',
+    required: true,
+    example: '2026-05-01',
+    description: 'Inclusive range start (YYYY-MM-DD).',
+  })
+  @ApiQuery({
+    name: 'endDate',
+    required: true,
+    example: '2026-05-07',
+    description: 'Inclusive range end (YYYY-MM-DD).',
+  })
+  @ApiQuery({
+    name: 'timezone',
+    required: true,
+    example: 'Africa/Cairo',
+    description: 'IANA timezone used to compute calendar-day boundaries.',
+  })
+  @ApiQuery({
+    name: 'scope',
+    required: false,
+    example: 'assigned_to',
+    description: 'Currently only `assigned_to` is supported (default).',
+  })
+  @ApiQuery({
+    name: 'userId',
+    required: false,
+    example: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+    description:
+      'Target user UUID. Self by default; only manager/org_admin/super_admin can request another user.',
+  })
+  @ApiQuery({
+    name: 'compareToPrevious',
+    required: false,
+    example: 'true',
+    description:
+      'When `true`, includes a `compareToPrevious` block with deltas vs the previous same-length range.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Task stats',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          startDate: '2026-05-01',
+          endDate: '2026-05-07',
+          timezone: 'Africa/Cairo',
+          scope: 'assigned_to',
+          userId: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+          tasksStarted: 6,
+          tasksCompleted: 4,
+          tasksOverdue: 1,
+          estimatedHours: 24,
+          actualHours: 28.5,
+          efficiency: 0.84,
+          dataQuality: {
+            pctMissingEstimates: 16.7,
+            pctMissingTimeLogs: 0,
+          },
+          dataConfidence: 1,
+          confidenceReasons: [],
+          compareToPrevious: {
+            previousStartDate: '2026-04-24',
+            previousEndDate: '2026-04-30',
+            tasksCompletedDeltaPct: 33.33,
+            actualHoursDeltaPct: 12.5,
+          },
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Validation error (missing/invalid dates, timezone, or scope).',
+    type: ApiErrorEnvelopeDto,
+  })
+  @ApiForbiddenResponse({
+    description: 'Requesting another user without manager/org_admin/super_admin role.',
+    type: ApiErrorEnvelopeDto,
+  })
+  async getTaskStats(
+    @CurrentUser() user: IAuthUser,
+    @Query('startDate') startDate: string,
+    @Query('endDate') endDate: string,
+    @Query('timezone') timezone: string,
+    @Query('scope') scope: string | undefined,
+    @Query('userId') targetUserId: string | undefined,
+    @Query('compareToPrevious') compareToPrevious: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const s = startDate?.trim();
+    const e = endDate?.trim();
+    const tz = timezone?.trim();
+    if (!s || !e || !tz) {
+      throw new BadRequestException('startDate, endDate, and timezone are required');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) {
+      throw new BadRequestException('startDate/endDate must be YYYY-MM-DD');
+    }
+    const requested =
+      targetUserId?.trim() && targetUserId.trim() !== user.userId
+        ? targetUserId.trim()
+        : user.userId;
+    const elevated = [UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN].includes(
+      user.role as UserRole,
+    );
+    if (requested !== user.userId && !elevated) {
+      throw new BadRequestException('Only managers and org admins can view another user');
+    }
+
+    const sc = (scope?.trim() || 'assigned_to').toLowerCase();
+    const compare = String(compareToPrevious ?? '').toLowerCase() === 'true';
+    const cacheKey = `tasks:stats:${user.orgId}:${requested}:${sc}:${s}:${e}:${tz}:${compare ? 'cmp1' : 'cmp0'}`;
+    const cached = await this.cache.get(cacheKey);
+    if (cached) return wrapResponse(cached, undefined, this.reqId(req));
+
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_RANGE_STATS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        targetUserId: requested,
+        scope: sc,
+        startDate: s,
+        endDate: e,
+        timezone: tz,
+        compareToPrevious: compare,
+      }),
+    );
+    // 10 minutes cache (configurable later)
+    await this.cache.set(cacheKey, data, 10 * 60 * 1000);
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Get('sprint-stats')

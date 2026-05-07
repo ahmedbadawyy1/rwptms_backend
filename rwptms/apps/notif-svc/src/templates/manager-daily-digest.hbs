@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Daily team digest - {{reportDate}}</title>
+</head>
+<body style="margin:0;padding:0;background:#f3f5fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#22243a;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f5fb;padding:24px 0;">
+    <tr><td align="center">
+      <table role="presentation" width="720" cellpadding="0" cellspacing="0" style="max-width:720px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 8px 32px rgba(20,28,80,0.08);">
+
+        <!-- Brand band -->
+        <tr><td style="background:#1a226a;padding:24px 28px;color:#ffffff;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td style="font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#bfc6f5;">{{brandName}} - Manager digest</td>
+              <td align="right" style="font-size:11px;color:#bfc6f5;">{{reportDate}}</td>
+            </tr>
+            <tr><td colspan="2" style="padding-top:8px;font-size:22px;font-weight:600;">Daily team digest</td></tr>
+            <tr><td colspan="2" style="padding-top:4px;font-size:13px;color:#dde2ff;">{{orgName}} &middot; {{scopeLabel}}</td></tr>
+          </table>
+        </td></tr>
+
+        <!-- Headline KPIs -->
+        <tr><td style="padding:20px 22px 0 22px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td width="25%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Workday compliance</div>
+                  <div style="font-size:22px;font-weight:700;color:#1a226a;margin-top:6px;">{{workdayCompliance}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">{{expectedWorkdays}} expected of {{totalDays}}</div>
+                </div>
+              </td>
+              <td width="25%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Productivity avg</div>
+                  <div style="font-size:22px;font-weight:700;color:#1a226a;margin-top:6px;">{{productivityAvg}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">measured workdays</div>
+                </div>
+              </td>
+              <td width="25%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Tasks done</div>
+                  <div style="font-size:22px;font-weight:700;color:#1a226a;margin-top:6px;">{{totalTasks}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">across {{activeUsers}} people</div>
+                </div>
+              </td>
+              <td width="25%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Low confidence</div>
+                  <div style="font-size:22px;font-weight:700;color:#1a226a;margin-top:6px;">{{lowConfidencePct}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">of measured days</div>
+                </div>
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+
+        <!-- Attendance breakdown -->
+        <tr><td style="padding:6px 28px 0 28px;">
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;margin-top:14px;">Attendance breakdown</div>
+          <div style="margin-top:8px;font-size:13px;color:#22243a;">
+            <span style="display:inline-block;background:#dbf3da;color:#176c2c;border-radius:999px;padding:3px 10px;margin-right:6px;">Present {{attendance.present}}</span>
+            <span style="display:inline-block;background:#fff0c8;color:#7a5800;border-radius:999px;padding:3px 10px;margin-right:6px;">Late {{attendance.late}}</span>
+            <span style="display:inline-block;background:#fbdbdb;color:#7a1414;border-radius:999px;padding:3px 10px;margin-right:6px;">Absent {{attendance.absent}}</span>
+            <span style="display:inline-block;background:#dde7fb;color:#1a3578;border-radius:999px;padding:3px 10px;margin-right:6px;">Leave {{attendance.leave}}</span>
+            <span style="display:inline-block;background:#ecdefc;color:#4f1c80;border-radius:999px;padding:3px 10px;margin-right:6px;">Holiday {{attendance.holiday}}</span>
+            <span style="display:inline-block;background:#eaecf2;color:#3a3f55;border-radius:999px;padding:3px 10px;margin-right:6px;">Off {{attendance.offDay}}</span>
+          </div>
+        </td></tr>
+
+        {{#if topApps.length}}
+        <!-- Org top apps -->
+        <tr><td style="padding:6px 28px 0 28px;">
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;margin-top:18px;">Top apps across the team</div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">
+            {{#each topApps}}
+            <tr>
+              <td width="55%" style="padding:6px 0;border-bottom:1px solid #eef0f9;font-size:13px;color:#22243a;">
+                <span style="display:inline-block;width:20px;color:#1a226a;font-weight:600;">{{addOne @index}}.</span>
+                {{name}}
+              </td>
+              <td width="20%" align="right" style="padding:6px 0;border-bottom:1px solid #eef0f9;font-size:12px;color:#5a627a;">{{users}} {{plural users 'user' 'users'}}</td>
+              <td width="25%" align="right" style="padding:6px 0;border-bottom:1px solid #eef0f9;font-size:12px;color:#5a627a;">{{hours}}h</td>
+            </tr>
+            {{/each}}
+          </table>
+        </td></tr>
+        {{/if}}
+
+        {{#if employees.length}}
+        <!-- Per-employee table -->
+        <tr><td style="padding:6px 28px 0 28px;">
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;margin-top:18px;">Employees today (top {{employeeRowsShown}} by productivity)</div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;border-collapse:collapse;">
+            <tr style="background:#1a226a;color:#ffffff;font-size:11px;">
+              <th align="left"  style="padding:8px 10px;font-weight:600;">Employee</th>
+              <th align="left"  style="padding:8px 10px;font-weight:600;">Status</th>
+              <th align="right" style="padding:8px 10px;font-weight:600;">Productivity</th>
+              <th align="right" style="padding:8px 10px;font-weight:600;">Active</th>
+              <th align="right" style="padding:8px 10px;font-weight:600;">Tasks</th>
+              <th align="left"  style="padding:8px 10px;font-weight:600;">Top app</th>
+            </tr>
+            {{#each employees}}
+            <tr style="font-size:12px;color:#22243a;background:{{rowBg}};">
+              <td style="padding:8px 10px;border-bottom:1px solid #eef0f9;">{{displayName}}</td>
+              <td style="padding:8px 10px;border-bottom:1px solid #eef0f9;color:{{statusColor}};">{{statusLabel}}</td>
+              <td align="right" style="padding:8px 10px;border-bottom:1px solid #eef0f9;font-weight:600;color:{{prodColor}};">{{productivity}}</td>
+              <td align="right" style="padding:8px 10px;border-bottom:1px solid #eef0f9;">{{activeHours}}h</td>
+              <td align="right" style="padding:8px 10px;border-bottom:1px solid #eef0f9;">{{tasksCompleted}}</td>
+              <td style="padding:8px 10px;border-bottom:1px solid #eef0f9;color:#5a627a;">{{topApp}}</td>
+            </tr>
+            {{/each}}
+          </table>
+          {{#if hasMoreEmployees}}
+          <div style="margin-top:8px;font-size:11px;color:#7a809b;">+ {{moreEmployees}} more employees in the attached PDF.</div>
+          {{/if}}
+        </td></tr>
+        {{/if}}
+
+        <!-- CTA -->
+        <tr><td style="padding:22px 28px 4px 28px;text-align:center;">
+          <a href="{{portalUrl}}" style="display:inline-block;background:#1a226a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 24px;border-radius:8px;">Open the team report</a>
+        </td></tr>
+
+        <!-- Footer -->
+        <tr><td style="padding:24px 28px 28px 28px;text-align:center;font-size:11px;color:#8a8fa8;line-height:1.5;">
+          PDF attachment included with the full daily breakdown.<br>
+          You're receiving this because daily summary emails are enabled for managers in your organization.<br>
+          <a href="{{prefsUrl}}" style="color:#1a226a;text-decoration:none;">Manage preferences</a> &middot; {{brandName}} &middot; Confidential - for management use
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

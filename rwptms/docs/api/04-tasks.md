@@ -43,6 +43,60 @@ Base path: **`/v1/tasks`**. **Auth:** Bearer required.
 
 ---
 
+## GET /v1/tasks/stats
+
+Range-level task KPIs for a user (used by “Report me” task summary).
+
+**Query (required):**
+- `startDate`: `YYYY-MM-DD`
+- `endDate`: `YYYY-MM-DD`
+- `timezone`: IANA timezone string (e.g. `Africa/Cairo`)
+
+**Query (optional):**
+- `scope`: currently only `assigned_to` (default)
+- `userId`: target user UUID (managers/org admins only)
+- `compareToPrevious`: `true|false` (default false)
+
+**Response:** `IApiResponse<TaskStats>`
+
+```ts
+type TaskStats = {
+  startDate: string;
+  endDate: string;
+  timezone: string;
+  scope: 'assigned_to';
+  userId: string;
+
+  tasksStarted: number;    // created in range (calendar days in timezone)
+  tasksCompleted: number;  // completed_at in range OR tasks worked-on in range that were completed in range
+  tasksOverdue: number;    // overdue as-of “today” (current state)
+
+  estimatedHours: number;  // sum(issue.original_est) over tasks included by work/completion/start union
+  actualHours: number;     // sum(worklogs.time_spent) in range
+  efficiency: number | null; // estimatedHours / actualHours; null when actualHours<=0
+
+  dataQuality: {
+    pctMissingEstimates: number | null;
+    pctMissingTimeLogs: number | null;
+  };
+  dataConfidence: number; // 0..1
+  confidenceReasons: string[];
+
+  compareToPrevious?: {
+    previousStartDate: string;
+    previousEndDate: string;
+    tasksCompletedDeltaPct: number | null;
+    actualHoursDeltaPct: number | null;
+  };
+};
+```
+
+**Error handling (common):**
+- `400`: invalid dates/timezone or unsupported scope
+- `403`: requesting another user without manager/org_admin/super_admin role
+
+---
+
 ## PATCH /v1/tasks/:id
 
 **Aliases (same body):** `PATCH /v1/tasks/:id/update`, `PUT /v1/tasks/:id`, `PUT /v1/tasks/:id/update` — use if `PATCH /v1/tasks/:id` returns 404 (some stacks mishandle PATCH on a bare UUID path).

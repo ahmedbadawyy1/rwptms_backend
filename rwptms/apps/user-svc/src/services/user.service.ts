@@ -87,6 +87,73 @@ export class UserService {
     return rows.map((r) => r.id);
   }
 
+  /**
+   * Internal helper for cron jobs that need to email managers / admins.
+   * Returns one row per active recipient with the fields the email service
+   * needs (email, role, display name, timezone). No end-user JWT required.
+   */
+  async listOrgManagers(orgId: string): Promise<
+    {
+      id: string;
+      email: string;
+      firstName: string | null;
+      lastName: string | null;
+      role: string;
+      timezone: string | null;
+    }[]
+  > {
+    const rows = await this.userRepo
+      .createQueryBuilder('u')
+      .where('u.organization_id = :orgId', { orgId })
+      .andWhere('u.status = :st', { st: UserStatus.ACTIVE })
+      .andWhere('u.role IN (:...roles)', {
+        roles: ['manager', 'org_admin', 'super_admin'],
+      })
+      .getMany();
+    return rows
+      .filter((u) => Boolean(u.email))
+      .map((u) => ({
+        id: u.id,
+        email: u.email,
+        firstName: u.firstName ?? null,
+        lastName: u.lastName ?? null,
+        role: String(u.role ?? ''),
+        timezone: u.timezone ?? null,
+      }));
+  }
+
+  /**
+   * Compact profile lookup for cron emails (no JWT). Returns null when
+   * the user is missing or inactive so the caller can skip cleanly.
+   */
+  async lookupUserProfile(
+    orgId: string,
+    userId: string,
+  ): Promise<
+    | {
+        id: string;
+        email: string | null;
+        firstName: string | null;
+        lastName: string | null;
+        role: string;
+        timezone: string | null;
+      }
+    | null
+  > {
+    const u = await this.userRepo.findOne({
+      where: { id: userId, organizationId: orgId, status: UserStatus.ACTIVE },
+    });
+    if (!u) return null;
+    return {
+      id: u.id,
+      email: u.email ?? null,
+      firstName: u.firstName ?? null,
+      lastName: u.lastName ?? null,
+      role: String(u.role ?? ''),
+      timezone: u.timezone ?? null,
+    };
+  }
+
   async assertSameOrg(userId: string, orgId: string): Promise<void> {
     const user = await this.userRepo.findOne({
       where: { id: userId, organizationId: orgId },

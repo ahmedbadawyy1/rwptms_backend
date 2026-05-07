@@ -53,6 +53,10 @@ export const NATS_PATTERNS = {
     LIST_ORGS: 'user.list_orgs',
     /** Internal: active user ids in org (cron/report-svc; no end-user JWT). */
     LIST_ORG_MEMBER_IDS: 'user.list_org_member_ids',
+    /** Internal: active manager-tier recipients (manager/org_admin/super_admin) for cron emails. */
+    LIST_ORG_MANAGERS: 'user.list_org_managers',
+    /** Internal: lookup display + email + locale + role for a single user (cron emails). */
+    LOOKUP_USER_PROFILE: 'user.lookup_user_profile',
     /** Map user ids to display name + email (caller must be in org). */
     RESOLVE_MEMBER_DISPLAY: 'user.resolve_member_display',
     LIST_USER_TEAM_IDS: 'user.list_user_team_ids',
@@ -133,6 +137,8 @@ export const NATS_PATTERNS = {
     ADD_DEPENDENCY: 'task.add_dependency',
     DELETE_DEPENDENCY: 'task.delete_dependency',
     GET_STATS_FOR_USER: 'task.get_stats_for_user',
+    /** Range-level task KPIs (assigned-to, by calendar range + timezone). */
+    GET_RANGE_STATS: 'task.get_range_stats',
     GET_TASK_PERFORMANCE_FOR_PERIOD: 'task.get_task_performance_for_period',
     GET_OVERDUE_TASKS: 'task.get_overdue_tasks',
     LIST_FOR_KANBAN: 'task.list_for_kanban',
@@ -280,6 +286,8 @@ export const NATS_PATTERNS = {
     GET_EXPORT_DOWNLOAD_URL: 'report.get_export_download_url',
     /** Same rows as productivity CSV/PDF export, with resolved names (JSON for UI). */
     GET_PRODUCTIVITY_EXPORT_DATA: 'report.get_productivity_export_data',
+    /** Manager/admin drill-down for one user + one calendar day. */
+    GET_DRILLDOWN_DAY: 'report.get_drilldown_day',
     LIST_ALERTS: 'report.list_alerts',
     LIST_THRESHOLDS: 'report.list_thresholds',
     CREATE_THRESHOLD: 'report.create_threshold',

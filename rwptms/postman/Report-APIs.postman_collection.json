@@ -13,10 +13,11 @@
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:3000" },
     { "key": "accessToken", "value": "" },
-    { "key": "userId", "value": "", "description": "Target user ID for employee reports" },
-    { "key": "teamId", "value": "", "description": "Team ID for team report" },
+    { "key": "userId", "value": "", "description": "Target user ID for employee reports / drill-down" },
+    { "key": "teamId", "value": "", "description": "Team ID for team report / export filtering" },
     { "key": "exportId", "value": "" },
-    { "key": "thresholdId", "value": "" }
+    { "key": "thresholdId", "value": "" },
+    { "key": "timezone", "value": "Africa/Cairo", "description": "IANA timezone for calendar-day boundaries" }
   ],
   "item": [
     {
@@ -57,21 +58,105 @@
       "name": "Productivity Reports",
       "item": [
         {
-          "name": "Get my report",
+          "name": "Get my report (with task summary)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/reports/me?startDate=&endDate=",
+              "raw": "{{baseUrl}}/v1/reports/me?period=this_week&startDate=&endDate=&timezone={{timezone}}",
               "host": ["{{baseUrl}}"],
               "path": ["v1", "reports", "me"],
               "query": [
-                { "key": "startDate", "value": "2026-03-01", "description": "From date YYYY-MM-DD" },
-                { "key": "endDate", "value": "2026-03-08", "description": "To date YYYY-MM-DD" }
+                { "key": "period", "value": "this_week", "description": "today | this_week | this_month | custom" },
+                { "key": "startDate", "value": "2026-05-01", "description": "From date YYYY-MM-DD (used when period=custom)" },
+                { "key": "endDate", "value": "2026-05-07", "description": "To date YYYY-MM-DD (used when period=custom)" },
+                { "key": "timezone", "value": "{{timezone}}", "description": "IANA timezone (e.g. Africa/Cairo)" }
               ]
             },
-            "description": "GET /v1/reports/me — Own productivity report + app usage summaries for date range."
-          }
+            "description": "GET /v1/reports/me — Own productivity report + app usage summaries for the date range, plus a best-effort taskSummary (assigned-to KPIs). If task-svc is unavailable, taskSummary is null and taskSummaryError is 'unavailable'. Cached ~10 minutes at the gateway."
+          },
+          "response": [
+            {
+              "name": "200 OK — with taskSummary",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/reports/me?period=this_week&timezone=Africa/Cairo",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "reports", "me"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"productivityReports\": [\n      {\n        \"reportDate\": \"2026-05-06\",\n        \"totalWorkSecs\": 28800,\n        \"activeSecs\": 21600,\n        \"idleSecs\": 7200,\n        \"productivityPct\": \"75.00\",\n        \"policyAdjustedProductivityScore\": \"72.40\",\n        \"attendanceStatus\": \"present\",\n        \"isLate\": false,\n        \"scoreConfidence\": \"high\",\n        \"fairnessFlags\": []\n      }\n    ],\n    \"appUsageSummaries\": [\n      { \"reportDate\": \"2026-05-06\", \"appName\": \"VS Code\", \"appCategory\": \"productive\", \"totalSecs\": 12600, \"pctOfDay\": \"43.75\" }\n    ],\n    \"taskSummary\": {\n      \"startDate\": \"2026-05-01\",\n      \"endDate\": \"2026-05-07\",\n      \"timezone\": \"Africa/Cairo\",\n      \"scope\": \"assigned_to\",\n      \"tasksStarted\": 6,\n      \"tasksCompleted\": 4,\n      \"tasksOverdue\": 1,\n      \"estimatedHours\": 24,\n      \"actualHours\": 28.5,\n      \"efficiency\": 0.84,\n      \"dataQuality\": { \"pctMissingEstimates\": 16.7, \"pctMissingTimeLogs\": 0 },\n      \"dataConfidence\": 1,\n      \"confidenceReasons\": []\n    },\n    \"taskSummaryError\": null\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            },
+            {
+              "name": "200 OK — task-svc unavailable (graceful fallback)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/me?period=today&timezone=Africa/Cairo", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "me"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"productivityReports\": [],\n    \"appUsageSummaries\": [],\n    \"taskSummary\": null,\n    \"taskSummaryError\": \"unavailable\"\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Drill-down (one user, one day)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/drilldown?userId={{userId}}&date=2026-05-06&timezone={{timezone}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "drilldown"],
+              "query": [
+                { "key": "userId", "value": "{{userId}}", "description": "Target user UUID" },
+                { "key": "date", "value": "2026-05-06", "description": "Calendar day in `timezone` (YYYY-MM-DD)" },
+                { "key": "timezone", "value": "{{timezone}}", "description": "IANA timezone (default UTC)" }
+              ]
+            },
+            "description": "GET /v1/reports/drilldown — Manager / org_admin / super_admin only. Returns the day's productivity row, top app usage, day-level task summary, and an explainability block (split attendance & productivity, scoring components, fairness flags)."
+          },
+          "response": [
+            {
+              "name": "200 OK — drill-down payload",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/reports/drilldown?userId={{userId}}&date=2026-05-06&timezone=Africa/Cairo",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "reports", "drilldown"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"userId\": \"6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f\",\n    \"date\": \"2026-05-06\",\n    \"timezone\": \"Africa/Cairo\",\n    \"productivityReport\": {\n      \"reportDate\": \"2026-05-06\",\n      \"totalWorkSecs\": 28800,\n      \"activeSecs\": 21600,\n      \"idleSecs\": 7200,\n      \"productivityPct\": \"75.00\",\n      \"policyAdjustedProductivityScore\": \"72.40\",\n      \"attendanceStatus\": \"present\",\n      \"isLate\": false,\n      \"scoreConfidence\": \"high\",\n      \"fairnessFlags\": []\n    },\n    \"topApps\": [\n      { \"appName\": \"VS Code\", \"appCategory\": \"productive\", \"totalSecs\": 12600, \"pctOfDay\": \"43.75\" },\n      { \"appName\": \"Slack\", \"appCategory\": \"communication\", \"totalSecs\": 3600, \"pctOfDay\": \"12.50\" }\n    ],\n    \"taskSummary\": {\n      \"startDate\": \"2026-05-06\",\n      \"endDate\": \"2026-05-06\",\n      \"timezone\": \"Africa/Cairo\",\n      \"scope\": \"assigned_to\",\n      \"tasksStarted\": 2,\n      \"tasksCompleted\": 1,\n      \"tasksOverdue\": 0,\n      \"estimatedHours\": 6,\n      \"actualHours\": 5.5,\n      \"efficiency\": 1.09,\n      \"dataQuality\": { \"pctMissingEstimates\": 0, \"pctMissingTimeLogs\": 0 },\n      \"dataConfidence\": 1,\n      \"confidenceReasons\": []\n    },\n    \"explainability\": {\n      \"attendanceCompliancePct\": 100,\n      \"attendanceExempt\": false,\n      \"productivityScoreValue\": 72.4,\n      \"productivityScoreLabel\": \"72.4\",\n      \"components\": { \"activeRatio\": 0.75, \"focusRatio\": 0.62, \"taskDelivery\": 0.5, \"idlePenalty\": 0.05 },\n      \"fairnessFlags\": [],\n      \"confidenceReasons\": []\n    }\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            },
+            {
+              "name": "403 Forbidden — non-manager",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/reports/drilldown?userId={{userId}}&date=2026-05-06",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "reports", "drilldown"]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"error\": { \"message\": \"Forbidden\", \"statusCode\": 403 }\n}"
+            }
+          ]
         },
         {
           "name": "Get employee report",
@@ -140,6 +225,98 @@
             },
             "description": "GET /v1/reports/productivity/org — Same as org report (org_admin only)."
           }
+        }
+      ]
+    },
+    {
+      "name": "Explain Score & Advanced Analytics",
+      "item": [
+        {
+          "name": "Explain my score (one day)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/explain-score?date=2026-05-06",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "explain-score"],
+              "query": [
+                { "key": "date", "value": "2026-05-06", "description": "YYYY-MM-DD; defaults to today" }
+              ]
+            },
+            "description": "GET /v1/reports/explain-score — Score breakdown for the signed-in user on a given day. Always 200. When no row exists yet, returns hasData=false / score=null / reason='no_report_for_date' (UI should render an empty state, not an error)."
+          },
+          "response": [
+            {
+              "name": "200 OK — has data",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/explain-score?date=2026-05-06", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "explain-score"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"date\": \"2026-05-06\",\n    \"hasData\": true,\n    \"reason\": null,\n    \"score\": 72.4,\n    \"confidence\": \"high\",\n    \"confidenceReasons\": [],\n    \"fairnessFlags\": [],\n    \"requiresHumanReview\": false,\n    \"factors\": [\n      { \"key\": \"active\", \"label\": \"Active time\", \"valuePct\": 75 },\n      { \"key\": \"focus\", \"label\": \"Focus time\", \"valuePct\": 62 },\n      { \"key\": \"task_efficiency\", \"label\": \"Task delivery\", \"valuePct\": 50 },\n      { \"key\": \"idle_penalty\", \"label\": \"Idle penalty\", \"valuePct\": 5, \"isPenalty\": true }\n    ],\n    \"explanation\": {\n      \"activePct\": 75, \"focusPct\": 62, \"taskEfficiencyPct\": 50, \"idlePenaltyPct\": 5,\n      \"storyPointsCompleted\": 8, \"expectedStoryPoints\": 10, \"overtimeSecs\": 0,\n      \"target\": null,\n      \"policySnapshot\": { \"attendanceStatus\": \"present\", \"expectedShiftSecs\": 28800, \"workMode\": \"office\" },\n      \"fairnessFlags\": []\n    },\n    \"text\": \"Your productivity = 72% | Active 75% | Focus 62% | Tasks 50% | Idle penalty -5%\"\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            },
+            {
+              "name": "200 OK — no data yet (clean empty state)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/explain-score?date=2099-01-01", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "explain-score"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"date\": \"2099-01-01\",\n    \"hasData\": false,\n    \"reason\": \"no_report_for_date\",\n    \"score\": null,\n    \"confidence\": \"n/a\",\n    \"confidenceReasons\": [\"no_report_for_date\"],\n    \"fairnessFlags\": [],\n    \"requiresHumanReview\": false,\n    \"factors\": [],\n    \"explanation\": null,\n    \"text\": \"No productivity row exists for this date yet. Daily rows are generated at 23:50 server time.\"\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Advanced analytics (range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/analytics/advanced?period=this_week&timezone={{timezone}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "analytics", "advanced"],
+              "query": [
+                { "key": "period", "value": "this_week", "description": "today | this_week | this_month | custom" },
+                { "key": "startDate", "value": "2026-05-01", "description": "Used when period=custom", "disabled": true },
+                { "key": "endDate", "value": "2026-05-07", "description": "Used when period=custom", "disabled": true },
+                { "key": "timezone", "value": "{{timezone}}" }
+              ]
+            },
+            "description": "GET /v1/reports/analytics/advanced — Trends + consistency + burnout for the signed-in user over the period. Always 200. Empty range returns hasData=false / empty arrays."
+          },
+          "response": [
+            {
+              "name": "200 OK — with data",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/analytics/advanced?period=this_week&timezone=Africa/Cairo", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "analytics", "advanced"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"hasData\": true,\n    \"reason\": null,\n    \"trends\": [\n      { \"date\": \"2026-05-01\", \"score\": 68, \"overtimeSecs\": 0 },\n      { \"date\": \"2026-05-02\", \"score\": 74, \"overtimeSecs\": 1800 },\n      { \"date\": \"2026-05-03\", \"score\": 71, \"overtimeSecs\": 0 }\n    ],\n    \"burnoutRisk\": \"low\",\n    \"consistencyScore\": 92.4,\n    \"bestWorkingHours\": [{ \"label\": \"09:00-12:00\", \"confidence\": \"medium\" }]\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            },
+            {
+              "name": "200 OK — no data",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/analytics/advanced?period=custom&startDate=2099-01-01&endDate=2099-01-07&timezone=Africa/Cairo", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "analytics", "advanced"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"hasData\": false,\n    \"reason\": \"no_reports_in_range\",\n    \"trends\": [],\n    \"burnoutRisk\": \"low\",\n    \"consistencyScore\": 0,\n    \"bestWorkingHours\": []\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
         }
       ]
     },
@@ -266,8 +443,106 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/reports/export/{{exportId}}",
-            "description": "GET /v1/reports/export/:exportId — Poll export job status. When ready, returns downloadUrl."
+            "description": "GET /v1/reports/export/:exportId — Poll export job status. When status='ready', call the download endpoint to get a signed URL."
           }
+        },
+        {
+          "name": "Preview export in browser (inline PDF viewer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/export/{{exportId}}/download?disposition=inline",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "export", "{{exportId}}", "download"],
+              "query": [
+                { "key": "disposition", "value": "inline", "description": "inline = open in browser viewer; attachment = force download" }
+              ]
+            },
+            "description": "GET /v1/reports/export/:exportId/download?disposition=inline — Returns a signed URL whose Content-Disposition is `inline; filename=...`. Open it in a new tab or embed as <iframe src> to show the PDF in the browser's built-in viewer."
+          },
+          "response": [
+            {
+              "name": "200 OK — inline preview",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/export/{{exportId}}/download?disposition=inline", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "export", "{{exportId}}", "download"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"exportId\": \"a3a1f1c0-aaaa-4bbb-8ccc-dddd11112222\",\n    \"format\": \"pdf\",\n    \"filename\": \"taskio-productivity-a3a1f1c0.pdf\",\n    \"contentType\": \"application/pdf\",\n    \"disposition\": \"inline\",\n    \"downloadUrl\": \"https://s3.amazonaws.com/.../a3a1f1c0.pdf?response-content-disposition=inline%3B%20filename%3D%22taskio-productivity-a3a1f1c0.pdf%22&X-Amz-Signature=...\",\n    \"expiresInSec\": 86400\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Download export (force save)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/export/{{exportId}}/download?disposition=attachment",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "export", "{{exportId}}", "download"],
+              "query": [
+                { "key": "disposition", "value": "attachment", "description": "attachment = force download (default)" }
+              ]
+            },
+            "description": "GET /v1/reports/export/:exportId/download?disposition=attachment — Returns a signed URL with `Content-Disposition: attachment; filename=...`. Use it as the href of a download link or trigger window.location to save."
+          },
+          "response": [
+            {
+              "name": "200 OK — force download",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/v1/reports/export/{{exportId}}/download?disposition=attachment", "host": ["{{baseUrl}}"], "path": ["v1", "reports", "export", "{{exportId}}", "download"] }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"exportId\": \"a3a1f1c0-aaaa-4bbb-8ccc-dddd11112222\",\n    \"format\": \"pdf\",\n    \"filename\": \"taskio-productivity-a3a1f1c0.pdf\",\n    \"contentType\": \"application/pdf\",\n    \"disposition\": \"attachment\",\n    \"downloadUrl\": \"https://s3.amazonaws.com/.../a3a1f1c0.pdf?response-content-disposition=attachment%3B%20filename%3D%22taskio-productivity-a3a1f1c0.pdf%22&X-Amz-Signature=...\",\n    \"expiresInSec\": 86400\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Export bundle JSON (split metrics + summaries)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/reports/export-data?startDate=2026-05-01&endDate=2026-05-07&timezone={{timezone}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "reports", "export-data"],
+              "query": [
+                { "key": "startDate", "value": "2026-05-01", "description": "From date YYYY-MM-DD" },
+                { "key": "endDate", "value": "2026-05-07", "description": "To date YYYY-MM-DD" },
+                { "key": "timezone", "value": "{{timezone}}" },
+                { "key": "userId", "value": "{{userId}}", "description": "Optional — one employee", "disabled": true },
+                { "key": "teamId", "value": "{{teamId}}", "description": "Optional — one team (manager/admin)", "disabled": true }
+              ]
+            },
+            "description": "GET /v1/reports/export-data — Same dataset that powers PDF/CSV exports, returned as JSON. Each row exposes attendanceCompliancePct, attendanceExempt, productivityScoreValue, productivityScoreLabel ('N/A' for exempt). Bundle includes attendanceSummary + productivitySummary aggregates (productivity averages exclude exempt days)."
+          },
+          "response": [
+            {
+              "name": "200 OK — split metrics + summaries",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/reports/export-data?startDate=2026-05-01&endDate=2026-05-07&timezone=Africa/Cairo",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "reports", "export-data"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"range\": { \"startDate\": \"2026-05-01\", \"endDate\": \"2026-05-07\", \"timezone\": \"Africa/Cairo\" },\n    \"rows\": [\n      {\n        \"userId\": \"7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9\",\n        \"userName\": \"Jane Doe\",\n        \"reportDate\": \"2026-05-06\",\n        \"attendanceStatus\": \"present\",\n        \"isLate\": false,\n        \"attendanceCompliancePct\": 100,\n        \"attendanceExempt\": false,\n        \"productivityScoreValue\": 72.4,\n        \"productivityScoreLabel\": \"72.4\",\n        \"activeSecs\": 21600,\n        \"idleSecs\": 7200,\n        \"tasksCompleted\": 4,\n        \"scoreConfidence\": \"high\"\n      },\n      {\n        \"userId\": \"7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9\",\n        \"userName\": \"Jane Doe\",\n        \"reportDate\": \"2026-05-07\",\n        \"attendanceStatus\": \"leave\",\n        \"isLate\": false,\n        \"attendanceCompliancePct\": 100,\n        \"attendanceExempt\": true,\n        \"productivityScoreValue\": null,\n        \"productivityScoreLabel\": \"N/A\",\n        \"activeSecs\": 0,\n        \"idleSecs\": 0,\n        \"tasksCompleted\": 0,\n        \"scoreConfidence\": \"n/a\"\n      }\n    ],\n    \"attendanceSummary\": {\n      \"present\": 5, \"late\": 0, \"absent\": 0, \"leave\": 1, \"holiday\": 1, \"offDay\": 0,\n      \"complianceAvgPct\": 100\n    },\n    \"productivitySummary\": {\n      \"avgScore\": 71.2, \"p10\": 58, \"p50\": 73, \"p90\": 84,\n      \"lowConfidenceRatePct\": 0,\n      \"excludedExemptDays\": 2\n    }\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            }
+          ]
         }
       ]
     },

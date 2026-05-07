@@ -10,7 +10,8 @@ import {
 } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { getIsoDateRangeUtcBounds, NATS_PATTERNS } from '@rwptms/shared';
+import { DateTime } from 'luxon';
 import {
   Issue,
   IssueComment,
@@ -1540,6 +1541,259 @@ export class TaskSvcController {
       actualHours: parseFloat(row?.act ?? '0') || 0,
       completedStoryPoints: parseFloat(storyPointRow?.completed ?? '0') || 0,
       expectedStoryPoints: parseFloat(storyPointRow?.expected ?? '0') || 0,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_RANGE_STATS)
+  async getRangeStats(
+    @Payload()
+    payload: {
+      userId: string; // caller
+      orgId: string;
+      authRole?: string;
+      targetUserId?: string;
+      scope?: 'assigned_to';
+      startDate: string; // YYYY-MM-DD
+      endDate: string; // YYYY-MM-DD
+      timezone: string; // IANA
+      compareToPrevious?: boolean;
+    },
+  ) {
+    const scope = (payload.scope ?? 'assigned_to') as 'assigned_to';
+    if (scope !== 'assigned_to') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Unsupported scope; only assigned_to is supported',
+      });
+    }
+    const tz = payload.timezone?.trim() || 'UTC';
+    const startDate = payload.startDate?.trim();
+    const endDate = payload.endDate?.trim();
+    if (
+      !startDate ||
+      !endDate ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'startDate and endDate are required (YYYY-MM-DD)',
+      });
+    }
+
+    const elevated = ['manager', 'org_admin', 'super_admin'].includes(
+      String(payload.authRole ?? '').toLowerCase(),
+    );
+    const requested =
+      payload.targetUserId?.trim() && payload.targetUserId.trim() !== payload.userId
+        ? payload.targetUserId.trim()
+        : payload.userId;
+    if (requested !== payload.userId && !elevated) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'You can only view your own task stats',
+      });
+    }
+
+    const res = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
+        userId: requested,
+        orgId: payload.orgId,
+        page: 1,
+        limit: 500,
+      }),
+    ).catch(() => ({ data: [] as { id: string }[] }));
+    const projectIds = Array.isArray((res as { data?: { id: string }[] }).data)
+      ? (res as { data: { id: string }[] }).data.map((p) => p.id)
+      : [];
+    if (projectIds.length === 0) {
+      return {
+        startDate,
+        endDate,
+        timezone: tz,
+        scope,
+        userId: requested,
+        tasksStarted: 0,
+        tasksCompleted: 0,
+        tasksOverdue: 0,
+        estimatedHours: 0,
+        actualHours: 0,
+        efficiency: null as number | null,
+        dataQuality: {
+          pctMissingEstimates: null as number | null,
+          pctMissingTimeLogs: null as number | null,
+        },
+        dataConfidence: 1,
+        confidenceReasons: [] as string[],
+      };
+    }
+
+    const { startUtc, endExclusiveUtc } = getIsoDateRangeUtcBounds(
+      startDate,
+      endDate,
+      tz,
+    );
+
+    const worklogRows = await this.worklogRepo
+      .createQueryBuilder('w')
+      .select('w.issue_id', 'issueId')
+      .addSelect('SUM(w.time_spent)', 'sumSpent')
+      .where('w.user_id = :uid', { uid: requested })
+      .andWhere('w.logged_date >= :startDate', { startDate })
+      .andWhere('w.logged_date <= :endDate', { endDate })
+      .groupBy('w.issue_id')
+      .getRawMany<{ issueId: string; sumSpent: string }>();
+    const worklogIssueIds = worklogRows.map((r) => r.issueId);
+    const actualHours =
+      (worklogRows.reduce(
+        (sum, r) => sum + (parseInt(r.sumSpent ?? '0', 10) || 0),
+        0,
+      ) /
+        3600) ||
+      0;
+
+    const completedQb = this.issueRepo
+      .createQueryBuilder('i')
+      .select('i.id', 'id')
+      .where('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere("i.status = 'done'")
+      .andWhere('i.completed_at IS NOT NULL')
+      .andWhere('i.completed_at >= :startUtc', { startUtc })
+      .andWhere('i.completed_at < :endUtc', { endUtc: endExclusiveUtc })
+      .andWhere(
+        worklogIssueIds.length > 0
+          ? '(i.assignee_id = :uid OR i.id IN (:...wlIds))'
+          : 'i.assignee_id = :uid',
+        { uid: requested, wlIds: worklogIssueIds },
+      );
+    const completedIdsRaw = await completedQb.getRawMany<{ id: string }>();
+    const completedIds = completedIdsRaw.map((r) => r.id);
+
+    const startedQb = this.issueRepo
+      .createQueryBuilder('i')
+      .select('i.id', 'id')
+      .where('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('i.created_at >= :startUtc', { startUtc })
+      .andWhere('i.created_at < :endUtc', { endUtc: endExclusiveUtc })
+      .andWhere(
+        worklogIssueIds.length > 0
+          ? '(i.assignee_id = :uid OR i.id IN (:...wlIds))'
+          : 'i.assignee_id = :uid',
+        { uid: requested, wlIds: worklogIssueIds },
+      );
+    const startedIdsRaw = await startedQb.getRawMany<{ id: string }>();
+    const startedIds = startedIdsRaw.map((r) => r.id);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const tasksOverdue = await this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.assignee_id = :uid', { uid: requested })
+      .andWhere('i.project_id IN (:...ids)', { ids: projectIds })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('i.due_date IS NOT NULL')
+      .andWhere('i.due_date < :today', { today })
+      .andWhere('i.status NOT IN (:...statuses)', {
+        statuses: ['done', 'cancelled'],
+      })
+      .getCount();
+
+    const includedIssueIds = [
+      ...new Set([...worklogIssueIds, ...completedIds, ...startedIds]),
+    ];
+
+    let estimatedHours = 0;
+    let pctMissingEstimates: number | null = null;
+    let pctMissingTimeLogs: number | null = null;
+    if (includedIssueIds.length > 0) {
+      const estRow = await this.issueRepo
+        .createQueryBuilder('i')
+        .select('COALESCE(SUM(i.original_est) / 3600.0, 0)', 'est')
+        .addSelect(
+          'COALESCE(SUM(CASE WHEN i.original_est IS NULL OR i.original_est <= 0 THEN 1 ELSE 0 END), 0)',
+          'missingEst',
+        )
+        .where('i.id IN (:...ids)', { ids: includedIssueIds })
+        .getRawOne<{ est: string; missingEst: string }>();
+      estimatedHours = parseFloat(estRow?.est ?? '0') || 0;
+      const missingEst = parseInt(estRow?.missingEst ?? '0', 10) || 0;
+      pctMissingEstimates = (missingEst / includedIssueIds.length) * 100;
+
+      if (completedIds.length > 0) {
+        const wlSet = new Set(worklogIssueIds);
+        const missingWl = completedIds.filter((id) => !wlSet.has(id)).length;
+        pctMissingTimeLogs = (missingWl / completedIds.length) * 100;
+      } else {
+        pctMissingTimeLogs = null;
+      }
+    }
+
+    const efficiency = actualHours > 0 ? estimatedHours / actualHours : null;
+
+    const confidenceReasons: string[] = [];
+    let dataConfidence = 1;
+    if (pctMissingEstimates != null && pctMissingEstimates >= 50) {
+      confidenceReasons.push('missing_estimates');
+      dataConfidence -= 0.2;
+    }
+    if (pctMissingTimeLogs != null && pctMissingTimeLogs >= 50) {
+      confidenceReasons.push('missing_time_logs');
+      dataConfidence -= 0.2;
+    }
+    dataConfidence = Math.max(0, Math.min(1, dataConfidence));
+
+    const base = {
+      startDate,
+      endDate,
+      timezone: tz,
+      scope,
+      userId: requested,
+      tasksStarted: startedIds.length,
+      tasksCompleted: completedIds.length,
+      tasksOverdue,
+      estimatedHours,
+      actualHours,
+      efficiency,
+      dataQuality: {
+        pctMissingEstimates,
+        pctMissingTimeLogs,
+      },
+      dataConfidence,
+      confidenceReasons,
+    };
+
+    if (!payload.compareToPrevious) return base;
+
+    const start = DateTime.fromISO(startDate, { zone: tz }).startOf('day');
+    const end = DateTime.fromISO(endDate, { zone: tz }).startOf('day');
+    const days = Math.floor(end.diff(start, 'days').days) + 1;
+    const prevEnd = start.minus({ days: 1 });
+    const prevStart = prevEnd.minus({ days: days - 1 });
+    const prevStartDate = prevStart.toISODate()!;
+    const prevEndDate = prevEnd.toISODate()!;
+
+    const prev = (await this.getRangeStats({
+      ...payload,
+      targetUserId: requested,
+      startDate: prevStartDate,
+      endDate: prevEndDate,
+      compareToPrevious: false,
+    })) as typeof base;
+
+    const deltaPct = (cur: number, prevVal: number): number | null => {
+      if (prevVal <= 0) return null;
+      return Math.round(((cur - prevVal) / prevVal) * 10000) / 100;
+    };
+
+    return {
+      ...base,
+      compareToPrevious: {
+        previousStartDate: prevStartDate,
+        previousEndDate: prevEndDate,
+        tasksCompletedDeltaPct: deltaPct(base.tasksCompleted, prev.tasksCompleted),
+        actualHoursDeltaPct: deltaPct(base.actualHours, prev.actualHours),
+      },
     };
   }
 

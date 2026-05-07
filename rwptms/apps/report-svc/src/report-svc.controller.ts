@@ -40,6 +40,7 @@ type ReportQuery = {
   endDate?: string;
   targetUserId?: string;
   teamId?: string;
+  date?: string;
   /** JWT role for export scope checks */
   authRole?: string;
   period?: string;
@@ -604,8 +605,27 @@ export class ReportSvcController {
         reportDate: date,
       },
     });
+    // No row yet (e.g. asking for "today" before the 23:50 cron, or a non-working day).
+    // Return a clean, typed "no_data" envelope instead of throwing — the UI can render an empty state.
     if (!report) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Report not found for date' });
+      return {
+        date,
+        hasData: false,
+        reason: 'no_report_for_date' as const,
+        score: null,
+        confidence: 'n/a' as const,
+        confidenceReasons: ['no_report_for_date'],
+        fairnessFlags: [] as string[],
+        requiresHumanReview: false,
+        factors: [] as {
+          key: string;
+          label: string;
+          valuePct: number;
+          isPenalty?: boolean;
+        }[],
+        explanation: null,
+        text: 'No productivity row exists for this date yet. Daily rows are generated at 23:50 server time.',
+      };
     }
     const score = Number(
       report.policyAdjustedProductivityScore ??
@@ -641,12 +661,39 @@ export class ReportSvcController {
       targetStoryPoints > 0 ? (actualStoryPoints / targetStoryPoints) * 100 : null;
     const tasksPerformancePct =
       targetTasks > 0 ? (actualTasks / targetTasks) * 100 : null;
+    const factors = [
+      {
+        key: 'active',
+        label: 'Active time',
+        valuePct: Math.round(activePct * 100) / 100,
+      },
+      {
+        key: 'focus',
+        label: 'Focus time',
+        valuePct: Math.round(focusPct * 100) / 100,
+      },
+      {
+        key: 'task_efficiency',
+        label: 'Task delivery',
+        valuePct: Math.round(taskPct * 100) / 100,
+      },
+      {
+        key: 'idle_penalty',
+        label: 'Idle penalty',
+        valuePct: Math.round(idlePenaltyPct * 100) / 100,
+        isPenalty: true,
+      },
+    ];
     return {
       date,
+      hasData: true,
+      reason: null,
       score: Math.round(score * 100) / 100,
       confidence: report.scoreConfidence ?? 'medium',
       confidenceReasons: report.confidenceReasons ?? [],
+      fairnessFlags: report.fairnessFlags ?? [],
       requiresHumanReview: Boolean(report.requiresHumanReview),
+      factors,
       explanation: {
         activePct: Math.round(activePct * 100) / 100,
         focusPct: Math.round(focusPct * 100) / 100,
@@ -822,32 +869,40 @@ export class ReportSvcController {
     });
     if (reports.length === 0) {
       return {
+        hasData: false,
+        reason: 'no_reports_in_range' as const,
         trends: [],
-        burnoutRisk: 'low',
+        burnoutRisk: 'low' as const,
         consistencyScore: 0,
-        bestWorkingHours: [],
+        bestWorkingHours: [] as { label: string; confidence: string }[],
       };
     }
     const trends = reports.map((r) => ({
       date: r.reportDate,
-      score: Number(r.policyAdjustedProductivityScore ?? r.productivityPct ?? 0),
-      overtimeSecs: r.netOvertimeSecs ?? 0,
+      score: Number(r.policyAdjustedProductivityScore ?? r.productivityPct ?? 0) || 0,
+      overtimeSecs: Number(r.netOvertimeSecs ?? 0) || 0,
     }));
     const scores = trends.map((t) => t.score);
-    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    const n = scores.length || 1;
+    const avg = scores.reduce((a, b) => a + b, 0) / n;
     const variance =
-      scores.reduce((sum, s) => sum + (s - avg) ** 2, 0) / scores.length;
-    const stdDev = Math.sqrt(variance);
-    const consistencyScore = Math.max(0, Math.round((100 - stdDev * 2) * 100) / 100);
+      scores.reduce((sum, s) => sum + (s - avg) ** 2, 0) / n;
+    const stdDev = Math.sqrt(variance) || 0;
+    const consistencyScore = Math.max(
+      0,
+      Math.min(100, Math.round((100 - stdDev * 2) * 100) / 100),
+    );
     const highOvertimeDays = trends.filter((t) => t.overtimeSecs > 2 * 3600).length;
     const lowScoreDays = trends.filter((t) => t.score < 50).length;
-    const burnoutRisk =
+    const burnoutRisk: 'low' | 'medium' | 'high' =
       highOvertimeDays >= 3 || lowScoreDays >= 3
         ? 'high'
         : highOvertimeDays >= 1 || lowScoreDays >= 1
           ? 'medium'
           : 'low';
     return {
+      hasData: true,
+      reason: null,
       trends,
       burnoutRisk,
       consistencyScore,
@@ -1305,6 +1360,93 @@ export class ReportSvcController {
     });
   }
 
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_DRILLDOWN_DAY)
+  async getDrilldownDay(
+    @Payload()
+    payload: {
+      userId: string; // caller
+      orgId: string;
+      targetUserId: string;
+      date: string; // YYYY-MM-DD
+      timezone?: string;
+      authRole?: string;
+    },
+  ) {
+    const d = payload.date?.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid date; use YYYY-MM-DD',
+      });
+    }
+    const tz = payload.timezone?.trim() || 'UTC';
+
+    // Basic role gate: manager/org_admin/super_admin only (gateway also enforces).
+    const role = (payload.authRole ?? '').toLowerCase();
+    if (!['manager', 'org_admin', 'super_admin'].includes(role)) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Forbidden' });
+    }
+
+    // Pull the daily report row + app usage for that day.
+    const report = await this.reportRepo.findOne({
+      where: {
+        userId: payload.targetUserId,
+        organizationId: payload.orgId,
+        reportDate: d,
+      },
+    });
+
+    const apps = await this.usageRepo.find({
+      where: { userId: payload.targetUserId, reportDate: d },
+      order: { totalSecs: 'DESC' as const },
+      take: 20,
+    });
+
+    // Attach day-level task stats using task-svc range stats for the same day.
+    const taskSummary = await firstValueFrom(
+      this.taskClient
+        .send(NATS_PATTERNS.TASK.GET_RANGE_STATS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          authRole: payload.authRole,
+          targetUserId: payload.targetUserId,
+          scope: 'assigned_to',
+          startDate: d,
+          endDate: d,
+          timezone: tz,
+          compareToPrevious: false,
+        })
+        .pipe(timeout(10000), catchError(() => of(null))),
+    );
+
+    return {
+      date: d,
+      timezone: tz,
+      userId: payload.targetUserId,
+      report,
+      topApps: apps,
+      taskSummary,
+      explainability:
+        report == null
+          ? null
+          : {
+              policyAdjustedProductivityScore:
+                report.policyAdjustedProductivityScore,
+              rawProductivityScore: report.rawProductivityScore,
+              productivityPct: report.productivityPct,
+              activeRatio: report.activeRatio,
+              focusRatio: report.focusRatio,
+              taskEfficiencyRatio: report.taskEfficiencyRatio,
+              idlePenalty: report.idlePenalty,
+              policySnapshot: report.policySnapshot,
+              fairnessFlags: report.fairnessFlags,
+              confidenceReasons: report.confidenceReasons,
+              scoreConfidence: report.scoreConfidence,
+              requiresHumanReview: report.requiresHumanReview,
+            },
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.GET_EXPORT_STATUS)
   async getExportStatus(
     @Payload() payload: { userId: string; orgId: string; exportId: string },
@@ -1326,7 +1468,13 @@ export class ReportSvcController {
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_EXPORT_DOWNLOAD_URL)
   async getExportDownloadUrl(
-    @Payload() payload: { userId: string; orgId: string; exportId: string },
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      exportId: string;
+      disposition?: 'inline' | 'attachment';
+    },
   ) {
     const rec = await this.exportRepo.findOne({
       where: { id: payload.exportId, requestedBy: payload.userId },
@@ -1349,10 +1497,22 @@ export class ReportSvcController {
         message: 'Storage client unavailable',
       });
     }
+    const format = (rec.format ?? 'pdf').toLowerCase();
+    const contentType =
+      format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf';
+    // Choose disposition: 'inline' lets the browser's PDF viewer open the file
+    // in a new tab; 'attachment' forces a download. Default = attachment.
+    const disposition: 'inline' | 'attachment' =
+      payload.disposition === 'inline' ? 'inline' : 'attachment';
+    const safeFilename = `taskio-productivity-${rec.id.slice(0, 8)}.${format === 'csv' ? 'csv' : 'pdf'}`;
+    const responseContentDisposition = `${disposition}; filename="${safeFilename}"`;
+
     const expiresInSec = 24 * 3600;
     const getObject = new GetObjectCommand({
       Bucket: this.s3Bucket,
       Key: rec.filePath,
+      ResponseContentType: contentType,
+      ResponseContentDisposition: responseContentDisposition,
     });
     const downloadUrl = await (
       getSignedUrl as unknown as (
@@ -1363,7 +1523,10 @@ export class ReportSvcController {
     )(this.s3, getObject, { expiresIn: expiresInSec });
     return {
       exportId: rec.id,
-      format: rec.format,
+      format,
+      filename: safeFilename,
+      contentType,
+      disposition,
       downloadUrl,
       expiresInSec,
     };

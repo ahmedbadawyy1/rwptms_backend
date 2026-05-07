@@ -41,6 +41,9 @@ export class KpiEvaluatorService {
     if (thresholds.length === 0) return;
 
     const totalWorkSecs = report.totalWorkSecs || 1;
+    const attendanceStatus = String(report.attendanceStatus ?? '').toLowerCase();
+    const attendanceExempt = ['leave', 'holiday', 'off_day'].includes(attendanceStatus);
+    const isLowConfidence = String(report.scoreConfidence ?? '').toLowerCase() === 'low';
     const metricValues: Record<string, number> = {
       productivity_pct: parseFloat(String(report.productivityPct ?? 0)) || 0,
       policy_adjusted_productivity_score:
@@ -54,18 +57,32 @@ export class KpiEvaluatorService {
       late_checkin_count: report.isLate ? 1 : 0,
       early_exit_count: report.leftEarly ? 1 : 0,
       net_overtime_secs: report.netOvertimeSecs ?? 0,
-      attendance_compliance_pct: ['present', 'late'].includes(
-        report.attendanceStatus,
-      )
+      attendance_compliance_pct: ['present', 'late'].includes(attendanceStatus)
         ? 100
-        : report.attendanceStatus === 'off_day' ||
-            report.attendanceStatus === 'holiday' ||
-            report.attendanceStatus === 'leave'
+        : attendanceExempt
           ? 100
           : 0,
     };
 
     for (const th of thresholds) {
+      // Fairness: do not trigger productivity-related alerts on exempt days.
+      if (
+        attendanceExempt &&
+        ['productivity_pct', 'policy_adjusted_productivity_score', 'focus_ratio_pct'].includes(
+          th.metricName,
+        )
+      ) {
+        continue;
+      }
+      // Fairness: avoid noisy productivity alerts for low-confidence days; still allow attendance alerts.
+      if (
+        isLowConfidence &&
+        ['productivity_pct', 'policy_adjusted_productivity_score', 'focus_ratio_pct'].includes(
+          th.metricName,
+        )
+      ) {
+        continue;
+      }
       const value = metricValues[th.metricName];
       if (value === undefined) continue;
       const critical =

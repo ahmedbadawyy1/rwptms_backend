@@ -316,3 +316,50 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --for
     locked_until = NULL,
    updated_at = NOW();
  "
+
+
+
+
+ sudo git pull
+
+  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
+
+  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+
+ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
+
+
+ docker compose --env-file .env.production -f docker-compose.prod.yml logs -f gateway ws-gateway report-svc time-svc comm-svc
+
+ 1392  sudo git pull
+ 1393  sudo nginx -t && sudo systemctl reload nginx
+
+ docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache
+
+ docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
+
+
+ docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+ 
+  docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
+
+
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+ 1399  curl -I http://127.0.0.1:3000/api/docs
+
+
+
+
+
+
+ption B (richer, needs backend work): Make the dropdown match real types.
+
+Add a reportType -> renderer map in the worker:
+
+productivity → current PDF
+attendance → minimal PDF showing only attendance columns + workday compliance KPI
+compliance → from compliance-center data
+analytics → from analytics/advanced (consistency, burnout, trend)
+benchmark → from comparison
+explain-score → from explain-score (one user, one day)
+Each would need its own builder function (similar to buildTaskioProductivityPdf). Until that's in place, those menu items will produce the same file as Productivity and confuse managers.

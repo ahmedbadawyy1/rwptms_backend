@@ -93,7 +93,7 @@ export class ReportExportProcessor {
         body = this.exportData.bundleToCsv(bundle);
         contentType = 'text/csv; charset=utf-8';
       } else {
-        body = this.exportData.bundleToPdf(bundle);
+        body = await this.exportData.bundleToPdf(bundle);
         contentType = 'application/pdf';
       }
 

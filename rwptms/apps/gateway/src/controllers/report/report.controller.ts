@@ -13,6 +13,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
@@ -29,7 +30,8 @@ import {
 } from '@nestjs/swagger';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { reportPeriodToIsoDateRange, NATS_PATTERNS } from '@rwptms/shared';
+import type { Cache } from 'cache-manager';
 import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
@@ -59,6 +61,8 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 export class ReportController {
   constructor(
     @Inject('REPORT_SERVICE') private readonly reportClient: ClientProxy,
+    @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -66,21 +70,130 @@ export class ReportController {
   }
 
   @Get('me')
-  @ApiOperation({ summary: 'Get my report' })
-  @ApiResponse({ status: 200, description: 'My productivity report', type: ReportSuccessResponseDto })
+  @ApiOperation({
+    summary: 'Get my productivity report',
+    description:
+      'Returns the signed-in user’s daily productivity rows + app usage summaries for the selected period, ' +
+      'plus a best-effort **`taskSummary`** (assigned-to KPIs) for the same period. If task-svc is unavailable, ' +
+      '`taskSummary` is `null` and `taskSummaryError` is set (UI should show "Temporarily unavailable" without breaking the page).',
+  })
+  @ApiQuery({
+    name: 'period',
+    required: false,
+    example: 'this_week',
+    description: 'today | this_week | this_month | custom (default: today). When not custom, dates are derived from `timezone`.',
+  })
+  @ApiQuery({ name: 'startDate', required: false, example: '2026-05-01' })
+  @ApiQuery({ name: 'endDate', required: false, example: '2026-05-07' })
+  @ApiQuery({ name: 'timezone', required: false, example: 'Africa/Cairo' })
+  @ApiResponse({
+    status: 200,
+    description: 'My productivity report (with task summary block)',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          productivityReports: [
+            {
+              userId: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+              organizationId: '0c1...',
+              reportDate: '2026-05-06',
+              period: 'day',
+              totalWorkSecs: 28800,
+              activeSecs: 21600,
+              idleSecs: 7200,
+              productivityPct: '75.00',
+              policyAdjustedProductivityScore: '72.40',
+              attendanceStatus: 'present',
+              isLate: false,
+              scoreConfidence: 'high',
+              fairnessFlags: [],
+            },
+          ],
+          appUsageSummaries: [
+            { reportDate: '2026-05-06', appName: 'VS Code', appCategory: 'productive', totalSecs: 12600, pctOfDay: '43.75' },
+            { reportDate: '2026-05-06', appName: 'Slack', appCategory: 'communication', totalSecs: 3600, pctOfDay: '12.50' },
+          ],
+          taskSummary: {
+            startDate: '2026-05-01',
+            endDate: '2026-05-07',
+            timezone: 'Africa/Cairo',
+            scope: 'assigned_to',
+            userId: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+            tasksStarted: 6,
+            tasksCompleted: 4,
+            tasksOverdue: 1,
+            estimatedHours: 24,
+            actualHours: 28.5,
+            efficiency: 0.84,
+            dataQuality: { pctMissingEstimates: 16.7, pctMissingTimeLogs: 0 },
+            dataConfidence: 1,
+            confidenceReasons: [],
+          },
+          taskSummaryError: null,
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
   async getMyReport(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
     @Req() req: { requestId?: string },
   ) {
-    const data = await firstValueFrom(
+    const reportPromise = firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.GET_MY_REPORT, {
         userId: user.userId,
         orgId: user.orgId,
         ...query,
       }),
     );
-    return wrapResponse(data, undefined, this.reqId(req));
+
+    // Task summary is best-effort; never break /reports/me if task-svc is down.
+    const tz = query.timezone?.trim() || 'UTC';
+    const resolved =
+      query.period && String(query.period).toLowerCase().trim() !== 'custom'
+        ? reportPeriodToIsoDateRange(query.period, tz, query.startDate, query.endDate)
+        : {
+            startDate: query.startDate?.trim() || reportPeriodToIsoDateRange('today', tz).startDate,
+            endDate: query.endDate?.trim() || reportPeriodToIsoDateRange('today', tz).endDate,
+          };
+    const { startDate, endDate } = resolved;
+
+    const cacheKey = `reports:me:taskSummary:${user.orgId}:${user.userId}:assigned_to:${startDate}:${endDate}:${tz}`;
+    const taskSummaryPromise = (async () => {
+      try {
+        const cached = await this.cache.get(cacheKey);
+        if (cached) return { taskSummary: cached, taskSummaryError: null as string | null };
+        const taskSummary = await firstValueFrom(
+          this.taskClient.send(NATS_PATTERNS.TASK.GET_RANGE_STATS, {
+            userId: user.userId,
+            orgId: user.orgId,
+            authRole: user.role,
+            targetUserId: user.userId,
+            scope: 'assigned_to',
+            startDate,
+            endDate,
+            timezone: tz,
+            compareToPrevious: false,
+          }),
+        );
+        await this.cache.set(cacheKey, taskSummary, 10 * 60 * 1000);
+        return { taskSummary, taskSummaryError: null as string | null };
+      } catch {
+        return { taskSummary: null, taskSummaryError: 'unavailable' };
+      }
+    })();
+
+    const [data, taskBits] = await Promise.all([reportPromise, taskSummaryPromise]);
+    return wrapResponse(
+      {
+        ...(data as Record<string, unknown>),
+        ...taskBits,
+      },
+      undefined,
+      this.reqId(req),
+    );
   }
 
   @Get('compliance/me')
@@ -102,8 +215,58 @@ export class ReportController {
   }
 
   @Get('explain-score')
-  @ApiOperation({ summary: 'Explain my daily productivity score' })
-  @ApiResponse({ status: 200, description: 'Score explanation', type: ReportSuccessResponseDto })
+  @ApiOperation({
+    summary: 'Explain my daily productivity score',
+    description:
+      'Returns the score breakdown for the signed-in user on a given calendar day. Always responds 200 — when no ' +
+      'productivity row exists yet (e.g. asking for "today" before the 23:50 cron, or a non-working day), `hasData` is `false`, ' +
+      '`score` is `null`, and `reason` is `no_report_for_date` so the UI can render a clean empty state instead of an error.',
+  })
+  @ApiQuery({
+    name: 'date',
+    required: false,
+    example: '2026-05-06',
+    description: 'Calendar day in user/server timezone (YYYY-MM-DD). Defaults to today.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Score explanation',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          date: '2026-05-06',
+          hasData: true,
+          reason: null,
+          score: 72.4,
+          confidence: 'high',
+          confidenceReasons: [],
+          fairnessFlags: [],
+          requiresHumanReview: false,
+          factors: [
+            { key: 'active', label: 'Active time', valuePct: 75 },
+            { key: 'focus', label: 'Focus time', valuePct: 62 },
+            { key: 'task_efficiency', label: 'Task delivery', valuePct: 50 },
+            { key: 'idle_penalty', label: 'Idle penalty', valuePct: 5, isPenalty: true },
+          ],
+          explanation: {
+            activePct: 75,
+            focusPct: 62,
+            taskEfficiencyPct: 50,
+            idlePenaltyPct: 5,
+            storyPointsCompleted: 8,
+            expectedStoryPoints: 10,
+            overtimeSecs: 0,
+            target: null,
+            policySnapshot: { attendanceStatus: 'present', expectedShiftSecs: 28800, workMode: 'office' },
+            fairnessFlags: [],
+          },
+          text: 'Your productivity = 72% | Active 75% | Focus 62% | Tasks 50% | Idle penalty -5%',
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
   async explainMyScore(
     @CurrentUser() user: IAuthUser,
     @Query('date') date: string | undefined,
@@ -181,6 +344,130 @@ export class ReportController {
         endDate: query.endDate,
         period: query.period,
         timezone: query.timezone,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('drilldown')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Manager drill-down for one user + one day',
+    description:
+      'Returns a per-day explainability payload for a single user: productivity report row (with split attendance & ' +
+      'productivity), top app usage, day-level task summary (assigned-to), and an `explainability` block with ' +
+      'scoring components and fairness flags. Manager / org admin / super admin only.',
+  })
+  @ApiQuery({
+    name: 'userId',
+    required: true,
+    example: '6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f',
+    description: 'Target user UUID inside the same organization.',
+  })
+  @ApiQuery({
+    name: 'date',
+    required: true,
+    example: '2026-05-06',
+    description: 'Calendar day in `timezone` (YYYY-MM-DD).',
+  })
+  @ApiQuery({
+    name: 'timezone',
+    required: false,
+    example: 'Africa/Cairo',
+    description: 'IANA timezone (default: UTC).',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Drill-down payload',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          userId: '6f8c1f27-f2f0-4a74-a3f3-9d5053984e9f',
+          date: '2026-05-06',
+          timezone: 'Africa/Cairo',
+          productivityReport: {
+            reportDate: '2026-05-06',
+            totalWorkSecs: 28800,
+            activeSecs: 21600,
+            idleSecs: 7200,
+            productivityPct: '75.00',
+            policyAdjustedProductivityScore: '72.40',
+            attendanceStatus: 'present',
+            isLate: false,
+            scoreConfidence: 'high',
+            fairnessFlags: [],
+          },
+          topApps: [
+            { appName: 'VS Code', appCategory: 'productive', totalSecs: 12600, pctOfDay: '43.75' },
+            { appName: 'Slack', appCategory: 'communication', totalSecs: 3600, pctOfDay: '12.50' },
+            { appName: 'Chrome', appCategory: 'neutral', totalSecs: 2400, pctOfDay: '8.33' },
+          ],
+          taskSummary: {
+            startDate: '2026-05-06',
+            endDate: '2026-05-06',
+            timezone: 'Africa/Cairo',
+            scope: 'assigned_to',
+            tasksStarted: 2,
+            tasksCompleted: 1,
+            tasksOverdue: 0,
+            estimatedHours: 6,
+            actualHours: 5.5,
+            efficiency: 1.09,
+            dataQuality: { pctMissingEstimates: 0, pctMissingTimeLogs: 0 },
+            dataConfidence: 1,
+            confidenceReasons: [],
+          },
+          explainability: {
+            attendanceCompliancePct: 100,
+            attendanceExempt: false,
+            productivityScoreValue: 72.4,
+            productivityScoreLabel: '72.4',
+            components: {
+              activeRatio: 0.75,
+              focusRatio: 0.62,
+              taskDelivery: 0.5,
+              idlePenalty: 0.05,
+            },
+            fairnessFlags: [],
+            confidenceReasons: [],
+          },
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Validation error (missing/invalid `userId` or `date`).',
+    type: ApiErrorEnvelopeDto,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller is not a manager/org_admin/super_admin.',
+    type: ApiErrorEnvelopeDto,
+  })
+  async drilldownDay(
+    @CurrentUser() user: IAuthUser,
+    @Query('userId') targetUserId: string,
+    @Query('date') date: string,
+    @Query('timezone') timezone: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const t = targetUserId?.trim();
+    const d = date?.trim();
+    if (!t || !d) throw new BadRequestException('userId and date are required');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      throw new BadRequestException('date must be YYYY-MM-DD');
+    }
+    const tz = timezone?.trim() || 'UTC';
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_DRILLDOWN_DAY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId: t,
+        date: d,
+        timezone: tz,
+        authRole: user.role,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -338,8 +625,38 @@ export class ReportController {
   }
 
   @Get('analytics/advanced')
-  @ApiOperation({ summary: 'Advanced productivity analytics for signed-in user' })
-  @ApiResponse({ status: 200, description: 'Advanced analytics', type: ReportSuccessResponseDto })
+  @ApiOperation({
+    summary: 'Advanced productivity analytics for signed-in user',
+    description:
+      'Returns trends, consistency score, burnout risk, and best working hours over the requested period. Always 200 — ' +
+      'when no rows exist for the range, `hasData` is `false` and arrays are empty (UI should render an empty state).',
+  })
+  @ApiQuery({ name: 'period', required: false, example: 'this_week' })
+  @ApiQuery({ name: 'startDate', required: false, example: '2026-05-01' })
+  @ApiQuery({ name: 'endDate', required: false, example: '2026-05-07' })
+  @ApiQuery({ name: 'timezone', required: false, example: 'Africa/Cairo' })
+  @ApiResponse({
+    status: 200,
+    description: 'Advanced analytics',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          hasData: true,
+          reason: null,
+          trends: [
+            { date: '2026-05-01', score: 68, overtimeSecs: 0 },
+            { date: '2026-05-02', score: 74, overtimeSecs: 1800 },
+            { date: '2026-05-03', score: 71, overtimeSecs: 0 },
+          ],
+          burnoutRisk: 'low',
+          consistencyScore: 92.4,
+          bestWorkingHours: [{ label: '09:00-12:00', confidence: 'medium' }],
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
   async getAdvancedAnalytics(
     @CurrentUser() user: IAuthUser,
     @Query() query: ReportQueryDto,
@@ -582,6 +899,10 @@ export class ReportController {
   @ApiOperation({
     summary:
       'Productivity export (JSON) — same dataset as PDF/CSV; optional userId (one employee) or teamId (managers)',
+    description:
+      'Returns the manager/admin "Reports & Export" bundle in JSON. Each row exposes **attendance compliance** and ' +
+      '**productivity score** as separate fields so the UI / PDF can show them side-by-side. The bundle also includes ' +
+      '`attendanceSummary` and `productivitySummary` aggregates (productivity averages exclude exempt days).',
   })
   @ApiQuery({
     name: 'userId',
@@ -594,10 +915,70 @@ export class ReportController {
     required: false,
     description: 'Filter to this team’s members. Managers / org admins only.',
   })
+  @ApiQuery({ name: 'startDate', required: false, example: '2026-05-01' })
+  @ApiQuery({ name: 'endDate', required: false, example: '2026-05-07' })
+  @ApiQuery({ name: 'timezone', required: false, example: 'Africa/Cairo' })
   @ApiResponse({
     status: 200,
-    description: 'Taskio productivity export bundle',
-    type: ReportSuccessResponseDto,
+    description: 'Taskio productivity export bundle (split metrics + summaries)',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          range: { startDate: '2026-05-01', endDate: '2026-05-07', timezone: 'Africa/Cairo' },
+          rows: [
+            {
+              userId: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+              userName: 'Jane Doe',
+              reportDate: '2026-05-06',
+              attendanceStatus: 'present',
+              isLate: false,
+              attendanceCompliancePct: 100,
+              attendanceExempt: false,
+              productivityScoreValue: 72.4,
+              productivityScoreLabel: '72.4',
+              activeSecs: 21600,
+              idleSecs: 7200,
+              tasksCompleted: 4,
+              scoreConfidence: 'high',
+            },
+            {
+              userId: '7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9',
+              userName: 'Jane Doe',
+              reportDate: '2026-05-07',
+              attendanceStatus: 'leave',
+              isLate: false,
+              attendanceCompliancePct: 100,
+              attendanceExempt: true,
+              productivityScoreValue: null,
+              productivityScoreLabel: 'N/A',
+              activeSecs: 0,
+              idleSecs: 0,
+              tasksCompleted: 0,
+              scoreConfidence: 'n/a',
+            },
+          ],
+          attendanceSummary: {
+            present: 5,
+            late: 0,
+            absent: 0,
+            leave: 1,
+            holiday: 1,
+            offDay: 0,
+            complianceAvgPct: 100,
+          },
+          productivitySummary: {
+            avgScore: 71.2,
+            p10: 58,
+            p50: 73,
+            p90: 84,
+            lowConfidenceRatePct: 0,
+            excludedExemptDays: 2,
+          },
+        },
+        request_id: 'd7a1...',
+      },
+    },
   })
   async getProductivityExportData(
     @CurrentUser() user: IAuthUser,
@@ -638,19 +1019,53 @@ export class ReportController {
   }
 
   @Get('export/:exportId/download')
-  @ApiOperation({ summary: 'Get signed download URL for report export (PDF/CSV)' })
-  @ApiResponse({ status: 200, description: 'Signed download URL', type: ReportSuccessResponseDto })
-  @ApiResponse({ status: 200, description: 'Signed download URL result', type: ReportSuccessResponseDto })
+  @ApiOperation({
+    summary: 'Get signed download URL for a report export (PDF/CSV)',
+    description:
+      'Returns a short-lived signed URL pointing at the rendered file in object storage. Use `disposition=inline` ' +
+      'to open the PDF in the browser\'s built-in viewer (iframe / new tab); use `disposition=attachment` (default) ' +
+      'to force a Save dialog. The signed URL is valid for 24h.',
+  })
+  @ApiQuery({
+    name: 'disposition',
+    required: false,
+    enum: ['inline', 'attachment'],
+    example: 'inline',
+    description: 'inline = preview in browser viewer; attachment = force download (default).',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed download URL',
+    schema: {
+      example: {
+        success: true,
+        data: {
+          exportId: 'a3a1f1c0-aaaa-4bbb-8ccc-dddd11112222',
+          format: 'pdf',
+          filename: 'taskio-productivity-a3a1f1c0.pdf',
+          contentType: 'application/pdf',
+          disposition: 'inline',
+          downloadUrl: 'https://s3.amazonaws.com/.../taskio-productivity-a3a1f1c0.pdf?X-Amz-...',
+          expiresInSec: 86400,
+        },
+        request_id: 'd7a1...',
+      },
+    },
+  })
   async getExportDownloadUrl(
     @CurrentUser() user: IAuthUser,
     @Param('exportId') exportId: string,
+    @Query('disposition') disposition: string | undefined,
     @Req() req: { requestId?: string },
   ) {
+    const dispo: 'inline' | 'attachment' =
+      String(disposition ?? '').toLowerCase() === 'inline' ? 'inline' : 'attachment';
     const data = await firstValueFrom(
       this.reportClient.send(NATS_PATTERNS.REPORT.GET_EXPORT_DOWNLOAD_URL, {
         userId: user.userId,
         orgId: user.orgId,
         exportId,
+        disposition: dispo,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

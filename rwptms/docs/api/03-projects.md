@@ -599,6 +599,78 @@ All success responses use `IApiResponse<T>`: check `response.success === true` a
 
 ---
 
+## 13.1 Frontend flow for new project-assignment endpoints
+
+Use this sequence in Create/Edit Project screens for a professional UX.
+
+### A) Team preview + selectable members
+
+1. User selects one or more team chips.
+2. Call **`POST /v1/projects/teams/members-preview`** with `teamIds`.
+3. Render returned members with checkbox default `checked = true`.
+4. Build payload:
+   - `memberUserIds` = checked users
+   - `excludedMemberUserIds` = unchecked users
+
+### B) Save project (create or edit)
+
+Send these fields in create/update payload:
+
+```ts
+{
+  name: string;
+  description?: string;
+  estimatedHours?: number;
+  startDate?: string;
+  targetDate?: string;
+  teamIds?: string[];
+  memberUserIds?: string[];
+  excludedMemberUserIds?: string[];
+  managerUserId?: string;
+  ownerUserId?: string; // update only
+  color?: string;
+}
+```
+
+Frontend notes:
+- Keep `teamIds` as the source of team linkage.
+- Use `memberUserIds` for explicit add.
+- Use `excludedMemberUserIds` for opt-out from future team auto-sync.
+
+### C) Owner/manager management
+
+- Use **`PATCH /v1/projects/:id/ownership`** to change owner + manager:
+  - `ownerUserId`
+  - `managerUserId`
+
+Recommended UI:
+- Owner selector
+- Manager selector
+- Save button triggers `:id/ownership` endpoint
+
+### D) Exclusions in edit mode
+
+- Load existing exclusions via **`GET /v1/projects/:id/teams/exclusions?teamId=<optional>`**.
+- Merge these exclusions into checkbox state:
+  - excluded user => unchecked + "Excluded" badge
+- To toggle one user exclusion directly:
+  - add exclusion: `POST /v1/projects/:id/teams/:teamId/members/:memberUserId/exclude`
+  - remove exclusion: `DELETE /v1/projects/:id/teams/:teamId/members/:memberUserId/exclude`
+
+### E) Overview page data binding
+
+- Use **`GET /v1/projects/:id/overview`** for one-call overview UI.
+- Use **`GET /v1/projects/:id/stats`** for task KPI refresh (if needed separately).
+
+Suggested mapping:
+- Members card -> `data.summary.members`
+- Estimated hours card -> `data.summary.estimatedHours`
+- Progress card -> `data.summary.progressPct`
+- Details block -> `data.details.startDate`, `data.details.targetDate`, `data.details.status`
+- Task stats block -> `data.taskStatistics.total`, `done`, `overdue`, `managedTeams`
+
+---
+
 ## 14. Real-time collaboration (Socket.io, ws-gateway)
 
 Connect to the WebSocket URL (see `RWPTMS_WS_URL`) with the same Bearer token in `auth.token`. For project routes (`/projects/:projectId/...`), join the project room so you receive issue and sprint events.

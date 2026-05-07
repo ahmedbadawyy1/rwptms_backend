@@ -19,6 +19,37 @@ export function getCalendarDayUtcBounds(
   };
 }
 
+/**
+ * UTC instants for [start, end) of an inclusive ISO date range in `timezone`.
+ *
+ * Example: startDate=2026-05-01, endDate=2026-05-07 yields:
+ * - startUtc = 2026-04-30T20:00:00.000Z (for Africa/Cairo)
+ * - endExclusiveUtc = start of 2026-05-08 in the same timezone, in UTC
+ */
+export function getIsoDateRangeUtcBounds(
+  startDate: string,
+  endDate: string,
+  timezone: string,
+): { startUtc: Date; endExclusiveUtc: Date } {
+  const zone = timezone?.trim() || 'UTC';
+  const start = DateTime.fromISO(startDate, { zone }).startOf('day');
+  const end = DateTime.fromISO(endDate, { zone }).startOf('day');
+  if (!start.isValid) {
+    throw new Error(`Invalid startDate: ${startDate}`);
+  }
+  if (!end.isValid) {
+    throw new Error(`Invalid endDate: ${endDate}`);
+  }
+  if (end < start) {
+    throw new Error(`Invalid date range: ${startDate} > ${endDate}`);
+  }
+  const endExclusive = end.plus({ days: 1 });
+  return {
+    startUtc: start.toUTC().toJSDate(),
+    endExclusiveUtc: endExclusive.toUTC().toJSDate(),
+  };
+}
+
 export function todayIsoDateInTimezone(timezone: string): string | null {
   const zone = timezone?.trim() || 'UTC';
   return DateTime.now().setZone(zone).toISODate();

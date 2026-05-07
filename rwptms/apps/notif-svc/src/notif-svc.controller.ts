@@ -11,7 +11,14 @@ import {
   NATS_PATTERNS,
 } from '@rwptms/shared';
 import { NotificationService } from './services/notification.service';
-import { EmailService } from './services/email.service';
+import {
+  EmailService,
+  type EmployeeDailyDigestContext,
+  type ManagerDailyDigestContext,
+  type ManagerDigestEmployeeRow,
+  employeeStatusVisuals,
+  fairnessConfidenceNote,
+} from './services/email.service';
 import { WebhookService } from './services/webhook.service';
 
 @Controller()
@@ -573,9 +580,18 @@ export class NotifSvcController {
       reportDate: string;
       productivityScore?: string | number | null;
       attendanceStatus?: string;
+      attendanceExempt?: boolean;
       tasksCompleted?: number;
+      tasksOverdue?: number;
       totalWorkSecs?: number;
+      activeSecs?: number;
+      idleSecs?: number;
+      focusSecs?: number;
       netOvertimeSecs?: number;
+      scoreConfidence?: string | null;
+      requiresHumanReview?: boolean;
+      topApp?: string | null;
+      productiveAppPct?: string | null;
     },
   ) {
     const pref = await this.notifService.getOrCreatePreferences(payload.userId);
@@ -588,30 +604,369 @@ export class NotifSvcController {
         })
         .pipe(catchError(() => of(null))),
     );
-    const user = userRes as { email?: string } | null;
+    const user = userRes as
+      | { email?: string; firstName?: string; lastName?: string }
+      | null;
+    const tasksCompleted = payload.tasksCompleted ?? 0;
+    const tasksOverdue = payload.tasksOverdue ?? 0;
+    const status = String(payload.attendanceStatus ?? 'present').toLowerCase();
     if (pref.inAppEnabled && pref.dailySummary) {
       await this.notifService.create(
         payload.userId,
         payload.orgId,
         'report_ready',
         'Daily summary ready',
-        `Attendance: ${payload.attendanceStatus ?? 'present'}, tasks completed: ${payload.tasksCompleted ?? 0}`,
+        `Attendance: ${status}, tasks completed: ${tasksCompleted}`,
         'daily_summary',
         payload.reportDate,
       );
     }
     if (pref.emailEnabled && pref.dailySummary && user?.email) {
-      await this.emailService.sendDailySummaryEmail(user.email, {
-        reportDate: payload.reportDate,
-        totalWorkSecs: payload.totalWorkSecs ?? 0,
-        productivityPct:
-          payload.productivityScore != null
-            ? String(payload.productivityScore)
-            : null,
-        tasksCompleted: payload.tasksCompleted ?? 0,
-        tasksOverdue: 0,
-      });
+      const ctx = this.buildEmployeeDigestContext(
+        payload,
+        user.firstName ?? null,
+      );
+      await this.emailService.sendDailySummaryEmail(user.email, ctx);
     }
+  }
+
+  /**
+   * Per-org manager + admin digest. Cron emits this once per org per day after
+   * the daily report rows are generated. Recipients are managers / org_admins /
+   * super_admins with `dailySummary` email preference enabled. Each gets the
+   * branded HTML digest plus the same PDF that the manual export produces.
+   */
+  @EventPattern('report.org_daily_digest_ready')
+  async onOrgDailyDigestReady(
+    @Payload()
+    payload: {
+      orgId: string;
+      reportDate: string;
+      bundleSummary?: {
+        attendanceSummary?: {
+          present?: number;
+          late?: number;
+          absent?: number;
+          leave?: number;
+          holiday?: number;
+          offDay?: number;
+          totalDays?: number;
+          expectedWorkdays?: number;
+          workdayComplianceAvgPct?: number | null;
+        };
+        productivitySummary?: {
+          avgScorePct?: number | null;
+          lowConfidenceRatePct?: number | null;
+        };
+      };
+      scope?: { mode?: string };
+      rows?: {
+        userId: string;
+        displayName?: string;
+        attendanceStatus?: string | null;
+        productivityScoreValue?: number | null;
+        productivityScoreLabel?: string | null;
+        attendanceExempt?: boolean;
+        activeHours?: string;
+        tasksCompleted?: number | null;
+        topApp?: string | null;
+      }[];
+      userSummaries?: { tasksCompletedSum?: number }[];
+      topApps?: { name: string; users: number; hours: number }[];
+      pdfBase64?: string | null;
+    },
+  ) {
+    const recipientsRes = (await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_ORG_MANAGERS, { orgId: payload.orgId })
+        .pipe(
+          catchError(() =>
+            of({ recipients: [] as { id: string; email: string }[] }),
+          ),
+        ),
+    )) as {
+      recipients?: {
+        id: string;
+        email: string;
+        firstName: string | null;
+        lastName: string | null;
+        role: string;
+      }[];
+    };
+    const recipients = recipientsRes?.recipients ?? [];
+    if (recipients.length === 0) return;
+
+    let orgName = 'Your organization';
+    try {
+      const orgRes = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_ORG, {
+            userId: recipients[0].id,
+            orgId: payload.orgId,
+          })
+          .pipe(catchError(() => of({ name: orgName }))),
+      );
+      orgName = (orgRes as { name?: string })?.name ?? orgName;
+    } catch {
+      // ignore
+    }
+
+    const ctx = this.buildManagerDigestContext(payload, orgName);
+    if (ctx.activeUsers === 0) return;
+
+    const attachments = payload.pdfBase64
+      ? [
+          {
+            filename: `team-report-${payload.reportDate}.pdf`,
+            content: payload.pdfBase64,
+            contentType: 'application/pdf',
+            encoding: 'base64' as const,
+          },
+        ]
+      : undefined;
+
+    for (const r of recipients) {
+      try {
+        const pref = await this.notifService.getOrCreatePreferences(r.id);
+        if (!pref.emailEnabled || !pref.dailySummary) continue;
+        if (pref.inAppEnabled && pref.dailySummary) {
+          await this.notifService.create(
+            r.id,
+            payload.orgId,
+            'report_ready',
+            'Daily team digest ready',
+            `Productivity avg ${ctx.productivityAvg}, ${ctx.totalTasks} tasks done`,
+            'daily_summary',
+            payload.reportDate,
+          );
+        }
+        await this.emailService.sendManagerDailyDigestEmail(
+          r.email,
+          ctx,
+          attachments,
+        );
+      } catch {
+        // skip failed recipient; do not abort the loop
+      }
+    }
+  }
+
+  /** Compose the rich employee digest context used by the branded template. */
+  private buildEmployeeDigestContext(
+    payload: {
+      reportDate: string;
+      productivityScore?: string | number | null;
+      attendanceStatus?: string;
+      attendanceExempt?: boolean;
+      tasksCompleted?: number;
+      tasksOverdue?: number;
+      activeSecs?: number;
+      idleSecs?: number;
+      netOvertimeSecs?: number;
+      scoreConfidence?: string | null;
+      topApp?: string | null;
+    },
+    firstName: string | null,
+  ): EmployeeDailyDigestContext {
+    const status = String(payload.attendanceStatus ?? 'present').toLowerCase();
+    const exempt =
+      payload.attendanceExempt ??
+      ['leave', 'holiday', 'off_day'].includes(status);
+    const activeHours = (Number(payload.activeSecs ?? 0) / 3600).toFixed(2);
+    const idleHours = (Number(payload.idleSecs ?? 0) / 3600).toFixed(2);
+    const otSecs = Number(payload.netOvertimeSecs ?? 0);
+    const overtimeHours =
+      otSecs >= 60 ? (otSecs / 3600).toFixed(2) : null;
+    const score =
+      payload.productivityScore == null || payload.productivityScore === ''
+        ? null
+        : Number(payload.productivityScore);
+    const productivityValue =
+      exempt || status === 'absent' || score == null || !Number.isFinite(score)
+        ? 'N/A'
+        : `${(Math.round(score * 100) / 100).toFixed(1)}%`;
+    const productivitySubtitle = exempt
+      ? 'exempt day - not measured'
+      : status === 'absent'
+        ? 'no telemetry'
+        : payload.scoreConfidence === 'high'
+          ? 'high confidence'
+          : payload.scoreConfidence === 'medium'
+            ? 'medium confidence'
+            : payload.scoreConfidence === 'low'
+              ? 'low confidence - flagged for review'
+              : 'no telemetry';
+    const greeting = exempt
+      ? 'Today was an exempt day, so productivity is not scored. Here is what we logged.'
+      : `Here is a quick recap of ${payload.reportDate}.`;
+    return {
+      brandName: 'Taskio',
+      reportDate: payload.reportDate,
+      firstName: (firstName ?? '').trim() || 'there',
+      greeting,
+      attendanceStatus: status,
+      productivityValue,
+      productivitySubtitle,
+      activeHours,
+      idleHours,
+      overtimeHours,
+      tasksCompleted: payload.tasksCompleted ?? 0,
+      tasksOverdue: payload.tasksOverdue ?? 0,
+      topApps: payload.topApp
+        ? [{ name: payload.topApp, minutes: Math.round(Number(payload.activeSecs ?? 0) / 60) }]
+        : [],
+      confidenceNote: fairnessConfidenceNote(payload.scoreConfidence, exempt),
+      portalUrl: this.appUrl('my-reports'),
+      prefsUrl: this.appUrl('settings/notifications'),
+      ...employeeStatusVisuals(status),
+    };
+  }
+
+  /** Compose the manager digest context (KPIs, top apps, employee table). */
+  private buildManagerDigestContext(
+    payload: {
+      orgId: string;
+      reportDate: string;
+      bundleSummary?: {
+        attendanceSummary?: {
+          present?: number;
+          late?: number;
+          absent?: number;
+          leave?: number;
+          holiday?: number;
+          offDay?: number;
+          totalDays?: number;
+          expectedWorkdays?: number;
+          workdayComplianceAvgPct?: number | null;
+        };
+        productivitySummary?: {
+          avgScorePct?: number | null;
+          lowConfidenceRatePct?: number | null;
+        };
+      };
+      scope?: { mode?: string };
+      rows?: {
+        userId: string;
+        displayName?: string;
+        attendanceStatus?: string | null;
+        productivityScoreValue?: number | null;
+        productivityScoreLabel?: string | null;
+        attendanceExempt?: boolean;
+        activeHours?: string;
+        tasksCompleted?: number | null;
+        topApp?: string | null;
+      }[];
+      userSummaries?: { tasksCompletedSum?: number }[];
+      topApps?: { name: string; users: number; hours: number }[];
+    },
+    orgName: string,
+  ): ManagerDailyDigestContext {
+    const rows = payload.rows ?? [];
+    const att = payload.bundleSummary?.attendanceSummary ?? {};
+    const prod = payload.bundleSummary?.productivitySummary ?? {};
+    const summaries = payload.userSummaries ?? [];
+    const totalTasks = summaries.reduce(
+      (s, u) => s + (Number(u.tasksCompletedSum ?? 0) || 0),
+      0,
+    );
+    const wdCompliance =
+      typeof att.workdayComplianceAvgPct === 'number' && att.expectedWorkdays
+        ? `${Math.round(att.workdayComplianceAvgPct)}%`
+        : 'N/A';
+    const productivityAvg =
+      typeof prod.avgScorePct === 'number' && Number.isFinite(prod.avgScorePct)
+        ? `${(Math.round(prod.avgScorePct * 10) / 10).toFixed(1)}%`
+        : '-';
+    const lowConfidencePct =
+      typeof prod.lowConfidenceRatePct === 'number' &&
+      Number.isFinite(prod.lowConfidenceRatePct)
+        ? `${Math.round(prod.lowConfidenceRatePct)}%`
+        : '-';
+
+    const sortedRows = [...rows].sort((a, b) => {
+      const av = a.productivityScoreValue ?? -1;
+      const bv = b.productivityScoreValue ?? -1;
+      return bv - av;
+    });
+    const SHOW = 12;
+    const visibleRows = sortedRows.slice(0, SHOW);
+    const employees: ManagerDigestEmployeeRow[] = visibleRows.map((r, i) => {
+      const status = String(r.attendanceStatus ?? '').toLowerCase();
+      const visuals = employeeStatusVisuals(status);
+      const prodVal = r.productivityScoreValue;
+      let prodColor = '#22243a';
+      if (typeof prodVal === 'number') {
+        prodColor = prodVal >= 75 ? '#176c2c' : prodVal >= 50 ? '#7a5800' : '#7a1414';
+      } else {
+        prodColor = '#7a809b';
+      }
+      return {
+        userId: r.userId,
+        displayName: r.displayName ?? r.userId,
+        attendanceStatus: status,
+        statusLabel: visuals.statusLabel,
+        statusColor:
+          status === 'absent'
+            ? '#d4373a'
+            : status === 'late'
+              ? '#a37b00'
+              : status === 'present'
+                ? '#176c2c'
+                : '#5a627a',
+        productivity: r.productivityScoreLabel ?? 'N/A',
+        productivityValue: typeof prodVal === 'number' ? prodVal : null,
+        prodColor,
+        activeHours: r.activeHours ?? '0.00',
+        tasksCompleted: Number(r.tasksCompleted ?? 0) || 0,
+        topApp: r.topApp ?? '-',
+        rowBg: i % 2 === 1 ? '#f7f8fc' : '#ffffff',
+      } as unknown as ManagerDigestEmployeeRow;
+    });
+
+    return {
+      brandName: 'Taskio',
+      orgName,
+      scopeLabel:
+        payload.scope?.mode === 'team'
+          ? 'Team scope'
+          : payload.scope?.mode === 'employee'
+            ? 'Single employee'
+            : 'Whole organization',
+      reportDate: payload.reportDate,
+      workdayCompliance: wdCompliance,
+      expectedWorkdays: Number(att.expectedWorkdays ?? 0) || 0,
+      totalDays: Number(att.totalDays ?? 0) || 0,
+      productivityAvg,
+      totalTasks,
+      activeUsers: rows.length,
+      lowConfidencePct,
+      attendance: {
+        present: Number(att.present ?? 0) || 0,
+        late: Number(att.late ?? 0) || 0,
+        absent: Number(att.absent ?? 0) || 0,
+        leave: Number(att.leave ?? 0) || 0,
+        holiday: Number(att.holiday ?? 0) || 0,
+        offDay: Number(att.offDay ?? 0) || 0,
+      },
+      topApps: (payload.topApps ?? []).map((a) => ({
+        name: a.name,
+        users: Number(a.users ?? 0) || 0,
+        hours:
+          a.hours == null || !Number.isFinite(Number(a.hours))
+            ? '0.00'
+            : Number(a.hours).toFixed(2),
+      })),
+      employees,
+      employeeRowsShown: employees.length,
+      hasMoreEmployees: rows.length > employees.length,
+      moreEmployees: Math.max(0, rows.length - employees.length),
+      portalUrl: this.appUrl('admin/reports-export'),
+      prefsUrl: this.appUrl('settings/notifications'),
+    };
+  }
+
+  private appUrl(path: string): string {
+    return joinUrl(this.getPublicAppUrl(), path);
   }
 
   @EventPattern('report.export_ready')

@@ -18,7 +18,8 @@
     { "key": "depId", "value": "" },
     { "key": "attachId", "value": "" },
     { "key": "projectId", "value": "" },
-    { "key": "columnId", "value": "" }
+    { "key": "columnId", "value": "" },
+    { "key": "userId", "value": "", "description": "Optional target user (managers/admins only) for /v1/tasks/stats" }
   ],
   "item": [
     {
@@ -78,6 +79,61 @@
             },
             "description": "GET /v1/tasks — List tasks (filter: project, assignee, status, priority). projectId required."
           }
+        },
+        {
+          "name": "Task stats (range KPIs)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tasks/stats?startDate=2026-05-01&endDate=2026-05-07&timezone=Africa/Cairo&scope=assigned_to&compareToPrevious=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "tasks", "stats"],
+              "query": [
+                { "key": "startDate", "value": "2026-05-01", "description": "YYYY-MM-DD (inclusive)" },
+                { "key": "endDate", "value": "2026-05-07", "description": "YYYY-MM-DD (inclusive)" },
+                { "key": "timezone", "value": "Africa/Cairo", "description": "IANA timezone for calendar-day boundaries" },
+                { "key": "scope", "value": "assigned_to", "description": "Currently only assigned_to is supported" },
+                { "key": "userId", "value": "{{userId}}", "description": "Optional. Manager/org_admin/super_admin only — defaults to self.", "disabled": true },
+                { "key": "compareToPrevious", "value": "true", "description": "true to include compareToPrevious deltas" }
+              ]
+            },
+            "description": "GET /v1/tasks/stats — Range-level task KPIs (assigned-to). Cached ~10 minutes at the gateway. Powers the My Report task summary card and manager drill-down. Returns: tasksStarted, tasksCompleted, tasksOverdue, estimatedHours, actualHours, efficiency, dataQuality, dataConfidence, optional compareToPrevious."
+          },
+          "response": [
+            {
+              "name": "200 OK — assigned_to + compareToPrevious",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tasks/stats?startDate=2026-05-01&endDate=2026-05-07&timezone=Africa/Cairo&scope=assigned_to&compareToPrevious=true",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "tasks", "stats"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"startDate\": \"2026-05-01\",\n    \"endDate\": \"2026-05-07\",\n    \"timezone\": \"Africa/Cairo\",\n    \"scope\": \"assigned_to\",\n    \"userId\": \"7c3f1e85-2d45-4f1a-93bb-f7f14c2c91a9\",\n    \"tasksStarted\": 6,\n    \"tasksCompleted\": 4,\n    \"tasksOverdue\": 1,\n    \"estimatedHours\": 24,\n    \"actualHours\": 28.5,\n    \"efficiency\": 0.84,\n    \"dataQuality\": { \"pctMissingEstimates\": 16.7, \"pctMissingTimeLogs\": 0 },\n    \"dataConfidence\": 1,\n    \"confidenceReasons\": [],\n    \"compareToPrevious\": {\n      \"previousStartDate\": \"2026-04-24\",\n      \"previousEndDate\": \"2026-04-30\",\n      \"tasksCompletedDeltaPct\": 33.33,\n      \"actualHoursDeltaPct\": 12.5\n    }\n  },\n  \"request_id\": \"d7a1...\"\n}"
+            },
+            {
+              "name": "403 Forbidden — non-manager requesting another user",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tasks/stats?startDate=2026-05-01&endDate=2026-05-07&timezone=Africa/Cairo&userId=other-user-uuid",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["v1", "tasks", "stats"]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"error\": {\n    \"message\": \"Only managers and org admins can view another user\",\n    \"statusCode\": 403\n  }\n}"
+            }
+          ]
         },
         {
           "name": "Create task",

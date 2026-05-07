@@ -1,13 +1,105 @@
 <!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>Daily summary</title></head>
-<body>
-  <p>Your productivity summary for {{reportDate}}:</p>
-  <ul>
-    <li>Total work: {{totalWorkSecs}}s</li>
-    <li>Productivity: {{productivityPct}}%</li>
-    <li>Tasks completed: {{tasksCompleted}}</li>
-    <li>Tasks overdue: {{tasksOverdue}}</li>
-  </ul>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Your daily summary - {{reportDate}}</title>
+</head>
+<body style="margin:0;padding:0;background:#f3f5fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#22243a;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f5fb;padding:24px 0;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 8px 32px rgba(20,28,80,0.08);">
+
+        <!-- Brand band -->
+        <tr><td style="background:#1a226a;padding:24px 28px;color:#ffffff;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td style="font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#bfc6f5;">{{brandName}} - Daily summary</td>
+              <td align="right" style="font-size:11px;color:#bfc6f5;">{{reportDate}}</td>
+            </tr>
+            <tr><td colspan="2" style="padding-top:8px;font-size:22px;font-weight:600;">Hi {{firstName}}, here's your day</td></tr>
+            <tr><td colspan="2" style="padding-top:4px;font-size:13px;color:#dde2ff;">{{greeting}}</td></tr>
+          </table>
+        </td></tr>
+
+        <!-- Status banner -->
+        <tr><td style="padding:18px 28px 0 28px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{{statusBg}};border-left:4px solid {{statusBar}};border-radius:8px;">
+            <tr><td style="padding:12px 16px;">
+              <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#5a627a;">Attendance</div>
+              <div style="font-size:16px;font-weight:600;color:#22243a;margin-top:2px;">{{statusLabel}}</div>
+              {{#if statusNote}}<div style="font-size:12px;color:#5a627a;margin-top:2px;">{{statusNote}}</div>{{/if}}
+            </td></tr>
+          </table>
+        </td></tr>
+
+        <!-- KPI strip -->
+        <tr><td style="padding:18px 22px 0 22px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td width="33%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Productivity</div>
+                  <div style="font-size:24px;font-weight:700;color:#1a226a;margin-top:6px;">{{productivityValue}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">{{productivitySubtitle}}</div>
+                </div>
+              </td>
+              <td width="33%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Active time</div>
+                  <div style="font-size:24px;font-weight:700;color:#1a226a;margin-top:6px;">{{activeHours}}h</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">Idle {{idleHours}}h{{#if overtimeHours}} - OT {{overtimeHours}}h{{/if}}</div>
+                </div>
+              </td>
+              <td width="33%" style="padding:6px;">
+                <div style="background:#f3f5fb;border-radius:10px;padding:14px;">
+                  <div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;">Tasks done</div>
+                  <div style="font-size:24px;font-weight:700;color:#1a226a;margin-top:6px;">{{tasksCompleted}}</div>
+                  <div style="font-size:11px;color:#7a809b;margin-top:2px;">{{#if tasksOverdue}}{{tasksOverdue}} overdue{{else}}no overdue items{{/if}}</div>
+                </div>
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+
+        {{#if topApps.length}}
+        <!-- Top apps -->
+        <tr><td style="padding:8px 28px 0 28px;">
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#7a809b;margin-top:14px;">Top apps you used</div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">
+            {{#each topApps}}
+            <tr>
+              <td style="padding:6px 0;border-bottom:1px solid #eef0f9;font-size:13px;color:#22243a;">
+                <span style="display:inline-block;width:18px;color:#1a226a;font-weight:600;">{{addOne @index}}.</span>
+                {{name}}
+              </td>
+              <td align="right" style="padding:6px 0;border-bottom:1px solid #eef0f9;font-size:12px;color:#5a627a;">{{minutes}} min</td>
+            </tr>
+            {{/each}}
+          </table>
+        </td></tr>
+        {{/if}}
+
+        {{#if confidenceNote}}
+        <tr><td style="padding:14px 28px 0 28px;">
+          <div style="background:#fff7e8;border-left:4px solid #f4b83a;border-radius:8px;padding:10px 14px;font-size:12px;color:#5a4912;">
+            <strong>A note on data quality:</strong> {{confidenceNote}}
+          </div>
+        </td></tr>
+        {{/if}}
+
+        <!-- CTA -->
+        <tr><td style="padding:22px 28px 4px 28px;text-align:center;">
+          <a href="{{portalUrl}}" style="display:inline-block;background:#1a226a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 24px;border-radius:8px;">Open my report</a>
+        </td></tr>
+
+        <!-- Footer -->
+        <tr><td style="padding:24px 28px 28px 28px;text-align:center;font-size:11px;color:#8a8fa8;line-height:1.5;">
+          You're receiving this because daily summary emails are enabled in your notification preferences.<br>
+          <a href="{{prefsUrl}}" style="color:#1a226a;text-decoration:none;">Manage preferences</a> &middot; {{brandName}} &middot; Confidential
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
 </body>
 </html>

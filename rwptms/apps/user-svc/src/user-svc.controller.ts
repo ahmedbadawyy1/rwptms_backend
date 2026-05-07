@@ -310,6 +310,36 @@ export class UserSvcController {
     return this.userService.resolveMemberDisplay(payload.orgId, ids);
   }
 
+  /** Internal (report-svc cron): active managers/admins in the org for digest emails. */
+  @MessagePattern(NATS_PATTERNS.USER.LIST_ORG_MANAGERS)
+  async listOrgManagers(@Payload() payload: { orgId: string }) {
+    const orgId = payload?.orgId?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    const recipients = await this.userService.listOrgManagers(orgId);
+    return { recipients };
+  }
+
+  /** Internal (report-svc cron): per-user profile snapshot for digest emails. */
+  @MessagePattern(NATS_PATTERNS.USER.LOOKUP_USER_PROFILE)
+  async lookupUserProfile(
+    @Payload() payload: { orgId: string; userId: string },
+  ) {
+    const orgId = payload?.orgId?.trim();
+    const uid = payload?.userId?.trim();
+    if (!orgId || !uid) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId and userId are required',
+      });
+    }
+    return (await this.userService.lookupUserProfile(orgId, uid)) ?? null;
+  }
+
   @MessagePattern(NATS_PATTERNS.USER.GET_ORG_STATS)
   async getOrgStats(@Payload() payload: { userId: string; orgId: string }) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
