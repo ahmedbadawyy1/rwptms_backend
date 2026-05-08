@@ -52,6 +52,7 @@ type ReportQuery = {
 @Controller()
 export class ReportSvcController {
   private s3: S3Client | null = null;
+  private s3Presign: S3Client | null = null;
   private s3Bucket = 'rwptms-reports';
 
   constructor(
@@ -86,6 +87,27 @@ export class ReportSvcController {
     const resolved = resolveS3Config(this.config, 'rwptms-reports');
     this.s3Bucket = resolved.bucket;
     this.s3 = new S3Client(resolved.clientConfig);
+    this.s3Presign = this.buildPresignClient(resolved);
+  }
+
+  private buildPresignClient(resolved: ReturnType<typeof resolveS3Config>): S3Client {
+    const internal = new S3Client(resolved.clientConfig);
+    const rawPublic = this.config.get<string>('S3_PUBLIC_URL')?.trim();
+    if (!rawPublic) return internal;
+
+    try {
+      const u = new URL(rawPublic);
+      // Presigned URLs must be reachable from the browser, so sign using a public HTTPS endpoint.
+      const endpoint = `${u.protocol}//${u.host}`;
+      return new S3Client({
+        ...resolved.clientConfig,
+        endpoint,
+        // MinIO works best with path-style and matches our production proxying.
+        forcePathStyle: true,
+      });
+    } catch {
+      return internal;
+    }
   }
 
   private canViewSensitiveDetails(authRole?: string): boolean {
@@ -1520,7 +1542,7 @@ export class ReportSvcController {
         command: typeof getObject,
         opts: { expiresIn: number },
       ) => Promise<string>
-    )(this.s3, getObject, { expiresIn: expiresInSec });
+    )(this.s3Presign ?? this.s3, getObject, { expiresIn: expiresInSec });
     return {
       exportId: rec.id,
       format,

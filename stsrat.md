@@ -363,3 +363,16 @@ analytics → from analytics/advanced (consistency, burnout, trend)
 benchmark → from comparison
 explain-score → from explain-score (one user, one day)
 Each would need its own builder function (similar to buildTaskioProductivityPdf). Until that's in place, those menu items will produce the same file as Productivity and confuse managers.
+
+
+
+
+
+
+
+ 1394  docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache
+ 1395  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
+ 1396  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+ 1397  docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
+ 1398  docker compose --env-file .env.production -f docker-compose.prod.yml ps
+ 1399  curl -I http://127.0.0.1:3000/api/docs
