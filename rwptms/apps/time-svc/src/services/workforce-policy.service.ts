@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy } from '@nestjs/microservices';
-import { Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { firstValueFrom, of, timeout, catchError } from 'rxjs';
 import { DateTime } from 'luxon';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -39,6 +39,8 @@ export class WorkforcePolicyService {
     private readonly workModePolicyRepo: Repository<WorkModePolicy>,
     @InjectRepository(AttendanceDispute)
     private readonly disputeRepo: Repository<AttendanceDispute>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
@@ -156,21 +158,165 @@ export class WorkforcePolicyService {
     );
   }
 
+  /**
+   * Normalize a workdays array. Returns Mon-Fri ([1..5]) when input is missing
+   * or invalid. Values are clamped to 0..6 (0=Sun ... 6=Sat) and de-duplicated.
+   */
+  static normalizeWorkdays(input?: number[] | null): number[] {
+    if (!Array.isArray(input) || input.length === 0) return [1, 2, 3, 4, 5];
+    const cleaned = Array.from(
+      new Set(
+        input
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+      ),
+    ).sort((a, b) => a - b);
+    return cleaned.length > 0 ? cleaned : [1, 2, 3, 4, 5];
+  }
+
   buildShiftWindow(date: string, shift: Shift, timezone?: string) {
     const zone = shift.timezone?.trim() || timezone?.trim() || 'UTC';
     let start = DateTime.fromISO(`${date}T${shift.startTime}`, { zone });
     let end = DateTime.fromISO(`${date}T${shift.endTime}`, { zone });
     if (end <= start) end = end.plus({ days: 1 });
+
+    const workdays = WorkforcePolicyService.normalizeWorkdays(shift.workdays);
+    // luxon: weekday is 1=Mon..7=Sun; convert to 0=Sun..6=Sat for storage.
+    const dayOfWeek = start.weekday % 7;
+    const isWorkday = workdays.includes(dayOfWeek);
+    const expectedHours =
+      parseFloat(String(shift.expectedHours ?? '0')) || 0;
+
     return {
       timezone: zone,
       startUtc: start.toUTC().toJSDate(),
       endUtc: end.toUTC().toJSDate(),
-      expectedShiftSecs: Math.max(
-        0,
-        Math.round((parseFloat(String(shift.expectedHours ?? '0')) || 0) * 3600),
-      ),
+      // On a non-working weekday the shift exists for context but the user
+      // owes 0 hours, which keeps fairness rules (no late, no overtime, etc.)
+      // working naturally downstream.
+      expectedShiftSecs: isWorkday
+        ? Math.max(0, Math.round(expectedHours * 3600))
+        : 0,
       gracePeriodMins: Math.max(0, shift.gracePeriodMins ?? 0),
+      workdays,
+      isWorkday,
     };
+  }
+
+  // ---------- Org-default shift helpers ----------
+
+  /**
+   * Returns the org-wide default shift assignment (the one with both
+   * userId AND teamId null), if any.
+   */
+  async getOrgDefaultAssignment(orgId: string) {
+    return this.shiftAssignmentRepo.findOne({
+      where: {
+        organizationId: orgId,
+        userId: IsNull(),
+        teamId: IsNull(),
+        isActive: true,
+      },
+      order: { updatedAt: 'DESC', createdAt: 'DESC' },
+    });
+  }
+
+  async getOrgDefault(orgId: string) {
+    const assignment = await this.getOrgDefaultAssignment(orgId);
+    if (!assignment) return null;
+    const shift = await this.shiftRepo.findOne({
+      where: {
+        id: assignment.shiftId,
+        organizationId: orgId,
+        isActive: true,
+      },
+    });
+    if (!shift) return null;
+    return { assignment, shift };
+  }
+
+  /**
+   * Promote a shift to be the org-wide default. Deactivates any prior
+   * default to enforce the single-default invariant. Wrapped in a SERIALIZABLE
+   * transaction so two concurrent admins cannot leave the org with two
+   * active defaults.
+   */
+  async setOrgDefault(
+    orgId: string,
+    shiftId: string,
+  ): Promise<
+    | {
+        ok: true;
+        assignment: ShiftAssignment;
+        shift: Shift;
+        previousAssignmentId: string | null;
+      }
+    | { ok: false; code: 'SHIFT_NOT_FOUND' }
+  > {
+    return this.dataSource.transaction(
+      'SERIALIZABLE',
+      async (manager): Promise<
+        | {
+            ok: true;
+            assignment: ShiftAssignment;
+            shift: Shift;
+            previousAssignmentId: string | null;
+          }
+        | { ok: false; code: 'SHIFT_NOT_FOUND' }
+      > => {
+        const shift = await manager.findOne(Shift, {
+          where: { id: shiftId, organizationId: orgId, isActive: true },
+        });
+        if (!shift) {
+          return { ok: false as const, code: 'SHIFT_NOT_FOUND' as const };
+        }
+        const previous = await manager.findOne(ShiftAssignment, {
+          where: {
+            organizationId: orgId,
+            userId: IsNull(),
+            teamId: IsNull(),
+            isActive: true,
+          },
+          order: { updatedAt: 'DESC', createdAt: 'DESC' },
+        });
+        if (previous) {
+          previous.isActive = false;
+          await manager.save(previous);
+        }
+        const assignment = await manager.save(
+          manager.create(ShiftAssignment, {
+            organizationId: orgId,
+            shiftId: shift.id,
+            userId: null,
+            teamId: null,
+            startDate: null,
+            endDate: null,
+            isActive: true,
+          }),
+        );
+        return {
+          ok: true as const,
+          assignment,
+          shift,
+          previousAssignmentId: previous?.id ?? null,
+        };
+      },
+    );
+  }
+
+  async clearOrgDefault(orgId: string) {
+    return this.dataSource.transaction(async (manager) => {
+      const result = await manager
+        .createQueryBuilder()
+        .update(ShiftAssignment)
+        .set({ isActive: false })
+        .where('organization_id = :orgId', { orgId })
+        .andWhere('user_id IS NULL')
+        .andWhere('team_id IS NULL')
+        .andWhere('is_active = true')
+        .execute();
+      return { cleared: Number(result.affected ?? 0) };
+    });
   }
 
   private haversineKm(

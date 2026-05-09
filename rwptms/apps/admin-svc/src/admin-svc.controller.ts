@@ -35,31 +35,53 @@ export class AdminSvcController {
     payload: {
       userId?: string | null;
       orgId?: string | null;
+      // Generic HTTP-level fields emitted by AuditInterceptor
       method?: string;
       path?: string;
       statusCode?: number;
       ip?: string | null;
       requestId?: string | null;
       timestamp?: string;
+      // Rich, business-level fields emitted explicitly by a service.
+      // When present they describe a semantic action (e.g. set-default-shift)
+      // and override the default `http_request` action so audit search and
+      // compliance review can find them by resource type / resource id.
+      action?: string;
+      resourceType?: string;
+      resourceId?: string | null;
+      oldValues?: Record<string, unknown> | null;
+      newValues?: Record<string, unknown> | null;
+      userAgent?: string | null;
     },
   ): Promise<void> {
     if (!payload.orgId) return;
     try {
+      const isRich =
+        typeof payload.action === 'string' &&
+        typeof payload.resourceType === 'string';
+
       await this.auditService.createLog({
         organizationId: payload.orgId,
         userId: payload.userId ?? null,
-        action: 'http_request',
-        resourceType: 'api',
-        resourceId: null,
-        oldValues: null,
-        newValues: {
-          method: payload.method,
-          path: payload.path,
-          statusCode: payload.statusCode,
-          requestId: payload.requestId,
-        },
+        action: isRich ? payload.action! : 'http_request',
+        resourceType: isRich ? payload.resourceType! : 'api',
+        resourceId: payload.resourceId ?? null,
+        oldValues: payload.oldValues ?? null,
+        newValues: isRich
+          ? (payload.newValues ?? {
+              method: payload.method,
+              path: payload.path,
+              statusCode: payload.statusCode,
+              requestId: payload.requestId,
+            })
+          : {
+              method: payload.method,
+              path: payload.path,
+              statusCode: payload.statusCode,
+              requestId: payload.requestId,
+            },
         ipAddress: payload.ip ?? null,
-        userAgent: null,
+        userAgent: payload.userAgent ?? null,
       });
     } catch {
       // Fire-and-forget: do not block or throw

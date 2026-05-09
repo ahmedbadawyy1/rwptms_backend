@@ -40,6 +40,16 @@ export class Shift {
   @Column({ name: 'grace_period_mins', type: 'int', default: 0 })
   gracePeriodMins!: number;
 
+  // Working days of the week, 0 = Sunday ... 6 = Saturday.
+  // Defaults to Mon-Fri so existing shifts behave the same as before.
+  @Column({
+    name: 'workdays',
+    type: 'smallint',
+    array: true,
+    default: () => "'{1,2,3,4,5}'",
+  })
+  workdays!: number[];
+
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive!: boolean;
 

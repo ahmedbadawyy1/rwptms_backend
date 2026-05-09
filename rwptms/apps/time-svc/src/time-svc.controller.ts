@@ -1127,6 +1127,7 @@ export class TimeSvcController {
       timezone?: string;
       expectedHours?: number;
       gracePeriodMins?: number;
+      workdays?: number[];
       isActive?: boolean;
     },
   ) {
@@ -1139,6 +1140,7 @@ export class TimeSvcController {
         timezone: payload.timezone?.trim() || 'UTC',
         expectedHours: String(payload.expectedHours ?? 8),
         gracePeriodMins: Math.max(0, payload.gracePeriodMins ?? 0),
+        workdays: WorkforcePolicyService.normalizeWorkdays(payload.workdays),
         isActive: payload.isActive ?? true,
       }),
     );
@@ -1147,8 +1149,10 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.UPDATE_SHIFT)
   async updateShift(
     @Payload()
-    payload: ListByOrgPayload &
-      { id: string } & Record<string, string | number | boolean | undefined>,
+    payload: ListByOrgPayload & { id: string } & Record<
+        string,
+        string | number | boolean | number[] | undefined
+      >,
   ) {
     const shift = await this.shiftRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
@@ -1166,6 +1170,10 @@ export class TimeSvcController {
       shift.expectedHours = String(payload.expectedHours);
     if (payload.gracePeriodMins != null)
       shift.gracePeriodMins = Math.max(0, Number(payload.gracePeriodMins) || 0);
+    if (Array.isArray(payload.workdays))
+      shift.workdays = WorkforcePolicyService.normalizeWorkdays(
+        payload.workdays as number[],
+      );
     if (payload.isActive != null) shift.isActive = Boolean(payload.isActive);
     return this.shiftRepo.save(shift);
   }
@@ -1180,7 +1188,21 @@ export class TimeSvcController {
     }
     shift.isActive = false;
     await this.shiftRepo.save(shift);
-    return { success: true };
+    // Cascade: any assignment that pointed to this shift becomes useless.
+    // We deactivate them so listing endpoints stay clean and the org-default
+    // resolver (rank 1) won't keep returning a stale row.
+    const cascade = await this.shiftAssignmentRepo
+      .createQueryBuilder()
+      .update()
+      .set({ isActive: false })
+      .where('organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('shift_id = :shiftId', { shiftId: shift.id })
+      .andWhere('is_active = true')
+      .execute();
+    return {
+      success: true,
+      deactivatedAssignments: Number(cascade.affected ?? 0),
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.LIST_SHIFT_ASSIGNMENTS)
@@ -1195,7 +1217,17 @@ export class TimeSvcController {
     if (payload.teamId) {
       qb.andWhere('a.team_id = :teamId', { teamId: payload.teamId });
     }
-    return qb.getMany();
+    const rows = await qb.getMany();
+    // Decorate with a derived `scope` field so the FE can render the right
+    // badge (Default / Team / User) without re-deriving the rule.
+    return rows.map((row) => ({
+      ...row,
+      scope: row.userId
+        ? ('user' as const)
+        : row.teamId
+          ? ('team' as const)
+          : ('org_default' as const),
+    }));
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.CREATE_SHIFT_ASSIGNMENT)
@@ -1210,17 +1242,121 @@ export class TimeSvcController {
       isActive?: boolean;
     },
   ) {
+    const targetUserId = payload.targetUserId?.trim() || null;
+    const teamId = payload.teamId?.trim() || null;
+    // Enforce the single-default invariant: only one active org-wide
+    // assignment (userId AND teamId both null) per organization.
+    if (targetUserId == null && teamId == null) {
+      await this.shiftAssignmentRepo
+        .createQueryBuilder()
+        .update()
+        .set({ isActive: false })
+        .where('organization_id = :orgId', { orgId: payload.orgId })
+        .andWhere('user_id IS NULL')
+        .andWhere('team_id IS NULL')
+        .andWhere('is_active = true')
+        .execute();
+    }
     return this.shiftAssignmentRepo.save(
       this.shiftAssignmentRepo.create({
         organizationId: payload.orgId,
         shiftId: payload.shiftId,
-        userId: payload.targetUserId ?? null,
-        teamId: payload.teamId ?? null,
+        userId: targetUserId,
+        teamId,
         startDate: payload.startDate?.trim() || null,
         endDate: payload.endDate?.trim() || null,
         isActive: payload.isActive ?? true,
       }),
     );
+  }
+
+  // ---------- Org-default shift endpoints ----------
+
+  @MessagePattern(NATS_PATTERNS.TIME.GET_DEFAULT_SHIFT)
+  async getDefaultShift(@Payload() payload: ListByOrgPayload) {
+    const result = await this.workforcePolicy.getOrgDefault(payload.orgId);
+    if (!result) return { hasDefault: false, assignment: null, shift: null };
+    return {
+      hasDefault: true,
+      assignment: result.assignment,
+      shift: result.shift,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.SET_DEFAULT_SHIFT)
+  async setDefaultShift(
+    @Payload() payload: ListByOrgPayload & { shiftId: string },
+  ) {
+    const shiftId = payload.shiftId?.trim();
+    if (!shiftId) {
+      throw new RpcException({
+        code: 'VALIDATION_FAILED',
+        message: 'shiftId is required',
+      });
+    }
+    const previous = await this.workforcePolicy.getOrgDefault(payload.orgId);
+    const result = await this.workforcePolicy.setOrgDefault(
+      payload.orgId,
+      shiftId,
+    );
+    if (!result.ok) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Shift not found or inactive',
+      });
+    }
+    this.emit('audit.log', {
+      orgId: payload.orgId,
+      userId: payload.userId,
+      action: 'set_default_shift',
+      resourceType: 'shift_assignment',
+      resourceId: result.assignment.id,
+      oldValues: previous
+        ? {
+            assignmentId: previous.assignment.id,
+            shiftId: previous.shift.id,
+            shiftName: previous.shift.name,
+          }
+        : null,
+      newValues: {
+        assignmentId: result.assignment.id,
+        shiftId: result.shift.id,
+        shiftName: result.shift.name,
+        startTime: result.shift.startTime,
+        endTime: result.shift.endTime,
+        timezone: result.shift.timezone,
+        workdays: result.shift.workdays,
+      },
+      timestamp: new Date().toISOString(),
+    });
+    return {
+      hasDefault: true,
+      assignment: result.assignment,
+      shift: result.shift,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.CLEAR_DEFAULT_SHIFT)
+  async clearDefaultShift(@Payload() payload: ListByOrgPayload) {
+    const previous = await this.workforcePolicy.getOrgDefault(payload.orgId);
+    const result = await this.workforcePolicy.clearOrgDefault(payload.orgId);
+    if (previous) {
+      this.emit('audit.log', {
+        orgId: payload.orgId,
+        userId: payload.userId,
+        action: 'clear_default_shift',
+        resourceType: 'shift_assignment',
+        resourceId: previous.assignment.id,
+        oldValues: {
+          assignmentId: previous.assignment.id,
+          shiftId: previous.shift.id,
+          shiftName: previous.shift.name,
+        },
+        newValues: null,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return { success: true, cleared: result.cleared };
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.DELETE_SHIFT_ASSIGNMENT)

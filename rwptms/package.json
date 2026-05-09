@@ -155,7 +155,8 @@
     ],
     "moduleNameMapper": {
       "^@rwptms/shared$": "<rootDir>/libs/shared/src/index.ts",
-      "^@rwptms/shared/(.*)$": "<rootDir>/libs/shared/src/$1"
+      "^@rwptms/shared/(.*)$": "<rootDir>/libs/shared/src/$1",
+      "^uuid$": "<rootDir>/test/jest-uuid-shim.cjs"
     },
     "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",

@@ -183,6 +183,10 @@ export const NATS_PATTERNS = {
     LIST_SHIFT_ASSIGNMENTS: 'time.list_shift_assignments',
     CREATE_SHIFT_ASSIGNMENT: 'time.create_shift_assignment',
     DELETE_SHIFT_ASSIGNMENT: 'time.delete_shift_assignment',
+    /** Org-wide default shift (applied to users without specific assignments) */
+    GET_DEFAULT_SHIFT: 'time.get_default_shift',
+    SET_DEFAULT_SHIFT: 'time.set_default_shift',
+    CLEAR_DEFAULT_SHIFT: 'time.clear_default_shift',
     LIST_LOCATION_POLICIES: 'time.list_location_policies',
     CREATE_LOCATION_POLICY: 'time.create_location_policy',
     UPDATE_LOCATION_POLICY: 'time.update_location_policy',

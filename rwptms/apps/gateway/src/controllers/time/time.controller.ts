@@ -10,6 +10,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -46,6 +47,8 @@ import {
   CreateLocationPolicyDto,
   CreateShiftAssignmentDto,
   CreateShiftDto,
+  OrgDefaultShiftResponseDto,
+  SetDefaultShiftDto,
   CreateWorkModePolicyDto,
   ReconcileOfflineSessionDto,
   ReviewAttendanceDisputeDto,
@@ -69,6 +72,7 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   TimeCollectionResponseDto,
   TimeActiveCheckinsResponseDto,
   TimePaginatedResponseDto,
+  OrgDefaultShiftResponseDto,
 )
 @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
 @ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
@@ -319,6 +323,86 @@ export class TimeController {
         orgId: user.orgId,
         authRole: user.role,
         ...dto,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('shifts/default')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({
+    summary: 'Get org-wide default shift',
+    description:
+      'Returns the shift used as fallback for any user who is not assigned to a personal or team-specific shift. `hasDefault: false` means no default is configured.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Org default shift',
+    type: OrgDefaultShiftResponseDto,
+  })
+  async getDefaultShift(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.GET_DEFAULT_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Put('shifts/default')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({
+    summary: 'Set org-wide default shift',
+    description:
+      'Promote an existing shift as the organization fallback. Any user without a personal or team-level shift assignment will use this shift for late detection, expected hours, and report fairness. Replaces any prior default.',
+  })
+  @ApiBody({ type: SetDefaultShiftDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Default shift set',
+    type: OrgDefaultShiftResponseDto,
+  })
+  async setDefaultShift(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: SetDefaultShiftDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.SET_DEFAULT_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        shiftId: dto.shiftId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('shifts/default')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({
+    summary: 'Clear org-wide default shift',
+    description:
+      'Remove the organization fallback. Users without a personal or team shift assignment will no longer have late/overtime/expected-hours computed against any shift.',
+  })
+  @ApiResponse({ status: 200, description: 'Default shift cleared', type: TimeSuccessResponseDto })
+  async clearDefaultShift(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.timeClient.send(NATS_PATTERNS.TIME.CLEAR_DEFAULT_SHIFT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

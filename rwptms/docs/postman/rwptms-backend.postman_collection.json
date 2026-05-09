@@ -3188,9 +3188,9 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Morning Shift\",\n  \"startTime\": \"09:00\",\n  \"endTime\": \"17:00\",\n  \"timezone\": \"Africa/Cairo\",\n  \"expectedHours\": 8,\n  \"gracePeriodMins\": 10,\n  \"isActive\": true\n}"
+              "raw": "{\n  \"name\": \"Morning Shift\",\n  \"startTime\": \"09:00\",\n  \"endTime\": \"17:00\",\n  \"timezone\": \"Africa/Cairo\",\n  \"expectedHours\": 8,\n  \"gracePeriodMins\": 10,\n  \"workdays\": [1, 2, 3, 4, 5],\n  \"isActive\": true\n}"
             },
-            "description": "Endpoint: POST /v1/time/shifts\nBody fields: JSON object (see example body)."
+            "description": "Endpoint: POST /v1/time/shifts\nBody fields:\n- name (string, required)\n- startTime / endTime (HH:mm, required)\n- timezone (IANA TZ, optional, default UTC)\n- expectedHours (number, optional, default 8)\n- gracePeriodMins (int, optional, default 0) — minutes after startTime before lateness fires\n- workdays (int[] of 0..6, optional, default [1,2,3,4,5]) — 0=Sunday ... 6=Saturday. Drives expected hours / off-day status\n- isActive (bool, optional)"
           }
         },
         {
@@ -3206,9 +3206,9 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Morning Shift\",\n  \"startTime\": \"09:00\",\n  \"endTime\": \"17:00\",\n  \"timezone\": \"Africa/Cairo\",\n  \"expectedHours\": 8,\n  \"gracePeriodMins\": 10,\n  \"isActive\": true\n}"
+              "raw": "{\n  \"name\": \"Morning Shift\",\n  \"startTime\": \"09:00\",\n  \"endTime\": \"17:00\",\n  \"timezone\": \"Africa/Cairo\",\n  \"expectedHours\": 8,\n  \"gracePeriodMins\": 10,\n  \"workdays\": [1, 2, 3, 4, 5],\n  \"isActive\": true\n}"
             },
-            "description": "Endpoint: PATCH /v1/time/shifts/:id\nPath params: id=<string>\nBody fields: JSON object (see example body)."
+            "description": "Endpoint: PATCH /v1/time/shifts/:id\nPath params: id=<string>\nAll fields optional; only provided fields are updated. `workdays` is an array of day indices 0..6 (0=Sunday)."
           }
         },
         {
@@ -3216,7 +3216,41 @@
           "request": {
             "method": "DELETE",
             "url": "{{base_url}}/v1/time/shifts/:id",
-            "description": "Endpoint: DELETE /v1/time/shifts/:id\nPath params: id=<string>\nNo request body required."
+            "description": "Endpoint: DELETE /v1/time/shifts/:id\nPath params: id=<string>\nSoft-deletes the shift (isActive=false). Cascades: any assignment pointing at this shift is also deactivated; if that included the org default, the org will have no default until one is set again."
+          }
+        },
+        {
+          "name": "Get Org Default Shift",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/time/shifts/default",
+            "description": "Endpoint: GET /v1/time/shifts/default\nReturns the shift used as fallback for any user without a personal or team-specific assignment.\n\nResponse:\n```\n{\n  \"data\": {\n    \"hasDefault\": true | false,\n    \"assignment\": ShiftAssignment | null,\n    \"shift\": Shift | null\n  }\n}\n```\nWhen `hasDefault` is `false`, users without a specific shift assignment will not have late detection, expected hours, or overtime computed."
+          }
+        },
+        {
+          "name": "Set Org Default Shift",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/v1/time/shifts/default",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shiftId\": \"<existing-shift-uuid>\"\n}"
+            },
+            "description": "Endpoint: PUT /v1/time/shifts/default\nPromotes an existing shift to be the org-wide default. Idempotent: replaces any prior default in a single transaction.\n\nRoles: ORG_ADMIN only.\n\nReturns the same shape as GET /v1/time/shifts/default. Errors: 404 NOT_FOUND if the shift does not exist or is inactive; 400 VALIDATION_FAILED if shiftId is missing.\n\nAudited as `set_default_shift` on resourceType=`shift_assignment`."
+          }
+        },
+        {
+          "name": "Clear Org Default Shift",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/v1/time/shifts/default",
+            "description": "Endpoint: DELETE /v1/time/shifts/default\nRemoves the org-wide default. Users without a personal or team shift assignment will no longer have lateness, overtime, or expected hours computed.\n\nRoles: ORG_ADMIN only.\n\nResponse: `{ \"data\": { \"success\": true, \"cleared\": <int> } }`. Audited as `clear_default_shift`."
           }
         },
         {

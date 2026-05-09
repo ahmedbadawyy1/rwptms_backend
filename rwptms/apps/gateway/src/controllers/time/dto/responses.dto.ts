@@ -88,3 +88,103 @@ export class TimePaginatedResponseDto extends ApiSuccessEnvelopeDto {
   @ApiProperty({ type: ApiPaginationMetaDto })
   declare meta: ApiPaginationMetaDto;
 }
+
+export class ShiftDataDto {
+  @ApiProperty({ example: 'shf_1234' })
+  id!: string;
+
+  @ApiProperty({ example: 'a1b2c3d4-1111-2222-3333-444455556666' })
+  organizationId!: string;
+
+  @ApiProperty({ example: 'Org Default 09–17' })
+  name!: string;
+
+  @ApiProperty({ example: '09:00' })
+  startTime!: string;
+
+  @ApiProperty({ example: '17:00' })
+  endTime!: string;
+
+  @ApiProperty({ example: 'Africa/Cairo' })
+  timezone!: string;
+
+  @ApiProperty({ example: '8.00' })
+  expectedHours!: string;
+
+  @ApiProperty({ example: 10 })
+  gracePeriodMins!: number;
+
+  @ApiProperty({
+    example: [1, 2, 3, 4, 5],
+    description: 'Working days. 0=Sun ... 6=Sat. Defaults to Mon-Fri.',
+    isArray: true,
+    type: Number,
+  })
+  workdays!: number[];
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+}
+
+export class ShiftAssignmentDataDto {
+  @ApiProperty({ example: 'asg_1234' })
+  id!: string;
+
+  @ApiProperty({ example: 'a1b2c3d4-1111-2222-3333-444455556666' })
+  organizationId!: string;
+
+  @ApiProperty({ example: 'shf_1234' })
+  shiftId!: string;
+
+  @ApiPropertyOptional({
+    example: null,
+    description:
+      'Target user. `null` for team or org-wide default assignments.',
+    nullable: true,
+  })
+  userId!: string | null;
+
+  @ApiPropertyOptional({
+    example: null,
+    description: 'Target team. `null` for user or org-wide default assignments.',
+    nullable: true,
+  })
+  teamId!: string | null;
+
+  @ApiPropertyOptional({ example: null, nullable: true })
+  startDate!: string | null;
+
+  @ApiPropertyOptional({ example: null, nullable: true })
+  endDate!: string | null;
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+
+  @ApiPropertyOptional({
+    example: 'org_default',
+    enum: ['user', 'team', 'org_default'],
+    description:
+      'Derived scope: `user` (personal), `team` (membership), `org_default` (fallback for everyone).',
+  })
+  scope?: 'user' | 'team' | 'org_default';
+}
+
+export class OrgDefaultShiftDataDto {
+  @ApiProperty({
+    example: true,
+    description:
+      'Whether the organization currently has a default shift configured.',
+  })
+  hasDefault!: boolean;
+
+  @ApiPropertyOptional({ type: ShiftAssignmentDataDto, nullable: true })
+  assignment!: ShiftAssignmentDataDto | null;
+
+  @ApiPropertyOptional({ type: ShiftDataDto, nullable: true })
+  shift!: ShiftDataDto | null;
+}
+
+export class OrgDefaultShiftResponseDto extends ApiSuccessEnvelopeDto {
+  @ApiProperty({ type: OrgDefaultShiftDataDto })
+  data!: OrgDefaultShiftDataDto;
+}
