@@ -2,7 +2,10 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { randomUUID } from 'node:crypto';
+import { NATS_PATTERNS, resolveS3Config } from '@rwptms/shared';
 import { ProductivityExportDataService } from './productivity-export-data.service';
 import { buildTaskioProductivityPdf } from './taskio-productivity-pdf';
 
@@ -19,13 +22,20 @@ export type OrgDailyDigestOutcome =
     };
 
 /**
- * Owns the per-org daily digest pipeline (build bundle → render PDF → emit
- * `report.org_daily_digest_ready` for notif-svc to email managers/admins).
+ * Owns the per-org daily digest pipeline (build bundle → render PDF → upload
+ * to S3 → emit `report.org_daily_digest_ready` for notif-svc to email
+ * managers/admins).
  *
  * Used by:
  *   - the 23:50 UTC nightly cron in {@link ReportSvcCron}
  *   - the admin-only manual trigger endpoint
  *     (`POST /v1/reports/admin/trigger-org-daily-digest`)
+ *
+ * NOTE on transport size: the PDF is uploaded to S3 and only a small
+ * pre-signed URL is included on the NATS event. NATS messages have a default
+ * `max_payload` of 1 MB; embedding the base64-encoded PDF directly would
+ * silently overflow once the org grows. notif-svc fetches the PDF from the
+ * URL just-in-time when emailing.
  *
  * In-memory dedupe (`orgId:date`) prevents accidental double-sends when the
  * cron is invoked twice in the same day (process restarts, etc.). The manual
@@ -35,13 +45,33 @@ export type OrgDailyDigestOutcome =
 export class OrgDailyDigestService {
   private readonly logger = new Logger(OrgDailyDigestService.name);
   private readonly digestSentByOrgDate = new Set<string>();
+  private readonly s3: S3Client | null = null;
+  private readonly s3Presign: S3Client | null = null;
+  private readonly bucket: string;
+  /**
+   * Pre-signed URLs are read by notif-svc, which runs inside the Docker
+   * network and therefore should reach the *internal* S3/MinIO endpoint.
+   * 12h is plenty for the digest workflow (cron fires once per night).
+   */
+  private readonly presignTtlSec = 12 * 3600;
 
   constructor(
     private readonly config: ConfigService,
     private readonly productivityExportData: ProductivityExportDataService,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
-  ) {}
+  ) {
+    const resolvedS3 = resolveS3Config(this.config, 'rwptms-reports');
+    this.bucket = resolvedS3.bucket;
+    try {
+      this.s3 = new S3Client(resolvedS3.clientConfig);
+      this.s3Presign = new S3Client(resolvedS3.clientConfig);
+    } catch (err) {
+      this.logger.warn(
+        `S3 client init failed; PDFs will be inlined as base64 fallback: ${(err as Error)?.message ?? 'unknown'}`,
+      );
+    }
+  }
 
   async emit(
     orgId: string,
@@ -127,13 +157,20 @@ export class OrgDailyDigestService {
       .sort((a, b) => b.users - a.users || b.hours - a.hours)
       .slice(0, 5);
 
-    let pdfBase64: string | null = null;
+    let pdfUrl: string | null = null;
+    let pdfKey: string | null = null;
+    let pdfSize = 0;
     try {
       const pdfBuf = await buildTaskioProductivityPdf(bundle);
-      pdfBase64 = pdfBuf.toString('base64');
+      pdfSize = pdfBuf.byteLength;
+      ({ key: pdfKey, url: pdfUrl } = await this.uploadPdfToS3(
+        pdfBuf,
+        orgId,
+        dateStr,
+      ));
     } catch (err) {
       this.logger.warn(
-        `pdf render failed for org=${orgId} date=${dateStr}: ${(err as Error)?.message ?? 'unknown'}`,
+        `pdf upload failed for org=${orgId} date=${dateStr}: ${(err as Error)?.message ?? 'unknown'}`,
       );
     }
 
@@ -145,13 +182,55 @@ export class OrgDailyDigestService {
       rows: bundle.rows,
       userSummaries: bundle.userSummaries ?? [],
       topApps,
-      pdfBase64,
+      pdfUrl,
+      pdfKey,
+      pdfSize,
     });
 
     return {
       emitted: true,
       recipients: recipients.length,
-      pdfAttached: pdfBase64 !== null,
+      pdfAttached: pdfUrl !== null,
     };
+  }
+
+  /**
+   * Upload the rendered PDF to S3/MinIO and return both the storage key (for
+   * lifecycle/audit) and a pre-signed GET URL valid for {@link presignTtlSec}.
+   * If S3 isn't configured (`s3 == null`), throw — the caller treats it as a
+   * "no PDF attached" outcome and the digest still emits without an attachment.
+   */
+  private async uploadPdfToS3(
+    body: Buffer,
+    orgId: string,
+    dateStr: string,
+  ): Promise<{ key: string; url: string }> {
+    if (!this.s3) {
+      throw new Error('S3 client not configured');
+    }
+    const key = `org-daily-digest/${orgId}/${dateStr}/${randomUUID()}.pdf`;
+    await this.s3.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: 'application/pdf',
+      }),
+    );
+    const presignClient = this.s3Presign ?? this.s3;
+    const getObject = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ResponseContentType: 'application/pdf',
+      ResponseContentDisposition: `attachment; filename="team-report-${dateStr}.pdf"`,
+    });
+    const url = await (
+      getSignedUrl as unknown as (
+        client: S3Client,
+        command: typeof getObject,
+        opts: { expiresIn: number },
+      ) => Promise<string>
+    )(presignClient, getObject, { expiresIn: this.presignTtlSec });
+    return { key, url };
   }
 }

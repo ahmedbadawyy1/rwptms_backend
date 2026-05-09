@@ -688,9 +688,19 @@ export class NotifSvcController {
       }[];
       userSummaries?: { tasksCompletedSum?: number }[];
       topApps?: { name: string; users: number; hours: number }[];
+      /** Pre-signed URL where the PDF is hosted in S3/MinIO. Preferred. */
+      pdfUrl?: string | null;
+      /** S3 key of the PDF (audit/diagnostic only). */
+      pdfKey?: string | null;
+      /** Render size in bytes (audit/diagnostic only). */
+      pdfSize?: number | null;
+      /** Legacy: PDF inlined as base64. Kept for backward compatibility. */
       pdfBase64?: string | null;
     },
   ) {
+    this.logger.log(
+      `org_daily_digest received org=${payload.orgId} date=${payload.reportDate} rows=${payload.rows?.length ?? 0} pdfUrl=${payload.pdfUrl ? 'set' : 'unset'} pdfBase64=${payload.pdfBase64 ? 'set' : 'unset'}`,
+    );
     const recipientsRes = (await firstValueFrom(
       this.userClient
         .send(NATS_PATTERNS.USER.LIST_ORG_MANAGERS, { orgId: payload.orgId })
@@ -709,7 +719,12 @@ export class NotifSvcController {
       }[];
     };
     const recipients = recipientsRes?.recipients ?? [];
-    if (recipients.length === 0) return;
+    if (recipients.length === 0) {
+      this.logger.warn(
+        `org_daily_digest skipped (no recipients) org=${payload.orgId} date=${payload.reportDate}`,
+      );
+      return;
+    }
 
     let orgName = 'Your organization';
     try {
@@ -727,18 +742,14 @@ export class NotifSvcController {
     }
 
     const ctx = this.buildManagerDigestContext(payload, orgName);
-    if (ctx.activeUsers === 0) return;
+    if (ctx.activeUsers === 0) {
+      this.logger.warn(
+        `org_daily_digest skipped (activeUsers=0) org=${payload.orgId} date=${payload.reportDate}`,
+      );
+      return;
+    }
 
-    const attachments = payload.pdfBase64
-      ? [
-          {
-            filename: `team-report-${payload.reportDate}.pdf`,
-            content: payload.pdfBase64,
-            contentType: 'application/pdf',
-            encoding: 'base64' as const,
-          },
-        ]
-      : undefined;
+    const attachments = await this.buildDigestAttachments(payload);
 
     for (const r of recipients) {
       try {
@@ -844,6 +855,65 @@ export class NotifSvcController {
       prefsUrl: this.appUrl('settings/notifications'),
       ...employeeStatusVisuals(status),
     };
+  }
+
+  /**
+   * Build the email attachment list for the manager digest.
+   *
+   * Preferred path: download the PDF from `pdfUrl` (S3/MinIO pre-signed URL)
+   * just-in-time. Keeps NATS payloads small.
+   *
+   * Legacy fallback: if `pdfBase64` is present (older event still in flight),
+   * use it directly. Returns `undefined` when no attachment is available so
+   * the email still goes out, just without the PDF.
+   */
+  private async buildDigestAttachments(payload: {
+    orgId: string;
+    reportDate: string;
+    pdfUrl?: string | null;
+    pdfBase64?: string | null;
+  }): Promise<
+    | {
+        filename: string;
+        content: string | Buffer;
+        contentType: string;
+        encoding?: 'base64';
+      }[]
+    | undefined
+  > {
+    const filename = `team-report-${payload.reportDate}.pdf`;
+    if (payload.pdfUrl) {
+      try {
+        const res = await fetch(payload.pdfUrl);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        return [
+          {
+            filename,
+            content: buf,
+            contentType: 'application/pdf',
+          },
+        ];
+      } catch (err) {
+        this.logger.warn(
+          `org_daily_digest pdf fetch failed org=${payload.orgId} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
+        );
+        return undefined;
+      }
+    }
+    if (payload.pdfBase64) {
+      return [
+        {
+          filename,
+          content: payload.pdfBase64,
+          contentType: 'application/pdf',
+          encoding: 'base64' as const,
+        },
+      ];
+    }
+    return undefined;
   }
 
   /** Compose the manager digest context (KPIs, top apps, employee table). */

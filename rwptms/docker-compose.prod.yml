@@ -207,7 +207,11 @@ services:
   nats:
     image: nats:2.10-alpine
     restart: unless-stopped
-    command: -js --store_dir /data --http_port 8222
+    # `--max_payload 8MB` lifts the default 1 MB cap so org daily-digest events
+    # (which can carry larger payloads as orgs grow) cannot be silently dropped
+    # by the broker. The bulk of the digest (the PDF) is now uploaded to S3 and
+    # only a pre-signed URL travels over NATS, but this is a defense in depth.
+    command: -js --store_dir /data --http_port 8222 --max_payload 8MB
     volumes:
       - nats_data:/data
     networks:
