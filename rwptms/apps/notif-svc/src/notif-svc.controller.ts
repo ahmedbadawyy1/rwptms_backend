@@ -750,11 +750,17 @@ export class NotifSvcController {
     }
 
     const attachments = await this.buildDigestAttachments(payload);
+    let sent = 0;
+    let skippedPrefs = 0;
+    let failed = 0;
 
     for (const r of recipients) {
       try {
         const pref = await this.notifService.getOrCreatePreferences(r.id);
-        if (!pref.emailEnabled || !pref.dailySummary) continue;
+        if (!pref.emailEnabled || !pref.dailySummary) {
+          skippedPrefs += 1;
+          continue;
+        }
         if (pref.inAppEnabled && pref.dailySummary) {
           try {
             await this.notifService.create(
@@ -778,12 +784,17 @@ export class NotifSvcController {
           ctx,
           attachments,
         );
+        sent += 1;
       } catch (err) {
+        failed += 1;
         this.logger.warn(
           `org_daily_digest skip recipient=${r.id} email=${r.email} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
         );
       }
     }
+    this.logger.log(
+      `org_daily_digest done org=${payload.orgId} date=${payload.reportDate} sent=${sent} skipped_prefs=${skippedPrefs} failed=${failed} total_recipients=${recipients.length}`,
+    );
   }
 
   /** Compose the rich employee digest context used by the branded template. */
