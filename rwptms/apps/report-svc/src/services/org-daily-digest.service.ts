@@ -61,14 +61,20 @@ export class OrgDailyDigestService {
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {
-    const resolvedS3 = resolveS3Config(this.config, 'rwptms-reports');
+    // Use the same bucket as the rest of report-svc (export downloads, etc.).
+    // Digest PDFs live under the `org-daily-digest/` prefix to keep listings
+    // tidy without requiring a separate bucket.
+    const resolvedS3 = resolveS3Config(this.config);
     this.bucket = resolvedS3.bucket;
     try {
       this.s3 = new S3Client(resolvedS3.clientConfig);
       this.s3Presign = new S3Client(resolvedS3.clientConfig);
+      this.logger.log(
+        `S3 ready bucket=${this.bucket} endpoint=${resolvedS3.clientConfig.endpoint ?? '(default-aws)'}`,
+      );
     } catch (err) {
       this.logger.warn(
-        `S3 client init failed; PDFs will be inlined as base64 fallback: ${(err as Error)?.message ?? 'unknown'}`,
+        `S3 client init failed; digest will emit without PDF attachment: ${(err as Error)?.message ?? 'unknown'}`,
       );
     }
   }
