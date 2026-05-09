@@ -43,6 +43,8 @@ import {
   ReportPaginationQueryDto,
   ReportQueryDto,
   ReportSuccessResponseDto,
+  TriggerOrgDailyDigestDto,
+  TriggerOrgDailyDigestResponseDto,
   UpsertProductivityTargetDto,
   buildUpsertTargetNatsPayload,
 } from './dto';
@@ -303,6 +305,59 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         date: date?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  /**
+   * Re-fire the per-org manager daily-digest email for one date. Identical
+   * pipeline to the 23:50 UTC nightly cron (`report.org_daily_digest_ready`
+   * → notif-svc → manager email with PDF attached). Bypasses the in-memory
+   * dedupe set so admins can re-send after a fix.
+   *
+   * Authorization:
+   *   - `org_admin` may only target their own organization (mismatched `orgId` → 403).
+   *   - `super_admin` may target any organization (`orgId` required).
+   */
+  @Post('admin/trigger-org-daily-digest')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Re-send the per-org manager daily-digest email for one date',
+    description:
+      'Replays the nightly digest pipeline for a single org+date. Use to backfill ' +
+      'a missed/failed run, or to re-send to managers/admins after a config fix. ' +
+      'The actual email send happens asynchronously via notif-svc; this endpoint ' +
+      'returns synchronously once the digest event is published.',
+  })
+  @ApiBody({ type: TriggerOrgDailyDigestDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Digest emit outcome',
+    type: TriggerOrgDailyDigestResponseDto,
+  })
+  async triggerOrgDailyDigest(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: TriggerOrgDailyDigestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    let targetOrgId = body.orgId?.trim() || user.orgId;
+    if (user.role === UserRole.ORG_ADMIN) {
+      if (body.orgId && body.orgId.trim() !== user.orgId) {
+        throw new ForbiddenException(
+          'Org admins can only trigger digests for their own organization',
+        );
+      }
+      targetOrgId = user.orgId;
+    } else if (user.role === UserRole.SUPER_ADMIN && !body.orgId?.trim()) {
+      throw new BadRequestException('orgId is required for super_admin');
+    }
+
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.TRIGGER_ORG_DAILY_DIGEST, {
+        orgId: targetOrgId,
+        date: body.date,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

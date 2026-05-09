@@ -3819,6 +3819,24 @@
           }
         },
         {
+          "name": "Trigger Org Daily Digest (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/reports/admin/trigger-org-daily-digest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orgId\": \"7b3c8e0a-2f7e-4a1d-9b85-aa01c4cb28e1\",\n  \"date\": \"2026-05-08\"\n}"
+            },
+            "description": "Endpoint: POST /v1/reports/admin/trigger-org-daily-digest\n\nRe-fires the per-org manager daily-digest email (same pipeline as the 23:50 UTC nightly cron). Use to backfill or re-send after a config fix.\n\nRoles: org_admin (own org only — `orgId` optional, ignored if it differs from caller's org → 403), super_admin (any org — `orgId` required).\n\nResponse `data.emitted = true` means the digest event was published to notif-svc; `false` means the run was skipped, with `reason` ∈ { feature_flag_disabled | already_emitted | no_recipients | no_data }. The actual email send is asynchronous and gated by per-recipient notification preferences."
+          }
+        },
+        {
           "name": "Tasks Performance",
           "request": {
             "method": "GET",

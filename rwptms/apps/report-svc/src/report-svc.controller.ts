@@ -32,6 +32,7 @@ import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ReportExportProcessor } from './services/report-export.processor';
 import { ProductivityExportDataService } from './services/productivity-export-data.service';
+import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ProjectReportsService } from './services/project-reports.service';
 type ReportQuery = {
   userId: string;
@@ -78,6 +79,7 @@ export class ReportSvcController {
     @Inject('REDIS') private readonly redis: Redis,
     private readonly exportProcessor: ReportExportProcessor,
     private readonly productivityExportData: ProductivityExportDataService,
+    private readonly orgDailyDigest: OrgDailyDigestService,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     private readonly projectReports: ProjectReportsService,
     private readonly config: ConfigService,
@@ -408,6 +410,39 @@ export class ReportSvcController {
       succeeded,
       failed,
     };
+  }
+
+  /**
+   * Re-fire the per-org manager daily-digest email for one date. The pipeline
+   * is identical to the 23:50 UTC nightly cron (build bundle → render PDF →
+   * emit `report.org_daily_digest_ready` for notif-svc to email managers).
+   *
+   * Bypasses the in-memory dedupe set so admins can re-send after a fix.
+   * The payload's `orgId` is trusted here because the gateway already
+   * enforces RBAC (org_admin → own org only; super_admin → any org).
+   */
+  @MessagePattern(NATS_PATTERNS.REPORT.TRIGGER_ORG_DAILY_DIGEST)
+  async triggerOrgDailyDigest(
+    @Payload() payload: { orgId: string; date: string },
+  ) {
+    const orgId = payload.orgId?.trim();
+    const date = payload.date?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'date is required and must be YYYY-MM-DD',
+      });
+    }
+    const outcome = await this.orgDailyDigest.emit(orgId, date, {
+      force: true,
+    });
+    return { ok: true as const, orgId, date, ...outcome };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.GET_USER_REPORT)

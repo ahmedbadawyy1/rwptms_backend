@@ -18,6 +18,7 @@ import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ReportExportProcessor } from './services/report-export.processor';
 import { ProductivityExportDataService } from './services/productivity-export-data.service';
+import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ReportSvcCron } from './report-svc.cron';
 import { ProjectReportsService } from './services/project-reports.service';
 
@@ -60,6 +61,7 @@ import { ProjectReportsService } from './services/project-reports.service';
     ReportGeneratorService,
     KpiEvaluatorService,
     ProductivityExportDataService,
+    OrgDailyDigestService,
     ReportExportProcessor,
     ReportSvcCron,
     ProjectReportsService,

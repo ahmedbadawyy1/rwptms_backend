@@ -1,4 +1,4 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
@@ -23,6 +23,8 @@ import { WebhookService } from './services/webhook.service';
 
 @Controller()
 export class NotifSvcController {
+  private readonly logger = new Logger(NotifSvcController.name);
+
   constructor(
     private readonly notifService: NotificationService,
     private readonly emailService: EmailService,
@@ -611,22 +613,35 @@ export class NotifSvcController {
     const tasksOverdue = payload.tasksOverdue ?? 0;
     const status = String(payload.attendanceStatus ?? 'present').toLowerCase();
     if (pref.inAppEnabled && pref.dailySummary) {
-      await this.notifService.create(
-        payload.userId,
-        payload.orgId,
-        'report_ready',
-        'Daily summary ready',
-        `Attendance: ${status}, tasks completed: ${tasksCompleted}`,
-        'daily_summary',
-        payload.reportDate,
-      );
+      try {
+        await this.notifService.create(
+          payload.userId,
+          payload.orgId,
+          'report_ready',
+          'Daily summary ready',
+          `Attendance: ${status}, tasks completed: ${tasksCompleted}`,
+          'daily_summary',
+          null,
+          { reportDate: payload.reportDate },
+        );
+      } catch (err) {
+        this.logger.warn(
+          `daily_summary in-app notification failed user=${payload.userId} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
+        );
+      }
     }
     if (pref.emailEnabled && pref.dailySummary && user?.email) {
-      const ctx = this.buildEmployeeDigestContext(
-        payload,
-        user.firstName ?? null,
-      );
-      await this.emailService.sendDailySummaryEmail(user.email, ctx);
+      try {
+        const ctx = this.buildEmployeeDigestContext(
+          payload,
+          user.firstName ?? null,
+        );
+        await this.emailService.sendDailySummaryEmail(user.email, ctx);
+      } catch (err) {
+        this.logger.warn(
+          `daily_summary email failed user=${payload.userId} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
+        );
+      }
     }
   }
 
@@ -730,23 +745,32 @@ export class NotifSvcController {
         const pref = await this.notifService.getOrCreatePreferences(r.id);
         if (!pref.emailEnabled || !pref.dailySummary) continue;
         if (pref.inAppEnabled && pref.dailySummary) {
-          await this.notifService.create(
-            r.id,
-            payload.orgId,
-            'report_ready',
-            'Daily team digest ready',
-            `Productivity avg ${ctx.productivityAvg}, ${ctx.totalTasks} tasks done`,
-            'daily_summary',
-            payload.reportDate,
-          );
+          try {
+            await this.notifService.create(
+              r.id,
+              payload.orgId,
+              'report_ready',
+              'Daily team digest ready',
+              `Productivity avg ${ctx.productivityAvg}, ${ctx.totalTasks} tasks done`,
+              'daily_summary',
+              null,
+              { reportDate: payload.reportDate },
+            );
+          } catch (err) {
+            this.logger.warn(
+              `org_daily_digest in-app notification failed recipient=${r.id} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
+            );
+          }
         }
         await this.emailService.sendManagerDailyDigestEmail(
           r.email,
           ctx,
           attachments,
         );
-      } catch {
-        // skip failed recipient; do not abort the loop
+      } catch (err) {
+        this.logger.warn(
+          `org_daily_digest skip recipient=${r.id} email=${r.email} date=${payload.reportDate}: ${(err as Error)?.message ?? 'unknown'}`,
+        );
       }
     }
   }

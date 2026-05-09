@@ -11,8 +11,7 @@ import { ReportExport } from './entities';
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
 import { ProjectReportsService } from './services/project-reports.service';
-import { ProductivityExportDataService } from './services/productivity-export-data.service';
-import { buildTaskioProductivityPdf } from './services/taskio-productivity-pdf';
+import { OrgDailyDigestService } from './services/org-daily-digest.service';
 
 @Injectable()
 export class ReportSvcCron {
@@ -27,7 +26,7 @@ export class ReportSvcCron {
     private readonly kpiEvaluator: KpiEvaluatorService,
     private readonly config: ConfigService,
     private readonly projectReports: ProjectReportsService,
-    private readonly productivityExportData: ProductivityExportDataService,
+    private readonly orgDailyDigest: OrgDailyDigestService,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
@@ -42,8 +41,6 @@ export class ReportSvcCron {
   async snapshotIssueStatusForCfd() {
     await this.projectReports.insertIssueStatusSnapshots();
   }
-
-  private readonly digestSentByOrgDate = new Set<string>();
 
   /** Generate daily reports for all users (spec 9.2). Run at 23:50 daily. */
   @Cron('50 23 * * *')
@@ -118,114 +115,21 @@ export class ReportSvcCron {
           );
         }
       }
-      // Per-org manager digest: build the bundle, render PDF, emit one event.
+      // Per-org manager digest: delegate to the dedicated service so the
+      // exact same pipeline can be reused by the admin manual trigger.
       try {
-        await this.emitOrgDailyDigest(org.id, dateStr);
+        const outcome = await this.orgDailyDigest.emit(org.id, dateStr);
+        if (!outcome.emitted) {
+          this.logger.log(
+            `org daily digest skipped for org=${org.id} date=${dateStr} reason=${outcome.reason}`,
+          );
+        }
       } catch (err) {
         this.logger.warn(
           `org daily digest failed for org=${org.id}: ${(err as Error)?.message ?? 'unknown'}`,
         );
       }
     }
-  }
-
-  /**
-   * Build the same bundle as the manual export for this single day, render the
-   * PDF, compute org-wide top apps from the per-user `topApp` field, and emit
-   * `report.org_daily_digest_ready` for notif-svc to email managers.
-   *
-   * The bundle helper requires a real caller userId in the org (assertSameOrg
-   * runs inside user-svc). We pick the first manager / org_admin / super_admin
-   * as the system caller; if none exists the digest is skipped entirely.
-   */
-  private async emitOrgDailyDigest(orgId: string, dateStr: string) {
-    // Feature flag — operators can disable manager emails at deploy time.
-    const enabled =
-      String(this.config.get('DAILY_DIGEST_EMAILS_ENABLED') ?? 'true').toLowerCase() !== 'false';
-    if (!enabled) return;
-
-    // Idempotency: don't double-send if the cron is invoked twice per day
-    // (process restarts, manual trigger, etc.).
-    const dedupeKey = `${orgId}:${dateStr}`;
-    if (this.digestSentByOrgDate.has(dedupeKey)) return;
-    this.digestSentByOrgDate.add(dedupeKey);
-    // Trim old keys so the set doesn't grow unbounded over weeks.
-    if (this.digestSentByOrgDate.size > 5000) {
-      this.digestSentByOrgDate.clear();
-    }
-
-    const recipientsRes = (await firstValueFrom(
-      this.userClient
-        .send(NATS_PATTERNS.USER.LIST_ORG_MANAGERS, { orgId })
-        .pipe(
-          timeout(8000),
-          catchError(() =>
-            of({ recipients: [] as { id: string; role: string }[] }),
-          ),
-        ),
-    )) as {
-      recipients?: { id: string; role: string }[];
-    };
-    const recipients = recipientsRes?.recipients ?? [];
-    if (recipients.length === 0) return;
-    // Prefer super_admin > org_admin > manager as the system caller.
-    const orderedRoles = ['super_admin', 'org_admin', 'manager'];
-    const systemCaller =
-      recipients.find((r) =>
-        orderedRoles.includes(String(r.role).toLowerCase()),
-      ) ?? recipients[0];
-    const bundle = await this.productivityExportData.loadBundle({
-      callerUserId: systemCaller.id,
-      orgId,
-      startDate: dateStr,
-      endDate: dateStr,
-      authRole: String(systemCaller.role || 'org_admin').toLowerCase(),
-    });
-
-    if ((bundle.rows ?? []).length === 0) {
-      // Nothing to email — skip rather than send an empty digest.
-      return;
-    }
-
-    // Org-wide top apps from per-user topApp signal (lightweight, no extra RPC).
-    const topAppCounts = new Map<string, { users: number; secs: number }>();
-    for (const row of bundle.rows) {
-      const name = (row.topApp ?? '').trim();
-      if (!name) continue;
-      const prev = topAppCounts.get(name) ?? { users: 0, secs: 0 };
-      prev.users += 1;
-      prev.secs += Number(row.activeSecs ?? 0) || 0;
-      topAppCounts.set(name, prev);
-    }
-    const topApps = [...topAppCounts.entries()]
-      .map(([name, v]) => ({
-        name,
-        users: v.users,
-        hours: Math.round((v.secs / 3600) * 100) / 100,
-      }))
-      .sort((a, b) => b.users - a.users || b.hours - a.hours)
-      .slice(0, 5);
-
-    let pdfBase64: string | null = null;
-    try {
-      const pdfBuf = await buildTaskioProductivityPdf(bundle);
-      pdfBase64 = pdfBuf.toString('base64');
-    } catch (err) {
-      this.logger.warn(
-        `pdf render failed for org=${orgId} date=${dateStr}: ${(err as Error)?.message ?? 'unknown'}`,
-      );
-    }
-
-    this.eventClient.emit('report.org_daily_digest_ready', {
-      orgId,
-      reportDate: dateStr,
-      bundleSummary: bundle.summary,
-      scope: bundle.scope,
-      rows: bundle.rows,
-      userSummaries: bundle.userSummaries ?? [],
-      topApps,
-      pdfBase64,
-    });
   }
 
   /** Emit task.overdue for each overdue task. Run at 01:00 daily. */

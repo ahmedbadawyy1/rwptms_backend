@@ -266,6 +266,8 @@ export const NATS_PATTERNS = {
     GENERATE_DAILY_REPORT: 'report.generate_daily_report',
     /** Super-admin: replay nightly aggregation for one day or a short date range (all orgs / optional org) */
     BACKFILL_DAILY_REPORTS: 'report.backfill_daily_reports',
+    /** Admin: re-fire the per-org manager daily digest email for one date (bypasses dedupe). */
+    TRIGGER_ORG_DAILY_DIGEST: 'report.trigger_org_daily_digest',
     GET_USER_REPORT: 'report.get_user_report',
     GET_TEAM_REPORT: 'report.get_team_report',
     GET_ORG_REPORT: 'report.get_org_report',
