@@ -3,6 +3,17 @@ map $http_upgrade $connection_upgrade {
   '' close;
 }
 
+# ── ws-gateway upstream pool ────────────────────────────────────────────
+# Sticky sessions are required for Socket.IO so the same client always
+# lands on the same backend instance. We use ip_hash (simple) for now;
+# switch to `hash $cookie_io;` if clients sit behind a shared NAT.
+upstream rwptms_ws_pool {
+  ip_hash;
+  server 127.0.0.1:3011 max_fails=3 fail_timeout=15s;
+  server 127.0.0.1:3013 max_fails=3 fail_timeout=15s;
+  keepalive 64;
+}
+
 server {
   listen 80;
   server_name api.example.com;
@@ -22,8 +33,19 @@ server {
   listen 80;
   server_name ws.example.com;
 
+  # Long-lived WebSocket connections need generous idle timeouts.
+  proxy_read_timeout  3600s;
+  proxy_send_timeout  3600s;
+  proxy_connect_timeout 30s;
+
+  # Prometheus: scrape each backend directly (e.g. 127.0.0.1:3011/metrics, :3013/metrics),
+  # not through this vhost — /metrics is blocked here to avoid accidental public exposure.
+  location = /metrics {
+    return 404;
+  }
+
   location / {
-    proxy_pass http://127.0.0.1:3011;
+    proxy_pass http://rwptms_ws_pool;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
@@ -37,6 +59,10 @@ server {
 server {
   listen 80;
   server_name rtc.example.com;
+
+  proxy_read_timeout  3600s;
+  proxy_send_timeout  3600s;
+  proxy_connect_timeout 30s;
 
   location / {
     proxy_pass http://127.0.0.1:7880;

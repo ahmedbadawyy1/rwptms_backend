@@ -1,7 +1,6 @@
 import { Body, Controller, Inject, Post } from '@nestjs/common';
 import { ClientProxy, EventPattern, Payload } from '@nestjs/microservices';
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import Redis from 'ioredis';
 import { EventsGateway } from './events.gateway';
 import { WsJoinRoomResponseDto } from './dto/responses.dto';
 
@@ -15,7 +14,6 @@ class JoinRoomDto {
 export class EventsController {
   constructor(
     private readonly gateway: EventsGateway,
-    @Inject('REDIS') private readonly redis: Redis,
     @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
   ) {}
 
@@ -132,38 +130,30 @@ export class EventsController {
   }
 
   @EventPattern('agent.deregistered')
-  async handleAgentDeregistered(
-    @Payload() event: { userId: string },
-  ): Promise<void> {
+  handleAgentDeregistered(@Payload() event: { userId: string }): void {
     if (!event?.userId) return;
-    const socketId = await this.redis.get(`socket:${event.userId}`);
-    if (!socketId) return;
-    const socket = this.gateway.server.sockets.sockets.get(socketId);
-    if (socket) {
-      socket.disconnect(true);
-    }
+    void this.gateway.server
+      .in(`user:${event.userId}`)
+      .disconnectSockets(true);
   }
 
   @EventPattern('task.created')
-  async handleTaskCreated(
+  handleTaskCreated(
     @Payload()
     event: {
       projectId: string;
       creatorId?: string;
       assigneeId?: string;
     },
-  ): Promise<void> {
+  ): void {
     if (!event?.projectId) return;
     const userIds = [event.creatorId, event.assigneeId].filter(
       (id): id is string => typeof id === 'string' && !!id,
     );
     for (const userId of userIds) {
-      const socketId = await this.redis.get(`socket:${userId}`);
-      if (socketId) {
-        this.gateway.server
-          .in(socketId)
-          .socketsJoin(`project:${event.projectId}`);
-      }
+      this.gateway.server
+        .in(`user:${userId}`)
+        .socketsJoin(`project:${event.projectId}`);
     }
   }
 
@@ -179,11 +169,15 @@ export class EventsController {
     @Body()
     body: JoinRoomDto,
   ): Promise<{ joined: boolean }> {
-    const socketId = await this.redis.get(`socket:${body.userId}`);
-    if (!socketId) {
+    const targets = await this.gateway.server
+      .in(`user:${body.userId}`)
+      .fetchSockets();
+    if (targets.length === 0) {
       return { joined: false };
     }
-    this.gateway.server.in(socketId).socketsJoin(`project:${body.projectId}`);
+    this.gateway.server
+      .in(`user:${body.userId}`)
+      .socketsJoin(`project:${body.projectId}`);
     return { joined: true };
   }
 
@@ -225,33 +219,31 @@ export class EventsController {
   }
 
   @EventPattern('comm.member.added')
-  async handleMemberAdded(
+  handleMemberAdded(
     @Payload() event: { channelId: string; userId: string; role: string; orgId: string },
-  ): Promise<void> {
+  ): void {
     if (!event?.channelId) return;
     this.gateway.server
       .to(`channel:${event.channelId}`)
       .emit('member:added', { userId: event.userId, role: event.role });
 
-    const socketId = await this.redis.get(`socket:${event.userId}`);
-    if (socketId) {
-      this.gateway.server.in(socketId).socketsJoin(`channel:${event.channelId}`);
-    }
+    this.gateway.server
+      .in(`user:${event.userId}`)
+      .socketsJoin(`channel:${event.channelId}`);
   }
 
   @EventPattern('comm.member.removed')
-  async handleMemberRemoved(
+  handleMemberRemoved(
     @Payload() event: { channelId: string; userId: string; orgId: string },
-  ): Promise<void> {
+  ): void {
     if (!event?.channelId) return;
     this.gateway.server
       .to(`channel:${event.channelId}`)
       .emit('member:removed', { userId: event.userId });
 
-    const socketId = await this.redis.get(`socket:${event.userId}`);
-    if (socketId) {
-      this.gateway.server.in(socketId).socketsLeave(`channel:${event.channelId}`);
-    }
+    this.gateway.server
+      .in(`user:${event.userId}`)
+      .socketsLeave(`channel:${event.channelId}`);
   }
 
   // ─── Communication: text chat events ─────────────────────────────────────

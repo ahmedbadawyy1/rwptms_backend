@@ -35,9 +35,14 @@ HTTP/TLS and LiveKit media need these ports:
 sudo ufw allow OpenSSH
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
+sudo ufw allow 7880/tcp
 sudo ufw allow 7881/tcp
 sudo ufw allow 7882/udp
-sudo ufw allow 50000:50100/udp
+sudo ufw allow 50000:50200/udp
+# Embedded TURN (only when you set LIVEKIT_TURN_ENABLED=true — see section 9):
+sudo ufw allow 3478/udp
+sudo ufw allow 5349/tcp
+sudo ufw allow 5349/udp
 sudo ufw enable
 ```
 
@@ -52,9 +57,11 @@ Until you have DNS + Nginx + TLS, you can expose **Gateway**, **WebSocket (ws-ga
 ```bash
 sudo ufw allow 3000/tcp
 sudo ufw allow 3011/tcp
+sudo ufw allow 3013/tcp
 sudo ufw allow 7880/tcp
 sudo ufw allow 7881/tcp
 sudo ufw allow 7882/udp
+sudo ufw allow 50000:50200/udp
 sudo ufw reload
 ```
 
@@ -82,7 +89,7 @@ Use your real frontend origin in `CORS_ORIGINS` (Vite dev on port 5173, or anoth
 **4. Apply:**
 
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate gateway ws-gateway livekit
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate gateway ws-gateway-1 ws-gateway-2 livekit
 ```
 
 **5. Frontend (any machine):**
@@ -291,7 +298,7 @@ The **`migrations`** service is capped (**`mem_limit` / `cpus`**) and runs **`ni
 
 ```bash
 cd /path/to/rwptms/rwptms
-docker compose --env-file .env.production -f docker-compose.prod.yml stop gateway ws-gateway auth-svc user-svc project-svc task-svc time-svc agent-svc screenshot-svc report-svc notif-svc admin-svc comm-svc
+docker compose --env-file .env.production -f docker-compose.prod.yml stop gateway ws-gateway-1 ws-gateway-2 auth-svc user-svc project-svc task-svc time-svc agent-svc screenshot-svc report-svc notif-svc admin-svc comm-svc
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d
 ```
@@ -347,7 +354,7 @@ If migrations report “No migrations are pending” but `\dt` in Postgres still
 
 **From your laptop** (public IP), the API is **not** exposed on `3000` until Nginx (or another reverse proxy) forwards to `127.0.0.1:3000`. That is intentional: Compose maps the gateway as `127.0.0.1:${GATEWAY_PORT}` so nothing listens on the public interface—`curl http://127.0.0.1:3000` on the server works, but `http://YOUR_PUBLIC_IP:3000` from a browser gets **connection timed out** (opening the port in `ufw` does not change Docker’s bind address). After Nginx is configured, test: `curl http://YOUR_PUBLIC_IP/` or your domain. You can also use an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 user@server` then open `http://localhost:3000` locally.
 
-To expose the API directly on the public IP without Nginx (testing only), set in `.env.production`: `GATEWAY_BIND_ADDR=0.0.0.0` (and optionally `WS_BIND_ADDR=0.0.0.0` for Socket.IO), then `docker compose ... up -d --force-recreate gateway ws-gateway`.
+To expose the API directly on the public IP without Nginx (testing only), set in `.env.production`: `GATEWAY_BIND_ADDR=0.0.0.0` (and optionally `WS_BIND_ADDR=0.0.0.0` for Socket.IO), then `docker compose ... up -d --force-recreate gateway ws-gateway-1 ws-gateway-2`.
 
 The `package.json` shortcuts are also available:
 
@@ -374,7 +381,7 @@ Traffic flow: **browser → Nginx (80/443 on the public IP) → `127.0.0.1:3000`
 
 ### 8.2 Install the sample vhosts
 
-The sample defines **three** `server_name` blocks: HTTP API (`api.example.com` → gateway `:3000`), Socket.IO (`ws.example.com` → `ws-gateway` `:3011`), LiveKit signaling (`rtc.example.com` → `:7880`). Copy it and **replace every `example.com` name** with yours.
+The sample defines **three** `server_name` blocks: HTTP API (`api.example.com` → gateway `:3000`), Socket.IO (`ws.example.com` → **two** `ws-gateway` instances on `:3011` and `:3013` with `ip_hash` sticky sessions), LiveKit signaling (`rtc.example.com` → `:7880`). Copy it and **replace every `example.com` name** with yours.
 
 ```bash
 cd /path/to/rwptms-backend/rwptms
@@ -409,7 +416,7 @@ Align **`.env.production`** with the hostnames and schemes Nginx exposes:
 | `CORS_ORIGINS` | Comma-separated **exact** SPA origins, e.g. `https://app.yourdomain.com` |
 | `WS_CORS_ORIGINS` | Same as `CORS_ORIGINS` unless you have a reason to differ |
 
-After edits: `docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate` (at least `gateway`, `ws-gateway`, and any service that sends email links).
+After edits: `docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate` (at least `gateway`, `ws-gateway-1`, `ws-gateway-2`, and any service that sends email links).
 
 ### 8.4 What to set on the frontend
 
@@ -436,14 +443,107 @@ Allow **80** and **443** (and SSH). You do **not** need to open **3000** or **30
 
 ## 9. LiveKit notes
 
-Production voice requires both reverse proxying and direct UDP access:
+Production voice needs **signaling (TCP)**, **ICE over TCP fallback (TCP 7881)**, and **UDP RTP** all reachable:
 
-- `rtc.example.com` should proxy to `127.0.0.1:7880`.
-- `7882/udp` must be reachable from the internet.
-- `50000-50100/udp` must be reachable from the internet.
-- `LIVEKIT_USE_EXTERNAL_IP=true` is the right default for a public server.
+- `rtc.example.com` should proxy **WebSocket signaling** to `127.0.0.1:7880` (same long timeouts as Socket.IO).
+- **TCP `7881`**: ICE/TCP media fallback when UDP is filtered (corporate Wi‑Fi). Must be open on the host and cloud security group.
+- **UDP `7882`**: auxiliary LiveKit UDP (published in Compose).
+- **UDP `50000–50200`** (or whatever you set for `LIVEKIT_RTC_PORT_RANGE_*`): WebRTC media ports; must match Compose and be open end-to-end.
+- **`LIVEKIT_USE_EXTERNAL_IP=true`** is correct for a machine with a stable public IP and correct STUN discovery.
+- If some participants still get one-way audio or no audio, set **`LIVEKIT_NODE_IP`** to the server’s **public IPv4** in `.env.production`. The Compose script then sets `use_external_ip: false` and advertises that IP in ICE candidates (fixes many NAT / wrong-STUN cases).
+- **`comm-svc`** talks to LiveKit over HTTP for room APIs: if you only set `LIVEKIT_WS_URL=wss://rtc…`, you may omit `LIVEKIT_HTTP_URL`; it defaults to `https://rtc…` derived from the WebSocket URL (avoid leaving `LIVEKIT_HTTP_URL` on `http://localhost:7880` in production).
 
-If voice works locally but not remotely, firewall and UDP rules are the first things to verify.
+### 9.1 Embedded TURN over TLS (recommended for production)
+
+Many corporate / hotel / mobile networks block UDP entirely or use symmetric NAT, which breaks plain WebRTC. The LiveKit container has a **built-in TURN server** that, when enabled, gives every client a working media path over **TLS:5349 (or 443)** and falls back to **UDP:3478**. Enable it on a real production deployment.
+
+**1. DNS** — point `turn.example.com` (or reuse `rtc.example.com` on different ports) at this server. Same A record style as `api`/`ws`/`rtc`.
+
+**2. TLS certificate** — issue a cert for the TURN host:
+
+```bash
+sudo systemctl stop nginx                                  # only if you reuse 80/tcp for the standalone challenge
+sudo certbot certonly --standalone -d turn.example.com
+sudo systemctl start nginx
+```
+
+If you would rather keep nginx running, use the webroot or DNS plugin (`certbot certonly --nginx -d turn.example.com` works once nginx serves the host). Renewals are handled by the systemd timer Certbot installs.
+
+**3. Stage the cert for the LiveKit container** (Docker mounts `./secrets/turn` as `/run/turn:ro`):
+
+```bash
+cd /path/to/rwptms-backend/rwptms
+mkdir -p secrets/turn
+sudo cp /etc/letsencrypt/live/turn.example.com/fullchain.pem secrets/turn/
+sudo cp /etc/letsencrypt/live/turn.example.com/privkey.pem  secrets/turn/
+sudo chown "$USER:$USER" secrets/turn/*.pem
+sudo chmod 644 secrets/turn/fullchain.pem
+sudo chmod 600 secrets/turn/privkey.pem
+```
+
+Add a Certbot `deploy-hook` to copy + reload after each renewal, e.g. `/etc/letsencrypt/renewal-hooks/deploy/livekit-turn.sh`:
+
+```bash
+#!/bin/sh
+set -e
+cp -L /etc/letsencrypt/live/turn.example.com/fullchain.pem /path/to/rwptms-backend/rwptms/secrets/turn/fullchain.pem
+cp -L /etc/letsencrypt/live/turn.example.com/privkey.pem  /path/to/rwptms-backend/rwptms/secrets/turn/privkey.pem
+chmod 644 /path/to/rwptms-backend/rwptms/secrets/turn/fullchain.pem
+chmod 600 /path/to/rwptms-backend/rwptms/secrets/turn/privkey.pem
+docker compose --env-file /path/to/rwptms-backend/rwptms/.env.production -f /path/to/rwptms-backend/rwptms/docker-compose.prod.yml restart livekit
+```
+
+`chmod +x` it.
+
+**4. `.env.production`** — turn it on:
+
+```env
+LIVEKIT_TURN_ENABLED=true
+LIVEKIT_TURN_DOMAIN=turn.example.com
+LIVEKIT_TURN_TLS_PORT=5349
+LIVEKIT_TURN_UDP_PORT=3478
+# Set LIVEKIT_TURN_TLS_PORT=443 only if nginx does NOT bind 443 on this host (e.g. dedicated TURN box).
+```
+
+**5. Open the firewall** (ufw + cloud NSG):
+
+```bash
+sudo ufw allow 3478/udp
+sudo ufw allow 5349/tcp
+sudo ufw allow 5349/udp
+sudo ufw reload
+```
+
+**6. Apply**:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate livekit
+```
+
+Verify the TURN listener:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=50 livekit | grep -i turn
+ss -lntu | grep -E '5349|3478'
+```
+
+The LiveKit JS SDK auto-discovers the TURN server from the signaling response — no frontend changes are needed.
+
+### 9.2 Verify ICE in real sessions
+
+After at least one user joins a voice room, check what path was actually used:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=200 comm-svc | grep voice.diagnostic
+```
+
+The frontend POSTs to `POST /v1/comm/voice/{roomId}/diagnostics` (Swagger: *Communication — Voice → submitDiagnostics*) with the *selected* candidate-pair from `RTCPeerConnection.getStats()`. `comm-svc` logs each report and emits `comm.voice.diagnostic_recorded` over NATS. Reports with `selectedPairType=relay`, `rttMs > 200`, or `packetLossPct > 5` are logged at **warn** so you can grep for `voice.diagnostic degraded` in container logs.
+
+LiveKit also exposes Prometheus metrics on **TCP 6789** (bound to `127.0.0.1` by default — set `LIVEKIT_METRICS_BIND_ADDR=0.0.0.0` to scrape from another host, or scrape it from any container on the `rwptms_network`):
+
+```bash
+curl -sS http://127.0.0.1:6789/metrics | head -40
+```
 
 ## 10. Backups and updates
 
@@ -464,7 +564,7 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 ## 11. Troubleshooting
 
 - **Login works but many `/v1/...` routes return 500:** Often the service databases have no entity tables (only `migrations`). Confirm with `psql ... \dt` on `postgres-auth`, `postgres-users`, etc. If tables are missing, run **`pnpm schema:sync:all`** once inside the ops migrations container (see “First deploy: create tables when there are no migration files”), then retry the app.
-- **All app containers `Restarting` / `curl` to port 3000 fails:** Inspect logs first: `sudo docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=80 gateway` (and `auth-svc`, `ws-gateway`). Typical causes:
+- **All app containers `Restarting` / `curl` to port 3000 fails:** Inspect logs first: `sudo docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=80 gateway` (and `auth-svc`, `ws-gateway-1`, `ws-gateway-2`). Typical causes:
   - **JWT files missing:** On the host, `rwptms/secrets/jwt-access-private.pem` and `jwt-access-public.pem` must exist (Compose mounts `./secrets` → `/run/secrets`). Paths in `.env.production` should be `/run/secrets/jwt-access-*.pem`.
   - **`CORS_ORIGINS` empty:** With `NODE_ENV=production`, the gateway refuses to start without `CORS_ORIGINS`. Set it to your frontend origin(s), comma-separated. Set `WS_CORS_ORIGINS` the same way (or it falls back to `CORS_ORIGINS` in code for Socket.IO).
   - **Database URLs still use `localhost`:** Inside Docker, use hostnames like `postgres-auth`, `postgres-users`, … and port `5432`, not `localhost:5433`. Must match `POSTGRES_PASSWORD` in the URL and in Compose.
@@ -476,5 +576,5 @@ docker compose --profile ops --env-file .env.production -f docker-compose.prod.y
 - Wrong links in emails: verify `PUBLIC_APP_URL`, `RESET_PASSWORD_BASE_URL`, and `GATEWAY_URL`.
 - Password reset emails point to localhost: `RESET_PASSWORD_BASE_URL` is missing or wrong.
 - Socket.IO connection fails behind TLS: verify the `ws.example.com` Nginx block and `RWPTMS_WS_URL`.
-- LiveKit connects but no media: check `ufw`, cloud firewall rules, and the UDP range.
+- LiveKit connects but no media or not everyone hears each other: open **TCP 7880, TCP 7881, UDP 7882, UDP `LIVEKIT_RTC_PORT_RANGE_*`** on the host **and** the cloud NSG/security group; confirm `LIVEKIT_WS_URL` / `LIVEKIT_HTTP_URL` point at the public rtc host; try **`LIVEKIT_NODE_IP=<public IPv4>`** if ICE candidates look wrong in `chrome://webrtc-internals`. If a subset of users on corporate / cellular networks still cannot hear, enable the embedded TURN server (section 9.1) — it is the canonical fix for symmetric-NAT / UDP-blocked clients. Confirm via `comm-svc` logs that `voice.diagnostic` reports show `selectedPairType=relay` for those clients.
 - Invite/task emails use the wrong hostname: verify `PUBLIC_APP_URL`.

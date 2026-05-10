@@ -27,6 +27,8 @@ export interface AccessPayload {
   sub: string;
   org: string;
   role: UserRole;
+  /** Billing / tier plan slug from user-svc (e.g. starter, enterprise). Optional on legacy tokens. */
+  orgPlan?: string;
   jti: string;
   iat: number;
   exp: number;
@@ -93,14 +95,20 @@ export class TokenService {
     role: UserRole,
     ipAddress?: string,
     userAgent?: string,
+    orgPlan?: string | null,
   ): Promise<TokenPair> {
     const jti = uuidv4();
+    const planClaim =
+      orgPlan != null && String(orgPlan).trim() !== ''
+        ? String(orgPlan).trim()
+        : undefined;
     const accessToken = jwt.sign(
       {
         sub: userId,
         org: orgId,
         role,
         jti,
+        ...(planClaim != null ? { orgPlan: planClaim } : {}),
       } as Omit<AccessPayload, 'iat' | 'exp'>,
       this.privateKey,
       { algorithm: 'RS256', expiresIn: ACCESS_TTL_SEC },
@@ -113,6 +121,7 @@ export class TokenService {
       role,
       jti: refreshId,
       type: 'refresh',
+      ...(planClaim != null ? { orgPlan: planClaim } : {}),
     };
     const refreshToken = jwt.sign(refreshPayload, this.privateKey, {
       algorithm: 'RS256',
@@ -159,11 +168,23 @@ export class TokenService {
     ipAddress?: string,
     userAgent?: string,
   ): Promise<TokenPair | null> {
-    let decoded: { sub: string; org: string; role: UserRole; jti: string };
+    let decoded: {
+      sub: string;
+      org: string;
+      role: UserRole;
+      jti: string;
+      orgPlan?: string;
+    };
     try {
       decoded = jwt.verify(oldRefreshToken, this.publicKey, {
         algorithms: ['RS256'],
-      }) as { sub: string; org: string; role: UserRole; jti: string };
+      }) as {
+        sub: string;
+        org: string;
+        role: UserRole;
+        jti: string;
+        orgPlan?: string;
+      };
     } catch {
       return null;
     }
@@ -197,6 +218,7 @@ export class TokenService {
       decoded.role,
       ipAddress,
       userAgent,
+      decoded.orgPlan ?? null,
     );
   }
 

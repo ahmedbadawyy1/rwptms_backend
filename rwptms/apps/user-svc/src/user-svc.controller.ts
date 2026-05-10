@@ -101,9 +101,13 @@ export class UserSvcController {
   async getOrgIdForUser(@Payload() payload: { userId: string }) {
     const user = await this.userRepo.findOne({
       where: { id: payload.userId },
-      select: ['organizationId', 'role'],
+      relations: ['organization'],
     });
-    return { orgId: user?.organizationId ?? null, role: user?.role ?? null };
+    return {
+      orgId: user?.organizationId ?? null,
+      role: user?.role ?? null,
+      orgPlan: user?.organization?.plan ?? null,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.USER.LIST_USER_TEAM_IDS)

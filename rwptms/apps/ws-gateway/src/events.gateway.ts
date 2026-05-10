@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   WebSocketGateway,
   WebSocketServer,
@@ -9,7 +9,6 @@ import {
 import { Server, Socket } from 'socket.io';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, catchError, of } from 'rxjs';
-import Redis from 'ioredis';
 import {
   isPermissiveCorsList,
   isProductionEnv,
@@ -17,6 +16,12 @@ import {
   parseCsvList,
   UserRole,
 } from '@rwptms/shared';
+import {
+  SocketRateLimitError,
+  UserSocketRegistryService,
+} from './user-socket-registry.service';
+import { JwtValidationCacheService } from './jwt-validation-cache.service';
+import { WsMetricsService } from './metrics.service';
 
 const wsCorsOrigins = parseCsvList(
   process.env.WS_CORS_ORIGINS ?? process.env.CORS_ORIGINS,
@@ -50,43 +55,39 @@ const wsCorsOrigin:
 @WebSocketGateway({
   cors: { origin: wsCorsOrigin, credentials: true },
   namespace: '/',
+  transports: ['websocket'],
+  pingInterval: 25_000,
+  pingTimeout: 60_000,
 })
 @Injectable()
 export class EventsGateway
-  implements
-    OnGatewayConnection,
-    OnGatewayDisconnect,
-    OnGatewayInit,
-    OnModuleDestroy
+  implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit
 {
   @WebSocketServer()
   server!: Server;
 
   private readonly logger = new Logger(EventsGateway.name);
-  private pingInterval: NodeJS.Timeout | null = null;
-  private readonly pendingPings = new Map<string, NodeJS.Timeout>();
 
   constructor(
-    @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
+    private readonly socketRegistry: UserSocketRegistryService,
+    private readonly jwtCache: JwtValidationCacheService,
+    private readonly metrics: WsMetricsService,
     @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,
-    @Inject('REDIS') private readonly redis: Redis,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
+    const startedAt = Date.now();
     const token = client.handshake.auth?.token as string | undefined;
     if (!token) {
+      this.metrics.connectionsRejectedTotal.inc({ reason: 'no_token' });
       client.emit('error', { code: 'UNAUTHORIZED' });
       client.disconnect();
       return;
     }
 
-    let payload: { userId: string; orgId: string; role: UserRole };
+    let claims;
     try {
-      payload = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.VALIDATE_TOKEN, {
-          accessToken: token,
-        }),
-      );
+      claims = await this.jwtCache.validate(token);
     } catch (err) {
       const msg =
         (err as { response?: { code?: string; message?: string } })?.response
@@ -96,13 +97,67 @@ export class EventsGateway
           ? JSON.stringify(err)
           : String(err));
       this.logger.warn(`Auth failed for socket ${client.id}: ${msg}`);
+      this.metrics.connectionsRejectedTotal.inc({ reason: 'auth_failed' });
       client.emit('error', { code: 'UNAUTHORIZED' });
       client.disconnect();
       return;
     }
 
-    const { userId, orgId, role } = payload;
-    client.data = { userId, orgId, role };
+    if (claims.cached) {
+      this.metrics.authCacheHitsTotal.inc();
+    } else {
+      this.metrics.authCacheMissesTotal.inc();
+    }
+
+    const { userId, orgId, role, orgPlan: orgPlanClaim } = claims;
+    const orgPlan = orgPlanClaim ?? null;
+
+    const ip = this.socketRegistry.getClientIp(client);
+    try {
+      await this.socketRegistry.assertIpConnectionBudget(ip);
+    } catch (e) {
+      if (e instanceof SocketRateLimitError) {
+        this.logger.warn(
+          `WS connection rate limited ip=${ip} (max ${e.limit}/min)`,
+        );
+        this.metrics.rateLimitedTotal.inc();
+        this.metrics.connectionsRejectedTotal.inc({ reason: 'rate_limited' });
+        client.emit('error', {
+          code: 'RATE_LIMITED',
+          message: 'Too many websocket connections from this network',
+        });
+        client.disconnect();
+        return;
+      }
+      throw e;
+    }
+
+    client.data = { userId, orgId, role, orgPlan };
+
+    try {
+      const ua = client.handshake.headers['user-agent'];
+      await this.socketRegistry.enforceCapAndRegister(this.server, client, {
+        userId,
+        orgId,
+        role,
+        orgPlan,
+        userAgent: typeof ua === 'string' ? ua : undefined,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Socket registry failed for user ${userId}: ${(err as Error).message}`,
+        err as Error,
+      );
+      this.metrics.connectionsRejectedTotal.inc({ reason: 'registry_error' });
+      client.emit('error', { code: 'INTERNAL_ERROR' });
+      client.disconnect();
+      return;
+    }
+
+    client.use((_event, next) => {
+      void this.socketRegistry.touchClientActivity(client);
+      next();
+    });
 
     client.join(`org:${orgId}`);
     client.join(`user:${userId}`);
@@ -114,16 +169,6 @@ export class EventsGateway
       client.join(`manager:${userId}`);
     }
 
-    try {
-      await this.redis.setex(`socket:${userId}`, 90, client.id);
-    } catch (err) {
-      this.logger.error(
-        'Failed to write socket mapping to Redis',
-        err as Error,
-      );
-    }
-
-    // Join channel rooms for communication
     try {
       const channelIds = await firstValueFrom(
         this.commClient
@@ -137,7 +182,6 @@ export class EventsGateway
       // Non-fatal: comm-svc may not be running yet
     }
 
-    // Handle typing indicators
     client.on('typing:start', (data: { channelId: string }) => {
       if (!data?.channelId) return;
       this.server.to(`channel:${data.channelId}`).emit('user:typing', {
@@ -156,7 +200,6 @@ export class EventsGateway
       });
     });
 
-    // Join/leave individual channel rooms dynamically
     client.on('channel:join', (data: { channelId: string }) => {
       if (!data?.channelId) return;
       client.join(`channel:${data.channelId}`);
@@ -167,7 +210,6 @@ export class EventsGateway
       client.leave(`channel:${data.channelId}`);
     });
 
-    /** §11 — project board / backlog collaboration */
     client.on('project:join', (data: { projectId?: string }) => {
       if (!data?.projectId) return;
       client.join(`project:${data.projectId}`);
@@ -178,7 +220,6 @@ export class EventsGateway
       client.leave(`project:${data.projectId}`);
     });
 
-    // Mark messages as read
     client.on('message:read', (data: { channelId: string }) => {
       if (!data?.channelId) return;
       this.commClient.emit(NATS_PATTERNS.COMM.CHANNEL_MARK_READ, {
@@ -188,16 +229,13 @@ export class EventsGateway
       });
     });
 
-    // ─── Screen sharing (Socket.io signalling — no media passes through here) ───
     client.on(
       'screen-share:start',
       (data: { roomId: string; channelId: string }) => {
         if (!data?.roomId || !data?.channelId) return;
-        // Broadcast immediately to channel for low-latency UI update
         this.server
           .to(`channel:${data.channelId}`)
           .emit('voice:screen_share_started', { userId, roomId: data.roomId });
-        // Persist state to DB via comm-svc
         this.commClient.emit(NATS_PATTERNS.COMM.VOICE_SCREEN_SHARE_UPDATE, {
           userId,
           roomId: data.roomId,
@@ -221,58 +259,29 @@ export class EventsGateway
       },
     );
 
-    client.on('pong', () => {
-      const timeout = this.pendingPings.get(client.id);
-      if (timeout) {
-        clearTimeout(timeout);
-        this.pendingPings.delete(client.id);
-      }
-    });
-
-    this.logger.log(`User ${userId} connected`);
+    const durationMs = Date.now() - startedAt;
+    this.metrics.observeConnect(durationMs, claims.cached);
+    this.metrics.connectionsTotal.inc({ role });
+    this.metrics.setActiveSockets(this.server?.sockets?.sockets?.size ?? 0);
+    this.logger.log(
+      `User ${userId} connected (cached=${claims.cached} in ${durationMs}ms)`,
+    );
   }
 
   async handleDisconnect(client: Socket): Promise<void> {
-    const userId = client.data?.userId as string | undefined;
-    if (userId) {
-      try {
-        await this.redis.del(`socket:${userId}`);
-      } catch (err) {
-        this.logger.error(
-          'Failed to delete socket mapping from Redis',
-          err as Error,
-        );
-      }
+    try {
+      await this.socketRegistry.unregister(client);
+    } catch (err) {
+      this.logger.warn(
+        `Socket unregister failed: ${(err as Error).message}`,
+        err as Error,
+      );
     }
+    this.metrics.disconnectsTotal.inc();
+    this.metrics.setActiveSockets(this.server?.sockets?.sockets?.size ?? 0);
   }
 
   afterInit(server: Server): void {
     this.server = server;
-    this.pingInterval = setInterval(() => {
-      const socketMap = this.server?.sockets?.sockets;
-      if (!socketMap) return;
-      for (const socket of socketMap.values()) {
-        if (this.pendingPings.has(socket.id)) continue;
-        const timeout = setTimeout(() => {
-          this.pendingPings.delete(socket.id);
-          if (socket.connected) {
-            socket.disconnect(true);
-          }
-        }, 10_000);
-        this.pendingPings.set(socket.id, timeout);
-        socket.emit('ping');
-      }
-    }, 30_000);
-  }
-
-  onModuleDestroy(): void {
-    if (this.pingInterval) {
-      clearInterval(this.pingInterval);
-      this.pingInterval = null;
-    }
-    for (const timeout of this.pendingPings.values()) {
-      clearTimeout(timeout);
-    }
-    this.pendingPings.clear();
   }
 }

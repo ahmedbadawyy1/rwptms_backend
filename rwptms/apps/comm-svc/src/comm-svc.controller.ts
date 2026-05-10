@@ -605,6 +605,29 @@ export class CommSvcController {
     return this.voiceService.updateScreenShare(payload.roomId, payload.userId, payload.isSharing);
   }
 
+  @MessagePattern(NATS_PATTERNS.COMM.VOICE_DIAGNOSTIC)
+  async voiceDiagnostic(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      roomId: string;
+      selectedPairType?: string;
+      localCandidateType?: string;
+      remoteCandidateType?: string;
+      protocol?: string;
+      rttMs?: number;
+      jitterMs?: number;
+      packetLossPct?: number;
+      bitrateKbps?: number;
+      networkType?: string;
+      iceConnectionState?: string;
+      notes?: string;
+    },
+  ) {
+    return this.voiceService.recordIceDiagnostic(payload);
+  }
+
   @MessagePattern(NATS_PATTERNS.COMM.VOICE_START_DM)
   async voiceStartDm(
     @Payload()

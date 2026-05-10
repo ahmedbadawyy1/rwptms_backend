@@ -30,6 +30,7 @@ import {
   CommCollectionResponseDto,
   CommSuccessResponseDto,
 } from './dto/responses.dto';
+import { SubmitVoiceDiagnosticDto } from './dto/voice-diagnostic.dto';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Communication — Voice')
@@ -206,6 +207,31 @@ export class VoiceController {
         targetUserId: targetId,
         requesterId: user.userId,
         authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('voice/:roomId/diagnostics')
+  @ApiOperation({
+    summary:
+      'Report client-side ICE diagnostics for a voice room (RTT / loss / selected candidate-pair). Helps detect when calls fall back to TURN/relay or run with degraded media.',
+    description:
+      'Frontend should sample `RTCPeerConnection.getStats()` once it reaches `connected` and POST the *selected* candidate-pair (the one with `nominated=true, state=succeeded`). Fire-and-forget: the API always returns 200 even when the room or telemetry is silently dropped, so client UX is never blocked.',
+  })
+  @ApiResponse({ status: 200, type: CommSuccessResponseDto })
+  async submitDiagnostics(
+    @CurrentUser() user: IAuthUser,
+    @Param('roomId') roomId: string,
+    @Body() body: SubmitVoiceDiagnosticDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.commClient.send(NATS_PATTERNS.COMM.VOICE_DIAGNOSTIC, {
+        userId: user.userId,
+        orgId: user.orgId,
+        roomId,
+        ...body,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

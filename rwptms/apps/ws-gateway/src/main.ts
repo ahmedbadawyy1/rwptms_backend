@@ -1,13 +1,28 @@
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { Transport } from '@nestjs/microservices';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { getRequiredConfig } from '@rwptms/shared';
 import { WsGatewayModule } from './ws-gateway.module';
+import { RedisIoAdapter } from './redis-io.adapter';
 
 async function bootstrap() {
   const app = await NestFactory.create(WsGatewayModule);
   const config = app.get(ConfigService);
+  const redisUrl = getRequiredConfig(config, 'REDIS_URL', {
+    productionOnly: true,
+    fallback: 'redis://localhost:6379',
+  });
+  const redisIoAdapter = new RedisIoAdapter(app, redisUrl);
+  try {
+    await redisIoAdapter.connectToRedis();
+  } catch (err) {
+    new Logger('WsBootstrap').warn(
+      `Socket.IO Redis adapter unavailable (${err instanceof Error ? err.message : String(err)}); horizontal scaling disabled.`,
+    );
+  }
+  app.useWebSocketAdapter(redisIoAdapter);
   const wsPort = Number(
     config.get<number>('WS_PORT') ??
       config.get<number>('RWPTMS_WS_PORT') ??
@@ -29,7 +44,7 @@ async function bootstrap() {
   const swaggerConfig = new DocumentBuilder()
     .setTitle('RWPTMS WS Gateway API')
     .setDescription(
-      'HTTP endpoints exposed by the websocket gateway. Socket.IO events are documented in code and client integration guides.',
+      'HTTP endpoints exposed by the websocket gateway. Socket.IO events are documented in code and client integration guides. Prometheus scrape: GET /metrics (per instance; scrape each replica in production).',
     )
     .setVersion('1.0.0')
     .addTag('WS Gateway', 'Websocket gateway health and helper endpoints')

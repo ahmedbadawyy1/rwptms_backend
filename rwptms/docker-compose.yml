@@ -149,7 +149,7 @@ services:
       - '7881:7881/tcp'
       - '7882:7882/udp'
       # WebRTC media (must match rtc.port_range_* in livekit.yaml). Without this, media fails after signaling.
-      - '50000-50100:50000-50100/udp'
+      - '50000-50200:50000-50200/udp'
     command: --config /livekit.yaml
     volumes:
       - ./livekit.yaml:/livekit.yaml

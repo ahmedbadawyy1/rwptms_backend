@@ -5,14 +5,21 @@ import { getRequiredConfig } from '@rwptms/shared';
 import Redis from 'ioredis';
 import { WsGatewayController } from './ws-gateway.controller';
 import { WsGatewayService } from './ws-gateway.service';
+import { UserSocketRegistryService } from './user-socket-registry.service';
+import { JwtValidationCacheService } from './jwt-validation-cache.service';
+import { WsMetricsService } from './metrics.service';
+import { MetricsController } from './metrics.controller';
 import { EventsGateway } from './events.gateway';
 import { EventsController } from './events.controller';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true })],
-  controllers: [WsGatewayController, EventsController],
+  controllers: [WsGatewayController, EventsController, MetricsController],
   providers: [
     WsGatewayService,
+    UserSocketRegistryService,
+    JwtValidationCacheService,
+    WsMetricsService,
     EventsGateway,
     {
       provide: 'REDIS',

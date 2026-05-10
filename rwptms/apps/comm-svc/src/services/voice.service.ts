@@ -14,6 +14,22 @@ import { ChannelService } from './channel.service';
 const LIVEKIT_DEV_KEY = 'devkey';
 const LIVEKIT_DEV_SECRET = 'devkey_secret_change_me';
 
+function httpOriginFromWsUrl(wsUrl: string): string {
+  try {
+    const u = new URL(wsUrl);
+    if (u.protocol === 'wss:') {
+      u.protocol = 'https:';
+    } else if (u.protocol === 'ws:') {
+      u.protocol = 'http:';
+    }
+    return u.origin;
+  } catch {
+    return wsUrl
+      .replace(/^wss:/i, 'https:')
+      .replace(/^ws:/i, 'http:');
+  }
+}
+
 function pickNonEmpty(
   config: ConfigService,
   key: string,
@@ -63,8 +79,9 @@ export class VoiceService {
         productionOnly: true,
         fallback: 'ws://localhost:7880',
       });
+    const httpExplicit = pickNonEmpty(this.config, 'LIVEKIT_HTTP_URL', '');
     this.livekitHttpUrl =
-      pickNonEmpty(this.config, 'LIVEKIT_HTTP_URL', '') || 'http://localhost:7880';
+      httpExplicit || httpOriginFromWsUrl(this.livekitWsUrl);
 
     if (
       this.livekitApiSecret === LIVEKIT_DEV_SECRET &&
@@ -181,6 +198,8 @@ export class VoiceService {
     }
 
     const leftRoomIds = await this.leaveOtherActiveVoiceRooms(userId, room.id);
+
+    await this.ensureLivekitRoom(room);
 
     const token = await this.generateLivekitToken(room.livekitRoom!, userId, userName, role);
 
@@ -467,6 +486,49 @@ export class VoiceService {
     this.autoEndTimers.set(roomId, timer);
   }
 
+  private async ensureLivekitRoom(room: VoiceRoom): Promise<void> {
+    const name = room.livekitRoom;
+    if (!name) {
+      return;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { RoomServiceClient } = require('livekit-server-sdk') as {
+        RoomServiceClient: new (
+          host: string,
+          key: string,
+          secret: string,
+        ) => {
+          createRoom: (opts: {
+            name: string;
+            emptyTimeout?: number;
+            departureTimeout?: number;
+            maxParticipants?: number;
+          }) => Promise<unknown>;
+        };
+      };
+      const client = new RoomServiceClient(
+        this.livekitHttpUrl,
+        this.livekitApiKey,
+        this.livekitApiSecret,
+      );
+      await client.createRoom({
+        name,
+        emptyTimeout: 600,
+        departureTimeout: 60,
+        maxParticipants: room.maxParticipants,
+      });
+    } catch (err) {
+      const msg = (err as Error)?.message ?? String(err);
+      if (/already exists|already exist|duplicate|409|exists/i.test(msg)) {
+        return;
+      }
+      this.logger.warn(
+        `LiveKit createRoom (${name}) non-fatal: ${msg}; first join may still auto-create the room`,
+      );
+    }
+  }
+
   private async deleteLivekitRoom(livekitRoom: string | null): Promise<void> {
     if (!livekitRoom) return;
     try {
@@ -542,6 +604,79 @@ export class VoiceService {
     });
   }
 
+  /**
+   * Record an ICE-level connection diagnostic from a connected client. Fire-and-forget.
+   * The client should sample `RTCPeerConnection.getStats()` once it reaches the `connected` state and
+   * report the *selected* candidate-pair so we can flag rooms that fall back to TURN/relay or run with
+   * high RTT / packet loss. Logs structured + emits NATS event for downstream metric collectors.
+   */
+  async recordIceDiagnostic(payload: {
+    userId: string;
+    orgId: string;
+    roomId: string;
+    /** 'host' | 'srflx' | 'prflx' | 'relay' (server reflexive / peer reflexive / relay over TURN) */
+    selectedPairType?: string;
+    localCandidateType?: string;
+    remoteCandidateType?: string;
+    /** 'udp' | 'tcp' | 'tls' */
+    protocol?: string;
+    rttMs?: number;
+    jitterMs?: number;
+    packetLossPct?: number;
+    bitrateKbps?: number;
+    networkType?: string;
+    iceConnectionState?: string;
+    notes?: string;
+  }): Promise<{ ok: boolean }> {
+    const room = await this.roomRepo.findOne({ where: { id: payload.roomId } });
+    if (!room) {
+      return { ok: false };
+    }
+    if (room.organizationId !== payload.orgId) {
+      return { ok: false };
+    }
+
+    const reachedRelay = (payload.selectedPairType ?? '').toLowerCase() === 'relay';
+    const highRtt =
+      typeof payload.rttMs === 'number' && payload.rttMs > 200;
+    const highLoss =
+      typeof payload.packetLossPct === 'number' && payload.packetLossPct > 5;
+
+    const summary = {
+      roomId: payload.roomId,
+      channelId: room.channelId,
+      userId: payload.userId,
+      orgId: payload.orgId,
+      selectedPairType: payload.selectedPairType,
+      protocol: payload.protocol,
+      rttMs: payload.rttMs,
+      jitterMs: payload.jitterMs,
+      packetLossPct: payload.packetLossPct,
+      reachedRelay,
+      highRtt,
+      highLoss,
+    };
+
+    if (reachedRelay || highRtt || highLoss) {
+      this.logger.warn(`voice.diagnostic degraded ${JSON.stringify(summary)}`);
+    } else {
+      this.logger.log(`voice.diagnostic ok ${JSON.stringify(summary)}`);
+    }
+
+    this.eventClient.emit('comm.voice.diagnostic_recorded', {
+      ...summary,
+      localCandidateType: payload.localCandidateType,
+      remoteCandidateType: payload.remoteCandidateType,
+      bitrateKbps: payload.bitrateKbps,
+      networkType: payload.networkType,
+      iceConnectionState: payload.iceConnectionState,
+      notes: payload.notes,
+      ts: Date.now(),
+    });
+
+    return { ok: true };
+  }
+
   async handleWebhook(
     rawBody: string,
     authHeader: string | undefined,
@@ -597,7 +732,7 @@ export class VoiceService {
     livekitRoom: string,
     userId: string,
     userName: string,
-    role: string,
+    _role: string,
   ): Promise<string> {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -617,14 +752,12 @@ export class VoiceService {
         name: userName,
       });
 
-      const isManager = ['manager', 'org_admin', 'super_admin'].includes(role);
-
       at.addGrant({
         room: livekitRoom,
         roomJoin: true,
         canPublish: true,
         canSubscribe: true,
-        canPublishData: isManager,
+        canPublishData: true,
       });
 
       return at.toJwt();

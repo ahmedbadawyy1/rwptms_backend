@@ -375,5 +375,7 @@ export const NATS_PATTERNS = {
     /** Toggle screen sharing state for a participant — updates DB + emits Socket.io event to channel. */
     VOICE_SCREEN_SHARE_UPDATE: 'comm.voice.screen_share_update',
     VOICE_MUTE_PARTICIPANT: 'comm.voice.mute_participant',
+    /** Fire-and-forget client telemetry: ICE candidate-pair type, RTT, jitter, loss. Used to detect when relay (TURN) is needed. */
+    VOICE_DIAGNOSTIC: 'comm.voice.diagnostic',
   },
 } as const;

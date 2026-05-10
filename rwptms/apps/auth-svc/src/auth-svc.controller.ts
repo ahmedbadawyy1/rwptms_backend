@@ -157,13 +157,14 @@ export class AuthSvcController {
             lastName: lastName?.trim(),
             timezone: timezone?.trim() || undefined,
           }),
-        )) as { orgId: string };
+        )) as { orgId: string; organization?: { plan?: string } };
         const pair = await this.tokenService.generateTokenPair(
           user.id,
           created.orgId,
           'org_admin' as UserRole,
           undefined,
           undefined,
+          created.organization?.plan ?? null,
         );
         return {
           userId: user.id,
@@ -284,16 +285,20 @@ export class AuthSvcController {
         };
       }
 
-      const { orgId, role } = await this.resolveOrgIdAndRoleForSession(user, {
-        orgIdHint: (payload as unknown as { orgId?: string }).orgId,
-        roleHint: (payload as unknown as { role?: UserRole }).role,
-      });
+      const { orgId, role, orgPlan } = await this.resolveOrgIdAndRoleForSession(
+        user,
+        {
+          orgIdHint: (payload as unknown as { orgId?: string }).orgId,
+          roleHint: (payload as unknown as { role?: UserRole }).role,
+        },
+      );
       const pair = await this.tokenService.generateTokenPair(
         user.id,
         orgId,
         role,
         ipAddress,
         userAgent,
+        orgPlan,
       );
       this.eventClient.emit('audit.log', {
         action: 'login',
@@ -355,7 +360,12 @@ export class AuthSvcController {
           message: 'Token revoked',
         });
       }
-      return { userId: decoded.sub, orgId: decoded.org, role: decoded.role };
+      return {
+        userId: decoded.sub,
+        orgId: decoded.org,
+        role: decoded.role,
+        ...(decoded.orgPlan != null ? { orgPlan: decoded.orgPlan } : {}),
+      };
     } catch (e) {
       if (e instanceof RpcException) throw e;
       throw new RpcException({
@@ -489,16 +499,20 @@ export class AuthSvcController {
     });
     if (!user)
       throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
-    const { orgId, role } = await this.resolveOrgIdAndRoleForSession(user, {
-      orgIdHint: payload.orgId,
-      roleHint: payload.role,
-    });
+    const { orgId, role, orgPlan } = await this.resolveOrgIdAndRoleForSession(
+      user,
+      {
+        orgIdHint: payload.orgId,
+        roleHint: payload.role,
+      },
+    );
     return this.tokenService.generateTokenPair(
       user.id,
       orgId,
       role,
       payload.ipAddress,
       payload.userAgent,
+      orgPlan,
     );
   }
 
@@ -510,9 +524,10 @@ export class AuthSvcController {
   private async resolveOrgIdAndRoleForSession(
     user: AuthUser,
     options: { orgIdHint?: string; roleHint?: UserRole },
-  ): Promise<{ orgId: string; role: UserRole }> {
+  ): Promise<{ orgId: string; role: UserRole; orgPlan: string | null }> {
     let orgId = options.orgIdHint?.trim() ?? '';
     let role = (options.roleHint ?? 'employee') as UserRole;
+    let orgPlan: string | null = null;
     if (!orgId) {
       const res = await firstValueFrom(
         this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
@@ -524,6 +539,10 @@ export class AuthSvcController {
         // IMPORTANT: role must come from user-svc (DB), never hardcode org_admin.
         // Otherwise all users become org_admin as soon as they belong to an org.
         role = (res as { role?: UserRole | null }).role ?? role;
+        orgPlan =
+          (res as { orgPlan?: string | null }).orgPlan != null
+            ? String((res as { orgPlan?: string | null }).orgPlan)
+            : null;
       } else {
         const created = await firstValueFrom(
           this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
@@ -536,10 +555,13 @@ export class AuthSvcController {
           orgId = created.orgId;
           // First user of a brand new org is org_admin by definition.
           role = 'org_admin' as UserRole;
+          orgPlan =
+            (created as { organization?: { plan?: string } }).organization
+              ?.plan ?? null;
         }
       }
     }
-    return { orgId, role };
+    return { orgId, role, orgPlan };
   }
 
   private static readonly MFA_OTP_TTL_SEC = 5 * 60; // 5 minutes
