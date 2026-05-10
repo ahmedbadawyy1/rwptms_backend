@@ -289,7 +289,8 @@ services:
         TURN_KEY_FILE="${LIVEKIT_TURN_KEY_FILE:-/run/turn/privkey.pem}"
         {
           echo "port: 7880"
-          echo "prometheus_port: ${LIVEKIT_PROMETHEUS_PORT:-6789}"
+          echo "prometheus:"
+          echo "  port: ${LIVEKIT_PROMETHEUS_PORT:-6789}"
           echo "redis:"
           echo "  address: ${LIVEKIT_REDIS_ADDRESS:-redis:6379}"
           echo "rtc:"
