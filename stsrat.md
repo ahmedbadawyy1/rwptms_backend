@@ -300,10 +300,10 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --for
 
 
  docker compose exec postgres-auth psql -U rwptms -d rwptms_auth -c "
- INSERT INTO auth_users (id, email, password_hash, status, failed_login_attempts, locked_until)
+ INSERT INTO auth_users ( email, password_hash, status, failed_login_attempts, locked_until)
    VALUES (
-     '46be2538-4f3c-4f66-9700-fe94a92b36bd',
-    'belal.abbass@strategizeit.us',
+
+    'ahmed.ezzat@strategizeit.us',
     '\$2b\$12\$oLks1Fa3tsWJf5S4..YkY.5aKimKi6rTzwKA7b.8YOX5UL4zuFA3q',
     'active',
      0,

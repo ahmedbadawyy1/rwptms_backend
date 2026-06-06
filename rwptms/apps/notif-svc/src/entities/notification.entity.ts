@@ -15,6 +15,11 @@ export const NOTIFICATION_TYPES = [
   'report_ready',
   'daily_summary',
   'system_alert',
+  'leave_request_submitted',
+  'leave_request_reviewed',
+  'leave_request_deleted',
+  'attendance_dispute_submitted',
+  'attendance_dispute_reviewed',
   'deactivation',
   'chat_message',
 ] as const;

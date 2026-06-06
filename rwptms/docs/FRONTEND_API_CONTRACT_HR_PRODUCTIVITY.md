@@ -370,15 +370,17 @@ Create request:
 }
 ```
 
-Review/update request:
+Review/update request (manager/admin only):
 
 ```json
 {
   "status": "approved",
-  "reason": "Approved by manager",
+  "managerNote": "Approved — team coverage confirmed",
   "dailyFraction": 1
 }
 ```
+
+Employee `reason` is set only on **POST** and **cannot** be changed via PATCH. Sending `reason` on PATCH returns `VALIDATION_ERROR`.
 
 ---
 

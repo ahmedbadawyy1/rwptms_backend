@@ -59,6 +59,10 @@ export class LeaveRequest {
   @Column({ type: 'text', nullable: true })
   reason!: string | null;
 
+  /** Manager/admin note on review; employee `reason` is immutable after create. */
+  @Column({ name: 'manager_note', type: 'text', nullable: true })
+  managerNote!: string | null;
+
   @Column({ name: 'approved_by', type: 'uuid', nullable: true })
   approvedBy!: string | null;
 

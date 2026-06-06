@@ -267,6 +267,45 @@ export class EmailService {
     await this.send(to, `Account deactivated - ${orgName}`, html);
   }
 
+  /** Employee alert when a manager approves or rejects their leave/dispute. */
+  async sendEmployeeRequestReviewedEmail(
+    to: string,
+    subject: string,
+    summaryLine: string,
+    detailUrl: string,
+  ): Promise<void> {
+    const html = `
+      <p>Hello,</p>
+      <p>${this.escapeHtml(summaryLine)}</p>
+      <p><a href="${this.escapeHtml(detailUrl)}">View in RWPTMS</a></p>
+    `;
+    await this.send(to, subject, html);
+  }
+
+  /** Manager alert when an employee submits leave or an attendance dispute. */
+  async sendManagerPendingReviewEmail(
+    to: string,
+    subject: string,
+    employeeName: string,
+    summaryLine: string,
+    reviewUrl: string,
+  ): Promise<void> {
+    const html = `
+      <p>Hello,</p>
+      <p><strong>${this.escapeHtml(employeeName)}</strong> ${this.escapeHtml(summaryLine)}</p>
+      <p><a href="${this.escapeHtml(reviewUrl)}">Review in RWPTMS</a></p>
+    `;
+    await this.send(to, subject, html);
+  }
+
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   /**
    * Branded employee daily digest. Accepts either:
    *  - the legacy `DailySummaryReport` shape (back-compat with old callers), or

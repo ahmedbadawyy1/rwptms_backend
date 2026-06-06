@@ -571,7 +571,8 @@ Composite primary key (`issue_id`, `user_id`).
 | `type` | varchar(20) | |
 | `status` | varchar(20) | |
 | `daily_fraction` | decimal(4,2) | |
-| `reason` | text | nullable |
+| `reason` | text | nullable | Employee submission; immutable after create |
+| `manager_note` | text | nullable | Manager/admin review note |
 | `approved_by` | uuid | nullable |
 | `approved_at` | timestamptz | nullable |
 | `created_at` | timestamptz | |

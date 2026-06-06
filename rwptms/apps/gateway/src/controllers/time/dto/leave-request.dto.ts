@@ -46,11 +46,15 @@ export class UpdateLeaveRequestDto {
   @MaxLength(20)
   status?: string;
 
-  @ApiPropertyOptional({ example: 'Approved by manager' })
+  @ApiPropertyOptional({
+    example: 'Approved — team coverage confirmed',
+    description:
+      'Manager/admin review note. Employee reason is set only on create and cannot be changed here.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  reason?: string;
+  managerNote?: string;
 
   @ApiPropertyOptional({ example: 0.5 })
   @IsOptional()

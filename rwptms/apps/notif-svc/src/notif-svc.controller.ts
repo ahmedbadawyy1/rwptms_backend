@@ -20,6 +20,7 @@ import {
   fairnessConfidenceNote,
 } from './services/email.service';
 import { WebhookService } from './services/webhook.service';
+import type { NotificationType } from './entities/notification.entity';
 
 @Controller()
 export class NotifSvcController {
@@ -44,6 +45,218 @@ export class NotifSvcController {
         fallback: 'http://localhost:5173',
       })
     );
+  }
+
+  private formatUserDisplayName(profile: {
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+  } | null): string {
+    if (!profile) return 'An employee';
+    const name = [profile.firstName, profile.lastName]
+      .filter((v) => Boolean(v?.trim()))
+      .join(' ')
+      .trim();
+    if (name) return name;
+    if (profile.email?.trim()) {
+      return profile.email.split('@')[0] ?? profile.email;
+    }
+    return 'An employee';
+  }
+
+  private async resolveSubmitterName(
+    orgId: string,
+    userId: string,
+  ): Promise<string> {
+    try {
+      const profile = (await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.LOOKUP_USER_PROFILE, { orgId, userId })
+          .pipe(catchError(() => of(null))),
+      )) as {
+        firstName?: string | null;
+        lastName?: string | null;
+        email?: string | null;
+      } | null;
+      return this.formatUserDisplayName(profile);
+    } catch {
+      return 'An employee';
+    }
+  }
+
+  private async notifyManagersPendingReview(input: {
+    orgId: string;
+    employeeUserId: string;
+    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceId: string;
+    notificationType: NotificationType;
+    title: string;
+    body: string;
+    emailSubject: string;
+    emailSummaryLine: string;
+    reviewUrlPath: string;
+    data?: Record<string, unknown>;
+  }): Promise<void> {
+    const recipientsRes = (await firstValueFrom(
+      this.userClient
+        .send(NATS_PATTERNS.USER.LIST_ORG_MANAGERS, { orgId: input.orgId })
+        .pipe(
+          catchError(() =>
+            of({ recipients: [] as { id: string; email: string }[] }),
+          ),
+        ),
+    )) as {
+      recipients?: { id: string; email: string }[];
+    };
+    const recipients = recipientsRes?.recipients ?? [];
+    if (recipients.length === 0) {
+      this.logger.warn(
+        `pending_review skipped (no managers) org=${input.orgId} ref=${input.referenceType}:${input.referenceId}`,
+      );
+      return;
+    }
+
+    const employeeName = await this.resolveSubmitterName(
+      input.orgId,
+      input.employeeUserId,
+    );
+    const reviewUrl = joinUrl(this.getPublicAppUrl(), input.reviewUrlPath);
+
+    for (const recipient of recipients) {
+      try {
+        const pref = await this.notifService.getOrCreatePreferences(recipient.id);
+        if (pref.inAppEnabled) {
+          await this.notifService.create(
+            recipient.id,
+            input.orgId,
+            input.notificationType,
+            input.title,
+            input.body,
+            input.referenceType,
+            input.referenceId,
+            {
+              employeeUserId: input.employeeUserId,
+              employeeName,
+              reviewUrl,
+              ...(input.data ?? {}),
+            },
+          );
+        }
+        if (pref.emailEnabled && recipient.email?.trim()) {
+          await this.emailService.sendManagerPendingReviewEmail(
+            recipient.email,
+            input.emailSubject,
+            employeeName,
+            input.emailSummaryLine,
+            reviewUrl,
+          );
+        }
+      } catch (err) {
+        this.logger.warn(
+          `pending_review notify failed recipient=${recipient.id} org=${input.orgId} ref=${input.referenceType}:${input.referenceId}: ${(err as Error)?.message ?? 'unknown'}`,
+        );
+      }
+    }
+  }
+
+  private async notifyEmployeeLeaveAction(input: {
+    orgId: string;
+    employeeUserId: string;
+    actorUserId: string;
+    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceId: string;
+    notificationType: NotificationType;
+    title: string;
+    body: string;
+    emailSubject: string;
+    emailSummaryLine: string;
+    detailUrlPath: string;
+    data?: Record<string, unknown>;
+  }): Promise<void> {
+    const actorName = await this.resolveSubmitterName(
+      input.orgId,
+      input.actorUserId,
+    );
+    const detailUrl = joinUrl(this.getPublicAppUrl(), input.detailUrlPath);
+
+    try {
+      const profile = (await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.LOOKUP_USER_PROFILE, {
+            orgId: input.orgId,
+            userId: input.employeeUserId,
+          })
+          .pipe(catchError(() => of(null))),
+      )) as { email?: string | null } | null;
+
+      const pref = await this.notifService.getOrCreatePreferences(
+        input.employeeUserId,
+      );
+      if (pref.inAppEnabled) {
+        await this.notifService.create(
+          input.employeeUserId,
+          input.orgId,
+          input.notificationType,
+          input.title,
+          input.body,
+          input.referenceType,
+          input.referenceId,
+          {
+            actorUserId: input.actorUserId,
+            actorName,
+            detailUrl,
+            ...(input.data ?? {}),
+          },
+        );
+      }
+      if (pref.emailEnabled && profile?.email?.trim()) {
+        await this.emailService.sendEmployeeRequestReviewedEmail(
+          profile.email,
+          input.emailSubject,
+          input.emailSummaryLine,
+          detailUrl,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `employee_leave_action notify failed user=${input.employeeUserId} org=${input.orgId} ref=${input.referenceType}:${input.referenceId}: ${(err as Error)?.message ?? 'unknown'}`,
+      );
+    }
+  }
+
+  private async notifyEmployeeRequestReviewed(input: {
+    orgId: string;
+    employeeUserId: string;
+    reviewerUserId: string;
+    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceId: string;
+    notificationType: NotificationType;
+    status: 'approved' | 'rejected';
+    title: string;
+    body: string;
+    emailSubject: string;
+    emailSummaryLine: string;
+    detailUrlPath: string;
+    data?: Record<string, unknown>;
+  }): Promise<void> {
+    await this.notifyEmployeeLeaveAction({
+      orgId: input.orgId,
+      employeeUserId: input.employeeUserId,
+      actorUserId: input.reviewerUserId,
+      referenceType: input.referenceType,
+      referenceId: input.referenceId,
+      notificationType: input.notificationType,
+      title: input.title,
+      body: input.body,
+      emailSubject: input.emailSubject,
+      emailSummaryLine: input.emailSummaryLine,
+      detailUrlPath: input.detailUrlPath,
+      data: {
+        status: input.status,
+        reviewerUserId: input.reviewerUserId,
+        ...(input.data ?? {}),
+      },
+    });
   }
 
   // —— EventPattern: user.invited ——
@@ -186,6 +399,270 @@ export class NotifSvcController {
         },
       );
     }
+  }
+
+  @EventPattern('leave.request_created')
+  async onLeaveRequestCreated(
+    @Payload()
+    payload: {
+      leaveRequestId: string;
+      userId: string;
+      orgId: string;
+      type?: string;
+      startDate?: string;
+      endDate?: string;
+      createdAt?: string;
+    },
+  ): Promise<void> {
+    if (!payload.orgId || !payload.leaveRequestId || !payload.userId) return;
+    const typeLabel = (payload.type ?? 'leave').replace(/_/g, ' ');
+    const range =
+      payload.startDate && payload.endDate
+        ? `${payload.startDate} – ${payload.endDate}`
+        : 'pending dates';
+    const employeeName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.userId,
+    );
+    await this.notifyManagersPendingReview({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      referenceType: 'leave_request',
+      referenceId: payload.leaveRequestId,
+      notificationType: 'leave_request_submitted',
+      title: 'New leave request pending review',
+      body: `${employeeName} submitted a ${typeLabel} leave (${range})`,
+      emailSubject: 'New leave request pending your review',
+      emailSummaryLine: `submitted a ${typeLabel} leave request (${range}) that needs your review.`,
+      reviewUrlPath: `leave-management?userId=${payload.userId}&requestId=${payload.leaveRequestId}`,
+      data: {
+        type: payload.type ?? null,
+        startDate: payload.startDate ?? null,
+        endDate: payload.endDate ?? null,
+        submittedAt: payload.createdAt ?? null,
+      },
+    });
+  }
+
+  @EventPattern('leave.request_reviewed')
+  async onLeaveRequestReviewed(
+    @Payload()
+    payload: {
+      leaveRequestId: string;
+      userId: string;
+      orgId: string;
+      status?: string;
+      reviewedBy?: string;
+      type?: string;
+      startDate?: string;
+      endDate?: string;
+      managerNote?: string | null;
+      reviewedAt?: string;
+    },
+  ): Promise<void> {
+    if (
+      !payload.orgId ||
+      !payload.leaveRequestId ||
+      !payload.userId ||
+      !payload.reviewedBy ||
+      (payload.status !== 'approved' && payload.status !== 'rejected')
+    ) {
+      return;
+    }
+    const typeLabel = (payload.type ?? 'leave').replace(/_/g, ' ');
+    const range =
+      payload.startDate && payload.endDate
+        ? `${payload.startDate} – ${payload.endDate}`
+        : 'your selected dates';
+    const reviewerName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.reviewedBy,
+    );
+    const approved = payload.status === 'approved';
+    await this.notifyEmployeeRequestReviewed({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      reviewerUserId: payload.reviewedBy,
+      referenceType: 'leave_request',
+      referenceId: payload.leaveRequestId,
+      notificationType: 'leave_request_reviewed',
+      status: payload.status,
+      title: approved
+        ? 'Your leave request was approved'
+        : 'Your leave request was rejected',
+      body: approved
+        ? `${reviewerName} approved your ${typeLabel} leave (${range})`
+        : `${reviewerName} rejected your ${typeLabel} leave (${range})`,
+      emailSubject: approved
+        ? 'Your leave request was approved'
+        : 'Your leave request was rejected',
+      emailSummaryLine: approved
+        ? `${reviewerName} approved your ${typeLabel} leave request (${range}).`
+        : `${reviewerName} rejected your ${typeLabel} leave request (${range}).`,
+      detailUrlPath: `leave?requestId=${payload.leaveRequestId}`,
+      data: {
+        type: payload.type ?? null,
+        startDate: payload.startDate ?? null,
+        endDate: payload.endDate ?? null,
+        managerNote: payload.managerNote ?? null,
+        reviewedAt: payload.reviewedAt ?? null,
+      },
+    });
+  }
+
+  @EventPattern('leave.request_deleted')
+  async onLeaveRequestDeleted(
+    @Payload()
+    payload: {
+      leaveRequestId: string;
+      userId: string;
+      orgId: string;
+      deletedBy?: string;
+      type?: string;
+      startDate?: string;
+      endDate?: string;
+      reason?: string | null;
+      status?: string;
+      deletedAt?: string;
+    },
+  ): Promise<void> {
+    if (
+      !payload.orgId ||
+      !payload.leaveRequestId ||
+      !payload.userId ||
+      !payload.deletedBy
+    ) {
+      return;
+    }
+    const typeLabel = (payload.type ?? 'leave').replace(/_/g, ' ');
+    const range =
+      payload.startDate && payload.endDate
+        ? `${payload.startDate} – ${payload.endDate}`
+        : 'your selected dates';
+    const deletedByName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.deletedBy,
+    );
+    await this.notifyEmployeeLeaveAction({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      actorUserId: payload.deletedBy,
+      referenceType: 'leave_request',
+      referenceId: payload.leaveRequestId,
+      notificationType: 'leave_request_deleted',
+      title: 'Your leave request was deleted',
+      body: `${deletedByName} deleted your ${typeLabel} leave request (${range})`,
+      emailSubject: 'Your leave request was deleted',
+      emailSummaryLine: `${deletedByName} deleted your ${typeLabel} leave request (${range}).`,
+      detailUrlPath: 'leave',
+      data: {
+        type: payload.type ?? null,
+        startDate: payload.startDate ?? null,
+        endDate: payload.endDate ?? null,
+        reason: payload.reason ?? null,
+        priorStatus: payload.status ?? null,
+        deletedAt: payload.deletedAt ?? null,
+      },
+    });
+  }
+
+  @EventPattern('attendance.dispute_created')
+  async onAttendanceDisputeCreated(
+    @Payload()
+    payload: {
+      disputeId: string;
+      userId: string;
+      orgId: string;
+      category?: string;
+      date?: string;
+      createdAt?: string;
+    },
+  ): Promise<void> {
+    if (!payload.orgId || !payload.disputeId || !payload.userId) return;
+    const categoryLabel = (payload.category ?? 'attendance').replace(/_/g, ' ');
+    const disputeDate = payload.date ?? 'the selected date';
+    const employeeName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.userId,
+    );
+    await this.notifyManagersPendingReview({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      referenceType: 'attendance_dispute',
+      referenceId: payload.disputeId,
+      notificationType: 'attendance_dispute_submitted',
+      title: 'New attendance dispute pending review',
+      body: `${employeeName} submitted a ${categoryLabel} dispute for ${disputeDate}`,
+      emailSubject: 'New attendance dispute pending your review',
+      emailSummaryLine: `submitted an attendance dispute (${categoryLabel}) for ${disputeDate} that needs your review.`,
+      reviewUrlPath: `disputes?status=pending&userId=${payload.userId}&disputeId=${payload.disputeId}`,
+      data: {
+        category: payload.category ?? null,
+        date: payload.date ?? null,
+        submittedAt: payload.createdAt ?? null,
+      },
+    });
+  }
+
+  @EventPattern('attendance.dispute_reviewed')
+  async onAttendanceDisputeReviewed(
+    @Payload()
+    payload: {
+      disputeId: string;
+      userId: string;
+      orgId: string;
+      status?: string;
+      reviewedBy?: string;
+      category?: string;
+      date?: string;
+      managerNote?: string | null;
+      reviewedAt?: string;
+    },
+  ): Promise<void> {
+    if (
+      !payload.orgId ||
+      !payload.disputeId ||
+      !payload.userId ||
+      !payload.reviewedBy ||
+      (payload.status !== 'approved' && payload.status !== 'rejected')
+    ) {
+      return;
+    }
+    const categoryLabel = (payload.category ?? 'attendance').replace(/_/g, ' ');
+    const disputeDate = payload.date ?? 'the selected date';
+    const reviewerName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.reviewedBy,
+    );
+    const approved = payload.status === 'approved';
+    await this.notifyEmployeeRequestReviewed({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      reviewerUserId: payload.reviewedBy,
+      referenceType: 'attendance_dispute',
+      referenceId: payload.disputeId,
+      notificationType: 'attendance_dispute_reviewed',
+      status: payload.status,
+      title: approved
+        ? 'Your dispute was approved'
+        : 'Your dispute was rejected',
+      body: approved
+        ? `${reviewerName} approved your ${categoryLabel} dispute for ${disputeDate}`
+        : `${reviewerName} rejected your ${categoryLabel} dispute for ${disputeDate}`,
+      emailSubject: approved
+        ? 'Your attendance dispute was approved'
+        : 'Your attendance dispute was rejected',
+      emailSummaryLine: approved
+        ? `${reviewerName} approved your attendance dispute (${categoryLabel}) for ${disputeDate}.`
+        : `${reviewerName} rejected your attendance dispute (${categoryLabel}) for ${disputeDate}.`,
+      detailUrlPath: `disputes?disputeId=${payload.disputeId}`,
+      data: {
+        category: payload.category ?? null,
+        date: payload.date ?? null,
+        managerNote: payload.managerNote ?? null,
+        reviewedAt: payload.reviewedAt ?? null,
+      },
+    });
   }
 
   // —— EventPattern: task.created ——

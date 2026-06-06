@@ -71,6 +71,17 @@ export class ReportController {
     return req?.requestId;
   }
 
+  /** Employees always export their own rows; managers may omit userId for org-wide. */
+  private resolveExportTargetUserId(
+    user: IAuthUser,
+    requestedUserId?: string,
+  ): string | undefined {
+    const elevated = ['manager', 'org_admin', 'super_admin'].includes(user.role);
+    const trimmed = requestedUserId?.trim();
+    if (!elevated) return user.userId;
+    return trimmed || undefined;
+  }
+
   @Get('me')
   @ApiOperation({
     summary: 'Get my productivity report',
@@ -943,8 +954,10 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
-        targetUserId: employeeUserId,
-        teamId,
+        targetUserId: this.resolveExportTargetUserId(user, employeeUserId),
+        teamId: ['manager', 'org_admin', 'super_admin'].includes(user.role)
+          ? teamId
+          : undefined,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -1046,8 +1059,10 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
-        targetUserId: employeeUserId,
-        teamId,
+        targetUserId: this.resolveExportTargetUserId(user, employeeUserId),
+        teamId: ['manager', 'org_admin', 'super_admin'].includes(user.role)
+          ? teamId
+          : undefined,
         ...range,
       }),
     );

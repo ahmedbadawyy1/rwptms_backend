@@ -1619,7 +1619,7 @@ export class TimeSvcController {
       this.canOverridePolicy(payload.authRole) && payload.targetUserId
         ? payload.targetUserId
         : payload.userId;
-    return this.leaveRepo.save(
+    const saved = await this.leaveRepo.save(
       this.leaveRepo.create({
         organizationId: payload.orgId,
         userId: targetUserId,
@@ -1631,6 +1631,18 @@ export class TimeSvcController {
         dailyFraction: String(payload.dailyFraction ?? 1),
       }),
     );
+    this.emit('leave.request_created', {
+      leaveRequestId: saved.id,
+      userId: saved.userId,
+      orgId: saved.organizationId,
+      type: saved.type,
+      startDate: saved.startDate,
+      endDate: saved.endDate,
+      reason: saved.reason,
+      submittedBy: payload.userId,
+      createdAt: saved.createdAt?.toISOString?.() ?? new Date().toISOString(),
+    });
+    return saved;
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.UPDATE_LEAVE_REQUEST)
@@ -1639,10 +1651,18 @@ export class TimeSvcController {
     payload: ListByOrgPayload & {
       id: string;
       status?: string;
+      /** @deprecated Rejected — use managerNote for manager review text. */
       reason?: string;
+      managerNote?: string;
       dailyFraction?: number;
     },
   ) {
+    if (!this.canOverridePolicy(payload.authRole)) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only managers/admins can update leave requests',
+      });
+    }
     const leave = await this.leaveRepo.findOne({
       where: { id: payload.id, organizationId: payload.orgId },
     });
@@ -1652,10 +1672,20 @@ export class TimeSvcController {
         message: 'Leave request not found',
       });
     }
-    if (payload.reason != null) leave.reason = payload.reason.trim() || null;
+    if (payload.reason != null) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message:
+          'Leave request reason cannot be modified after submission. Use managerNote for review comments.',
+      });
+    }
+    if (payload.managerNote != null) {
+      leave.managerNote = payload.managerNote.trim() || null;
+    }
     if (payload.dailyFraction != null) {
       leave.dailyFraction = String(payload.dailyFraction);
     }
+    const previousStatus = leave.status;
     if (payload.status != null) {
       leave.status = payload.status as LeaveRequest['status'];
       if (payload.status === 'approved' || payload.status === 'rejected') {
@@ -1663,7 +1693,26 @@ export class TimeSvcController {
         leave.approvedAt = new Date();
       }
     }
-    return this.leaveRepo.save(leave);
+    const saved = await this.leaveRepo.save(leave);
+    if (
+      payload.status != null &&
+      (payload.status === 'approved' || payload.status === 'rejected') &&
+      previousStatus !== payload.status
+    ) {
+      this.emit('leave.request_reviewed', {
+        leaveRequestId: saved.id,
+        userId: saved.userId,
+        orgId: saved.organizationId,
+        status: saved.status,
+        reviewedBy: payload.userId,
+        type: saved.type,
+        startDate: saved.startDate,
+        endDate: saved.endDate,
+        managerNote: saved.managerNote,
+        reviewedAt: saved.approvedAt?.toISOString?.() ?? new Date().toISOString(),
+      });
+    }
+    return saved;
   }
 
   @MessagePattern(NATS_PATTERNS.TIME.DELETE_LEAVE_REQUEST)
@@ -1685,7 +1734,24 @@ export class TimeSvcController {
     ) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied' });
     }
+    const deletedByManager =
+      leave.userId !== payload.userId &&
+      this.canOverridePolicy(payload.authRole);
     await this.leaveRepo.remove(leave);
+    if (deletedByManager) {
+      this.emit('leave.request_deleted', {
+        leaveRequestId: leave.id,
+        userId: leave.userId,
+        orgId: leave.organizationId,
+        deletedBy: payload.userId,
+        type: leave.type,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        reason: leave.reason,
+        status: leave.status,
+        deletedAt: new Date().toISOString(),
+      });
+    }
     return { success: true };
   }
 
@@ -1817,6 +1883,10 @@ export class TimeSvcController {
       userId: rec.userId,
       orgId: rec.organizationId,
       category: rec.category,
+      date: rec.date,
+      reason: rec.reason,
+      submittedBy: payload.userId,
+      createdAt: rec.createdAt?.toISOString?.() ?? new Date().toISOString(),
     });
     return rec;
   }
@@ -1868,6 +1938,11 @@ export class TimeSvcController {
       userId: updated.userId,
       orgId: updated.organizationId,
       status: updated.status,
+      reviewedBy: payload.userId,
+      category: updated.category,
+      date: updated.date,
+      managerNote: updated.managerNote,
+      reviewedAt: updated.reviewedAt?.toISOString?.() ?? new Date().toISOString(),
     });
     return updated;
   }

@@ -29,6 +29,7 @@ describe('TimeSvcController', () => {
     findOne: jest.fn(),
     find: jest.fn(),
     save: jest.fn(),
+    remove: jest.fn(),
     update: jest.fn(),
     create: jest.fn((x) => x),
     createQueryBuilder: jest.fn(() => ({
@@ -323,5 +324,182 @@ describe('TimeSvcController', () => {
         }),
       }),
     );
+  });
+
+  it('preserves employee reason and stores manager note on leave update', async () => {
+    const leave = {
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      reason: 'Family emergency',
+      managerNote: null,
+      status: 'pending',
+      dailyFraction: '1',
+    };
+    mockRepo.findOne.mockResolvedValueOnce(leave);
+    mockRepo.save.mockImplementation((row: typeof leave) => Promise.resolve(row));
+
+    const result = await controller.updateLeaveRequest({
+      userId: 'manager-1',
+      orgId: 'org-1',
+      authRole: 'manager',
+      id: 'leave-1',
+      status: 'approved',
+      managerNote: 'Approved — coverage arranged',
+    });
+
+    expect(result.reason).toBe('Family emergency');
+    expect(result.managerNote).toBe('Approved — coverage arranged');
+    expect(result.status).toBe('approved');
+  });
+
+  it('emits leave.request_created when an employee submits leave', async () => {
+    const created = {
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      startDate: '2026-04-20',
+      endDate: '2026-04-22',
+      type: 'vacation',
+      status: 'pending',
+      reason: 'Family travel',
+      dailyFraction: '1',
+      createdAt: new Date('2026-04-15T10:00:00.000Z'),
+    };
+    mockRepo.save.mockResolvedValueOnce(created);
+
+    const result = await controller.createLeaveRequest({
+      userId: 'employee-1',
+      orgId: 'org-1',
+      authRole: 'employee',
+      startDate: '2026-04-20',
+      endDate: '2026-04-22',
+      type: 'vacation',
+      reason: 'Family travel',
+    });
+
+    expect(result).toEqual(created);
+    expect(mockEventClient.emit).toHaveBeenCalledWith(
+      'leave.request_created',
+      expect.objectContaining({
+        leaveRequestId: 'leave-1',
+        userId: 'employee-1',
+        orgId: 'org-1',
+        type: 'vacation',
+      }),
+    );
+  });
+
+  it('emits leave.request_reviewed when a manager approves leave', async () => {
+    const leave = {
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      reason: 'Family emergency',
+      managerNote: 'Approved',
+      status: 'pending',
+      type: 'vacation',
+      startDate: '2026-04-20',
+      endDate: '2026-04-22',
+      dailyFraction: '1',
+      approvedBy: null,
+      approvedAt: null,
+    };
+    mockRepo.findOne.mockResolvedValueOnce(leave);
+    mockRepo.save.mockImplementation((row: typeof leave) => Promise.resolve(row));
+
+    await controller.updateLeaveRequest({
+      userId: 'manager-1',
+      orgId: 'org-1',
+      authRole: 'manager',
+      id: 'leave-1',
+      status: 'approved',
+      managerNote: 'Approved',
+    });
+
+    expect(mockEventClient.emit).toHaveBeenCalledWith(
+      'leave.request_reviewed',
+      expect.objectContaining({
+        leaveRequestId: 'leave-1',
+        userId: 'employee-1',
+        orgId: 'org-1',
+        status: 'approved',
+        reviewedBy: 'manager-1',
+      }),
+    );
+  });
+
+  it('emits leave.request_deleted when a manager deletes an employee leave', async () => {
+    const leave = {
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      type: 'vacation',
+      startDate: '2026-04-20',
+      endDate: '2026-04-22',
+      reason: 'Family travel',
+      status: 'pending',
+    };
+    mockRepo.findOne.mockResolvedValueOnce(leave);
+    mockRepo.remove.mockResolvedValueOnce(undefined);
+
+    await controller.deleteLeaveRequest({
+      userId: 'manager-1',
+      orgId: 'org-1',
+      authRole: 'manager',
+      id: 'leave-1',
+    });
+
+    expect(mockEventClient.emit).toHaveBeenCalledWith(
+      'leave.request_deleted',
+      expect.objectContaining({
+        leaveRequestId: 'leave-1',
+        userId: 'employee-1',
+        deletedBy: 'manager-1',
+      }),
+    );
+  });
+
+  it('does not emit leave.request_deleted when employee deletes own leave', async () => {
+    mockRepo.findOne.mockResolvedValueOnce({
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      status: 'pending',
+    });
+    mockRepo.remove.mockResolvedValueOnce(undefined);
+    mockEventClient.emit.mockClear();
+
+    await controller.deleteLeaveRequest({
+      userId: 'employee-1',
+      orgId: 'org-1',
+      authRole: 'employee',
+      id: 'leave-1',
+    });
+
+    expect(mockEventClient.emit).not.toHaveBeenCalledWith(
+      'leave.request_deleted',
+      expect.anything(),
+    );
+  });
+
+  it('rejects overwriting leave reason on update', async () => {
+    mockRepo.findOne.mockResolvedValueOnce({
+      id: 'leave-1',
+      organizationId: 'org-1',
+      userId: 'employee-1',
+      reason: 'Family emergency',
+      status: 'pending',
+    });
+
+    await expect(
+      controller.updateLeaveRequest({
+        userId: 'manager-1',
+        orgId: 'org-1',
+        authRole: 'manager',
+        id: 'leave-1',
+        reason: 'Manager changed this',
+      }),
+    ).rejects.toBeInstanceOf(RpcException);
   });
 });

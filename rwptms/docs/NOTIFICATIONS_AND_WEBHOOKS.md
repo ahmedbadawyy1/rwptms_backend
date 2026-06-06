@@ -32,6 +32,11 @@ So: **event on NATS → notif-svc reacts → notifications / emails / webhooks**
 | `task.overdue`      | report-svc (cron)   | In-app “Task overdue” for assignee and manager. |
 | `kpi.alert_triggered`| report-svc (KPI)   | In-app KPI alert; optional email; webhooks (`kpi_breach`). |
 | `report.export_ready`| report-svc (export done) | In-app “Report export ready”; webhooks (`report_ready`). |
+| `leave.request_created` | time-svc (employee submits leave) | In-app + email to org managers/admins; links to leave review. |
+| `leave.request_reviewed` | time-svc (manager approves/rejects leave) | In-app + email to the employee; includes reviewer name. |
+| `leave.request_deleted` | time-svc (manager deletes employee leave) | In-app + email to the employee; includes who deleted it and leave dates. |
+| `attendance.dispute_created` | time-svc (employee submits dispute) | In-app + email to org managers/admins; links to dispute review. |
+| `attendance.dispute_reviewed` | time-svc (manager approves/rejects dispute) | In-app + email to the employee; includes reviewer name. |
 
 ### User preferences
 

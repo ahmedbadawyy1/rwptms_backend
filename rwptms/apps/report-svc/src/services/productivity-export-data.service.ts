@@ -143,6 +143,23 @@ function canViewTeamOrOtherUser(authRole?: string): boolean {
   return ['manager', 'org_admin', 'super_admin'].includes(r);
 }
 
+/** Non-managers must never receive org-wide export data when filters are omitted. */
+export function resolveExportScopeFilters(params: {
+  callerUserId: string;
+  authRole?: string;
+  targetUserId?: string;
+  teamId?: string;
+}): { targetUserId?: string; teamId?: string } {
+  const elevated = canViewTeamOrOtherUser(params.authRole);
+  if (!elevated) {
+    return { targetUserId: params.callerUserId, teamId: undefined };
+  }
+  return {
+    targetUserId: params.targetUserId?.trim() || undefined,
+    teamId: params.teamId?.trim() || undefined,
+  };
+}
+
 @Injectable()
 export class ProductivityExportDataService {
   constructor(
@@ -192,11 +209,18 @@ export class ProductivityExportDataService {
       teamId,
     } = params;
 
-    this.assertExportScope({
+    const scoped = resolveExportScopeFilters({
       callerUserId,
       authRole,
       targetUserId,
       teamId,
+    });
+
+    this.assertExportScope({
+      callerUserId,
+      authRole,
+      targetUserId: scoped.targetUserId,
+      teamId: scoped.teamId,
     });
 
     let scopeMode: 'organization' | 'team' | 'employee' = 'organization';
@@ -206,8 +230,8 @@ export class ProductivityExportDataService {
     let userIdFilter: string | undefined;
     let userIdsIn: string[] | undefined;
 
-    const tid = teamId?.trim();
-    const eid = targetUserId?.trim();
+    const tid = scoped.teamId;
+    const eid = scoped.targetUserId;
 
     if (tid) {
       scopeMode = 'team';
