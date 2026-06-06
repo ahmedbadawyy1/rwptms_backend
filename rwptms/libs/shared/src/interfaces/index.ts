@@ -30,4 +30,6 @@ export interface IAuthUser {
   userId: string;
   orgId: string;
   role: UserRole;
+  /** Access-token JTI when resolved from JWT (gateway session management). */
+  jti?: string;
 }

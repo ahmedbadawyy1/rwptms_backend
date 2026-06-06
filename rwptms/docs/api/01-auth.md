@@ -71,7 +71,58 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 
 **Request body:** none.
 
-**Response:** `IApiResponse<{ message?: string }>`
+**Behavior:** Revokes **every** session **including the current device**. Use for full sign-out everywhere.
+
+**Response:** `IApiResponse<{ success: true }>`
+
+---
+
+## GET /v1/auth/sessions
+
+**Auth:** Bearer required.
+
+**Query (optional):** `currentSessionId` — refresh-token row id (`jti` from stored `refresh_token` JWT payload) to mark `isCurrent: true` on one row.
+
+**Response:** `IApiResponse<AuthSession[]>`
+
+```ts
+interface AuthSession {
+  id: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+```
+
+---
+
+## POST /v1/auth/sessions/revoke-others
+
+**Auth:** Bearer required.
+
+**Use for:** Profile → “إلغاء كافة الجلسات” / Cancel all sessions (keep current device logged in).
+
+**Request body:**
+
+```ts
+{ refresh_token: string }
+```
+
+**Response:** `IApiResponse<{ revokedCount: number }>`
+
+**Notes:** Send the **current** `refresh_token` from local storage. Do **not** call `logout-all` for this UX.
+
+---
+
+## DELETE /v1/auth/sessions/:sessionId
+
+**Auth:** Bearer required.
+
+**Query (optional):** `currentSessionId` — prevents revoking the active session by mistake.
+
+**Response:** `IApiResponse<{ revoked: true }>`
 
 ---
 

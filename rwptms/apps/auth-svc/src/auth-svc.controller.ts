@@ -10,7 +10,7 @@ import { AuthUser, AuthUserStatus } from './entities/auth-user.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { InvitationToken } from './entities/invitation-token.entity';
 import { PasswordService } from './services/password.service';
-import { TokenService } from './services/token.service';
+import { SessionManagementError, TokenService } from './services/token.service';
 import { MfaService } from './services/mfa.service';
 import { MailService } from './services/mail.service';
 import { RedisService } from './services/redis.service';
@@ -412,6 +412,63 @@ export class AuthSvcController {
   async logoutAll(@Payload() payload: { userId: string }) {
     await this.tokenService.revokeAllUserTokens(payload.userId);
     return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.LIST_SESSIONS)
+  async listSessions(
+    @Payload()
+    payload: { userId: string; currentSessionId?: string },
+  ) {
+    return this.tokenService.listActiveSessions(
+      payload.userId,
+      payload.currentSessionId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.REVOKE_OTHER_SESSIONS)
+  async revokeOtherSessions(
+    @Payload()
+    payload: {
+      userId: string;
+      refreshToken: string;
+      accessJti: string;
+    },
+  ) {
+    try {
+      return await this.tokenService.revokeOtherSessions(
+        payload.userId,
+        payload.refreshToken,
+        payload.accessJti,
+      );
+    } catch (e) {
+      if (e instanceof SessionManagementError) {
+        throw new RpcException({ code: e.code, message: e.message });
+      }
+      throw e;
+    }
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.REVOKE_SESSION)
+  async revokeSession(
+    @Payload()
+    payload: {
+      userId: string;
+      sessionId: string;
+      currentSessionId?: string;
+    },
+  ) {
+    try {
+      return await this.tokenService.revokeSessionById(
+        payload.userId,
+        payload.sessionId,
+        payload.currentSessionId,
+      );
+    } catch (e) {
+      if (e instanceof SessionManagementError) {
+        throw new RpcException({ code: e.code, message: e.message });
+      }
+      throw e;
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.AUTH.MFA_SETUP)

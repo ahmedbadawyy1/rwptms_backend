@@ -1,9 +1,14 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
+  Get,
   Inject,
   Logger,
+  Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -13,6 +18,7 @@ import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -42,7 +48,10 @@ import {
   MfaSetupResponseDto,
   RegisterSuccessResponseDto,
   TokenPairResponseDto,
+  RevokeOtherSessionsDto,
+  RevokeOtherSessionsResultDto,
 } from './dto';
+import { CommCollectionResponseDto } from '../comm/dto/responses.dto';
 
 @ApiTags('Auth')
 @Controller({ path: 'auth', version: '1' })
@@ -318,13 +327,119 @@ export class AuthController {
     }
   }
 
+  @Get('sessions')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'List active login sessions',
+    description:
+      'Returns non-revoked refresh-token sessions for the current user. Pass `currentSessionId` (refresh token `jti`) to mark the current device.',
+  })
+  @ApiOkResponse({ type: CommCollectionResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  async listSessions(
+    @CurrentUser() user: IAuthUser,
+    @Query('currentSessionId') currentSessionId?: string,
+  ) {
+    const data = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.LIST_SESSIONS, {
+        userId: user.userId,
+        currentSessionId: currentSessionId?.trim() || undefined,
+      }),
+    );
+    return wrapResponse(data);
+  }
+
+  @Post('sessions/revoke-others')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Revoke all other login sessions (keep current)',
+    description:
+      'Use for “Cancel all sessions” in profile settings. Invalidates other devices/browsers but keeps the caller logged in.',
+  })
+  @ApiOkResponse({ type: RevokeOtherSessionsResultDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  async revokeOtherSessions(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: RevokeOtherSessionsDto,
+  ) {
+    if (!user.jti) {
+      throw new BadRequestException('Current access token JTI is required');
+    }
+    try {
+      const data = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.REVOKE_OTHER_SESSIONS, {
+          userId: user.userId,
+          refreshToken: dto.refresh_token,
+          accessJti: user.jti,
+        }),
+      );
+      return wrapResponse(data);
+    } catch (err) {
+      this.logger.warn('Revoke-other-sessions RPC error', err);
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
+      throw new RpcException({ code, message });
+    }
+  }
+
+  @Delete('sessions/:sessionId')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Revoke one other login session',
+    description:
+      'Signs out a single device. Cannot revoke the current session (use logout instead).',
+  })
+  @ApiOkResponse({ type: GenericOkResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorResponseDto })
+  @ApiNotFoundResponse({ type: ApiErrorResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  async revokeSession(
+    @CurrentUser() user: IAuthUser,
+    @Param('sessionId') sessionId: string,
+    @Query('currentSessionId') currentSessionId?: string,
+  ) {
+    try {
+      const data = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.REVOKE_SESSION, {
+          userId: user.userId,
+          sessionId,
+          currentSessionId: currentSessionId?.trim() || undefined,
+        }),
+      );
+      return wrapResponse(data);
+    } catch (err) {
+      this.logger.warn('Revoke-session RPC error', err);
+      const payload =
+        err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const code =
+        (payload.code as string) ??
+        (payload.statusCode as string) ??
+        'INTERNAL_ERROR';
+      const message =
+        (payload.message as string) ??
+        (err instanceof Error ? err.message : 'An unexpected error occurred');
+      throw new RpcException({ code, message });
+    }
+  }
+
   @Post('logout-all')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('access-token')
   @ApiOperation({
-    summary: 'Logout all sessions for current user',
+    summary: 'Logout all sessions including current device',
     description:
-      'Revokes all refresh tokens for the current user, forcing re-authentication on all devices.',
+      'Revokes every refresh token and blacklists all access tokens, including the caller. Use POST /auth/sessions/revoke-others to keep the current session.',
   })
   @ApiOkResponse({ type: GenericOkResponseDto })
   @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import * as jwt from 'jsonwebtoken';
 import * as bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
@@ -40,6 +40,24 @@ export interface MfaPayload {
   jti: string;
   iat: number;
   exp: number;
+}
+
+export interface AuthSessionView {
+  id: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export class SessionManagementError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 @Injectable()
@@ -229,6 +247,110 @@ export class TokenService {
     }
     await this.redis.del(USER_JTIS_KEY(userId));
     await this.refreshTokenRepo.update({ userId }, { revokedAt: new Date() });
+  }
+
+  decodeRefreshSessionId(refreshToken: string): string | null {
+    try {
+      const decoded = jwt.verify(refreshToken, this.publicKey, {
+        algorithms: ['RS256'],
+      }) as { jti?: string };
+      return decoded.jti ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async listActiveSessions(
+    userId: string,
+    currentSessionId?: string,
+  ): Promise<AuthSessionView[]> {
+    const now = new Date();
+    const rows = await this.refreshTokenRepo.find({
+      where: { userId, revokedAt: IsNull() },
+      order: { createdAt: 'DESC' },
+    });
+    return rows
+      .filter((row) => row.expiresAt > now)
+      .map((row) => ({
+        id: row.id,
+        ipAddress: row.ipAddress,
+        userAgent: row.userAgent,
+        createdAt: row.createdAt.toISOString(),
+        expiresAt: row.expiresAt.toISOString(),
+        isCurrent: currentSessionId ? row.id === currentSessionId : false,
+      }));
+  }
+
+  /**
+   * Revoke every login session except the caller's current refresh + access tokens.
+   */
+  async revokeOtherSessions(
+    userId: string,
+    currentRefreshToken: string,
+    currentAccessJti: string,
+  ): Promise<{ revokedCount: number }> {
+    const currentSessionId = this.decodeRefreshSessionId(currentRefreshToken);
+    if (!currentSessionId) {
+      throw new SessionManagementError(
+        'VALIDATION_ERROR',
+        'refresh_token is invalid',
+      );
+    }
+
+    const current = await this.refreshTokenRepo.findOne({
+      where: { id: currentSessionId, userId, revokedAt: IsNull() },
+    });
+    if (!current || current.expiresAt < new Date()) {
+      throw new SessionManagementError(
+        'VALIDATION_ERROR',
+        'Current session is invalid or expired',
+      );
+    }
+
+    const jtis = await this.redis.smembers(USER_JTIS_KEY(userId));
+    for (const jti of jtis) {
+      if (jti !== currentAccessJti) {
+        await this.blacklistJti(jti, ACCESS_TTL_SEC);
+        await this.redis.srem(USER_JTIS_KEY(userId), jti);
+      }
+    }
+
+    const result = await this.refreshTokenRepo.update(
+      {
+        userId,
+        id: Not(currentSessionId),
+        revokedAt: IsNull(),
+      },
+      { revokedAt: new Date() },
+    );
+
+    return { revokedCount: result.affected ?? 0 };
+  }
+
+  async revokeSessionById(
+    userId: string,
+    sessionId: string,
+    currentSessionId?: string,
+  ): Promise<{ revoked: boolean }> {
+    if (currentSessionId && sessionId === currentSessionId) {
+      throw new SessionManagementError(
+        'VALIDATION_ERROR',
+        'Cannot revoke the current session. Use logout instead.',
+      );
+    }
+
+    const row = await this.refreshTokenRepo.findOne({
+      where: { id: sessionId, userId, revokedAt: IsNull() },
+    });
+    if (!row || row.expiresAt < new Date()) {
+      throw new SessionManagementError('NOT_FOUND', 'Session not found');
+    }
+
+    await this.refreshTokenRepo.update(
+      { id: sessionId },
+      { revokedAt: new Date() },
+    );
+    return { revoked: true };
   }
 
   async revokeRefreshTokenAndBlacklistAccess(
