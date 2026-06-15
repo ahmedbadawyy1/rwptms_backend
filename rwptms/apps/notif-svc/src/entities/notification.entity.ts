@@ -22,6 +22,8 @@ export const NOTIFICATION_TYPES = [
   'attendance_dispute_reviewed',
   'deactivation',
   'chat_message',
+  'notion_todo_reminder',
+  'notion_collaborator_invited',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

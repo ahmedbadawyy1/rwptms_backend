@@ -91,6 +91,13 @@ async function bootstrap() {
     .addTag('Communication — Channels', 'Channel management, members, unread counts')
     .addTag('Communication — Messages', 'Send, edit, delete, react, pin, search messages')
     .addTag('Communication — Voice', 'Livekit voice/video rooms')
+    .addTag('Notion — Pages', 'Workspace pages: folders, notes, docs, todo lists')
+    .addTag('Notion — Blocks', 'Block editor: text, todos, rich blocks, batch save')
+    .addTag('Notion — Share', 'Public share links (view-only, no login)')
+    .addTag('Notion — Collaborators', 'Invite org members by email to view/comment/edit')
+    .addTag('Notion — Comments', 'Threaded comments on pages')
+    .addTag('Notion — Public', 'Anonymous public page access via share token')
+    .addTag('Notion — Assets', 'Uploaded notion images (MinIO/S3)')
     .addTag('Gateway', 'Root health')
     .build();
   const document = SwaggerModule.createDocument(app, swaggerConfig);

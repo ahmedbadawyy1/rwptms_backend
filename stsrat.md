@@ -131,6 +131,7 @@ Then run SQL (e.g. `\dt` to list tables, `SELECT * FROM auth_users;`).
 |---------------|----------|------|--------|---------------|------------------|
 | Auth          | localhost| 5433 | rwptms | rwptms_secret | rwptms_auth     |
 | Users         | localhost| 5434 | rwptms | rwptms_secret | rwptms_users    |
+| Notion        | localhost| 5444 | rwptms | rwptms_secret | rwptms_notion   |
 
 ## 6. Stop infrastructure
 
@@ -152,30 +153,92 @@ docker compose down
 
 
 _________________________
- – Gateway	npm run start:dev
-2 – Auth	npx nest start auth-svc --watch
-3 – User	npx nest start user-svc --watch
-4 – Project	npx nest start project-svc --watch
-5 – Task	npx nest start task-svc --watch
-6 – Time	npx nest start time-svc --watch
-7 – Admin	npx nest start admin-svc --watch
-8 – Agent	npx nest start agent-svc --watch
-9 – Notif	npx nest start notif-svc --watch
-10 – Report	npx nest start report-svc --watch
-11 – Screenshot	npx nest start screenshot-svc --watch
-12 – WS Gateway	npx nest start ws-gateway --watch
-13 - comm  pnpm run start:dev:comm-svc
+# Local dev — one terminal per service (from rwptms/)
+
+| # | Service | Command |
+|---|---------|---------|
+| 1 | Gateway | `npm run start:dev` |
+| 2 | Auth | `npx nest start auth-svc --watch` |
+| 3 | User | `npx nest start user-svc --watch` |
+| 4 | Project | `npx nest start project-svc --watch` |
+| 5 | Task | `npx nest start task-svc --watch` |
+| 6 | Time | `npx nest start time-svc --watch` |
+| 7 | Admin | `npx nest start admin-svc --watch` |
+| 8 | Agent | `npx nest start agent-svc --watch` |
+| 9 | Notif | `npx nest start notif-svc --watch` |
+| 10 | Report | `npx nest start report-svc --watch` |
+| 11 | Screenshot | `npx nest start screenshot-svc --watch` |
+| 12 | WS Gateway | `npx nest start ws-gateway --watch` |
+| 13 | Comm | `pnpm run start:dev:comm-svc` |
+| 14 | **Notion** | `pnpm run start:dev:notion-svc` |
+
+**Notion — infra (local):**
+
+```bash
+# Postgres (port 5444) + MinIO for image blocks + NATS
+docker compose up -d postgres-notion minio nats
+
+# API: /v1/notion/*  |  Swagger: http://localhost:3000/api/docs (filter "Notion")
+pnpm run start:dev:notion-svc   # terminal 14
+# Gateway must be running (terminal 1) — notion-svc is NATS-only
+```
+
+**Comm — infra (local):**
+
+```bash
+docker compose up -d postgres-comm livekit -d
+pnpm run start:dev:comm-svc
+```
 
 ____________________
-docker compose up postgres-comm livekit -d
-pnpm run start:dev:comm-svc
+## Production server — deploy / update (including Notion)
 
-
-
+```bash
 cd /opt/rwptms-backend/rwptms
+
+# 1) pull + rebuild stack
+sudo git pull
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
-docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml build migrations
+
+# 2) rebuild migrations image (important after schema changes)
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml build --no-cache migrations
+
+# 3) run migrations (all services incl. notion-svc)
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+
+# — OR first-time / empty notion DB only: schema sync —
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm \
+  -e SCHEMA_SYNC_SERVICES=notion-svc \
+  migrations pnpm schema:sync:all
+
+# 4) verify notion tables exist
+docker compose --env-file .env.production -f docker-compose.prod.yml exec postgres-notion \
+  psql -U rwptms -d rwptms_notion -c "\dt"
+
+# 5) recreate runtime services (gateway + notion + deps)
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate \
+  notion-svc gateway notif-svc
+
+# 6) logs / health
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+docker compose --env-file .env.production -f docker-compose.prod.yml logs -f --tail=200 notion-svc gateway
+curl -I http://127.0.0.1:3000/api/docs
+```
+
+**Add to `.env.production` on server (if missing):**
+
+```env
+NOTION_DB_URL=postgresql://rwptms:YOUR_PASSWORD@postgres-notion:5432/rwptms_notion
+```
+
+**Full schema sync (all services, incl. notion):**
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm \
+  -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,notion-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc \
+  migrations pnpm schema:sync:all
+```
+
 ________
 
 Status (know what’s running / healthy)
@@ -286,7 +349,7 @@ Then continue others:
 
 
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm \
-  -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc \
+  -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,notion-svc,report-svc,user-svc \
   migrations pnpm schema:sync:all
 
 
@@ -324,12 +387,12 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --for
 
   docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
 
-  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,notion-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
 
  docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
 
 
- docker compose --env-file .env.production -f docker-compose.prod.yml logs -f gateway ws-gateway report-svc time-svc comm-svc
+ docker compose --env-file .env.production -f docker-compose.prod.yml logs -f gateway ws-gateway report-svc time-svc comm-svc notion-svc
 
  1392  sudo git pull
  1393  sudo nginx -t && sudo systemctl reload nginx
@@ -339,7 +402,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --for
  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
 
 
- docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+ docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,notion-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
  
   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
 
@@ -372,7 +435,7 @@ Each would need its own builder function (similar to buildTaskioProductivityPdf)
 
  1394  docker compose --env-file .env.production -f docker-compose.prod.yml build --no-cache
  1395  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=project-svc   migrations pnpm schema:sync:all
- 1396  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
+ 1396  docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm   -e SCHEMA_SYNC_SERVICES=task-svc,time-svc,comm-svc,notion-svc,report-svc,user-svc,auth-svc,notif-svc,agent-svc,admin-svc,screenshot-svc   migrations pnpm schema:sync:all
  1397  docker compose --env-file .env.production -f docker-compose.prod.yml up -d --force-recreate
  1398  docker compose --env-file .env.production -f docker-compose.prod.yml ps
  1399  curl -I http://127.0.0.1:3000/api/docs

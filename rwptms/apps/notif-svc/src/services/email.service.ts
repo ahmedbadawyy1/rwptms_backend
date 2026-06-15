@@ -160,6 +160,8 @@ export class EmailService {
       'deactivation',
       'daily-summary',
       'manager-daily-digest',
+      'notion-todo-reminder',
+      'notion-collaborator-invited',
     ];
     for (const name of names) {
       const file = path.join(this.templateDir, `${name}.hbs`);
@@ -245,6 +247,33 @@ export class EmailService {
       ...(details ?? {}),
     });
     await this.send(to, `Task assigned: ${taskTitle}`, html);
+  }
+
+  async sendNotionTodoReminderEmail(
+    to: string,
+    taskText: string,
+    pageTitle: string,
+    pageUrl: string,
+    reminderAt?: string | null,
+    dueAt?: string | null,
+  ): Promise<void> {
+    const t = this.templates.get('notion-todo-reminder');
+    if (!t) return;
+    const html = t({ taskText, pageTitle, pageUrl, reminderAt, dueAt });
+    await this.send(to, `Reminder: ${taskText}`, html);
+  }
+
+  async sendNotionCollaboratorInvitedEmail(
+    to: string,
+    inviterName: string,
+    pageTitle: string,
+    permission: string,
+    pageUrl: string,
+  ): Promise<void> {
+    const t = this.templates.get('notion-collaborator-invited');
+    if (!t) return;
+    const html = t({ inviterName, pageTitle, permission, pageUrl });
+    await this.send(to, `${inviterName} shared "${pageTitle}" with you`, html);
   }
 
   async sendKpiAlertEmail(

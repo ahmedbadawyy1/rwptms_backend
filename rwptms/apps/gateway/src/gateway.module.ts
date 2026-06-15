@@ -23,6 +23,17 @@ import { DashboardController } from './controllers/dashboard/dashboard.controlle
 import { ChannelController } from './controllers/comm/channel.controller';
 import { MessageController } from './controllers/comm/message.controller';
 import { VoiceController } from './controllers/comm/voice.controller';
+import { NotionPageController } from './controllers/notion/page.controller';
+import {
+  NotionBlockController,
+  NotionAssetController,
+} from './controllers/notion/block.controller';
+import { NotionShareController } from './controllers/notion/share.controller';
+import { NotionCollaboratorController } from './controllers/notion/collaborator.controller';
+import { NotionCommentController } from './controllers/notion/comment.controller';
+import { NotionPublicPageController } from './controllers/notion/public-page.controller';
+import { NotionOrgResolver } from './controllers/notion/notion-org.resolver';
+import { NotionImageStorageService } from './controllers/notion/notion-image-storage.service';
 
 @Module({
   imports: [NatsClientsModule],
@@ -46,12 +57,21 @@ import { VoiceController } from './controllers/comm/voice.controller';
     ChannelController,
     MessageController,
     VoiceController,
+    NotionPageController,
+    NotionBlockController,
+    NotionAssetController,
+    NotionShareController,
+    NotionCollaboratorController,
+    NotionCommentController,
+    NotionPublicPageController,
   ],
   providers: [
     GatewayService,
     ScreenshotUploadService,
     TaskAttachmentStorageService,
     AvatarStorageService,
+    NotionOrgResolver,
+    NotionImageStorageService,
   ],
 })
 export class GatewayModule {}

@@ -18,6 +18,7 @@ default_services=(
   notif-svc
   admin-svc
   comm-svc
+  notion-svc
 )
 
 if [[ -n "${SCHEMA_SYNC_SERVICES:-}" ]]; then

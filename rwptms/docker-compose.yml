@@ -142,6 +142,19 @@ services:
     networks:
       - rwptms_network
 
+  postgres-notion:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_notion
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5444:5432'
+    volumes:
+      - postgres_notion_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
   livekit:
     image: livekit/livekit-server:latest
     ports:
@@ -201,6 +214,7 @@ networks:
 
 volumes:
   postgres_comm_data:
+  postgres_notion_data:
   postgres_auth_data:
   postgres_users_data:
   postgres_projects_data:

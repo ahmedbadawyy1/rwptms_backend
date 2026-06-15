@@ -1624,6 +1624,130 @@ export class NotifSvcController {
     }
   }
 
+  @EventPattern('notion.todo_reminder_due')
+  async onNotionTodoReminder(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      pageId: string;
+      blockId: string;
+      pageTitle: string;
+      taskText: string;
+      reminderAt?: string | null;
+      dueAt?: string | null;
+    },
+  ) {
+    const pref = await this.notifService.getOrCreatePreferences(payload.userId);
+    if (pref.inAppEnabled) {
+      await this.notifService.create(
+        payload.userId,
+        payload.orgId,
+        'notion_todo_reminder',
+        `Reminder: ${payload.taskText}`,
+        payload.pageTitle,
+        'notion_page',
+        payload.pageId,
+        {
+          blockId: payload.blockId,
+          reminderAt: payload.reminderAt ?? null,
+          dueAt: payload.dueAt ?? null,
+        },
+      );
+    }
+    if (pref.emailEnabled) {
+      const userRes = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId: payload.userId,
+            orgId: payload.orgId,
+            id: payload.userId,
+          })
+          .pipe(catchError(() => of(null))),
+      );
+      const u = userRes as { email?: string } | null;
+      if (u?.email) {
+        await this.emailService.sendNotionTodoReminderEmail(
+          u.email,
+          payload.taskText,
+          payload.pageTitle,
+          joinUrl(this.getPublicAppUrl(), `notion/pages/${payload.pageId}`),
+          payload.reminderAt ?? null,
+          payload.dueAt ?? null,
+        );
+      }
+    }
+  }
+
+  @EventPattern('notion.collaborator_invited')
+  async onNotionCollaboratorInvited(
+    @Payload()
+    payload: {
+      pageId: string;
+      pageTitle: string;
+      orgId: string;
+      inviterUserId: string;
+      collaboratorUserId: string;
+      permission: string;
+    },
+  ) {
+    const pref = await this.notifService.getOrCreatePreferences(
+      payload.collaboratorUserId,
+    );
+    if (pref.inAppEnabled) {
+      await this.notifService.create(
+        payload.collaboratorUserId,
+        payload.orgId,
+        'notion_collaborator_invited',
+        'Page shared with you',
+        payload.pageTitle,
+        'notion_page',
+        payload.pageId,
+        { permission: payload.permission },
+      );
+    }
+    if (pref.emailEnabled) {
+      const [inviterRes, collabRes] = await Promise.all([
+        firstValueFrom(
+          this.userClient
+            .send(NATS_PATTERNS.USER.GET_USER, {
+              userId: payload.inviterUserId,
+              orgId: payload.orgId,
+              id: payload.inviterUserId,
+            })
+            .pipe(catchError(() => of(null))),
+        ),
+        firstValueFrom(
+          this.userClient
+            .send(NATS_PATTERNS.USER.GET_USER, {
+              userId: payload.collaboratorUserId,
+              orgId: payload.orgId,
+              id: payload.collaboratorUserId,
+            })
+            .pipe(catchError(() => of(null))),
+        ),
+      ]);
+      const inviter = inviterRes as {
+        firstName?: string;
+        lastName?: string;
+      } | null;
+      const collab = collabRes as { email?: string } | null;
+      const inviterName = inviter
+        ? [inviter.firstName, inviter.lastName].filter(Boolean).join(' ') ||
+          'A teammate'
+        : 'A teammate';
+      if (collab?.email) {
+        await this.emailService.sendNotionCollaboratorInvitedEmail(
+          collab.email,
+          inviterName,
+          payload.pageTitle,
+          payload.permission,
+          joinUrl(this.getPublicAppUrl(), `notion/pages/${payload.pageId}`),
+        );
+      }
+    }
+  }
+
   // —— MessagePattern: notifications ——
   @MessagePattern(NATS_PATTERNS.NOTIF.LIST)
   async list(

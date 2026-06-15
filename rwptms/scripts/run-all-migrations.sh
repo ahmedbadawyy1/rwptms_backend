@@ -19,6 +19,7 @@ default_services=(
   notif-svc
   admin-svc
   comm-svc
+  notion-svc
 )
 
 # Optional: comma-separated subset, e.g. MIGRATION_SERVICES=auth-svc,agent-svc ./scripts/run-all-migrations.sh

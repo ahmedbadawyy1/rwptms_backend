@@ -133,6 +133,15 @@
       "compilerOptions": {
         "tsConfigPath": "apps/comm-svc/tsconfig.app.json"
       }
+    },
+    "notion-svc": {
+      "type": "application",
+      "root": "apps/notion-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/notion-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/notion-svc/tsconfig.app.json"
+      }
     }
   }
 }

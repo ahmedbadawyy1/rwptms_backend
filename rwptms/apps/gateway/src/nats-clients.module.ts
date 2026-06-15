@@ -15,6 +15,7 @@ const NATS_SERVICES = [
   'NOTIF_SERVICE',
   'ADMIN_SERVICE',
   'COMM_SERVICE',
+  'NOTION_SERVICE',
 ] as const;
 
 @Module({
