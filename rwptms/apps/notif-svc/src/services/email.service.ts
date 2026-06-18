@@ -4,7 +4,7 @@ import * as nodemailer from 'nodemailer';
 import * as Handlebars from 'handlebars';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getConfigValue } from '@rwptms/shared';
+import { getConfigValue, generateIcsEvent } from '@rwptms/shared';
 
 export interface DailySummaryReport {
   reportDate: string;
@@ -162,6 +162,8 @@ export class EmailService {
       'manager-daily-digest',
       'notion-todo-reminder',
       'notion-collaborator-invited',
+      'meeting-invitation',
+      'meeting-reminder',
     ];
     for (const name of names) {
       const file = path.join(this.templateDir, `${name}.hbs`);
@@ -274,6 +276,74 @@ export class EmailService {
     if (!t) return;
     const html = t({ inviterName, pageTitle, permission, pageUrl });
     await this.send(to, `${inviterName} shared "${pageTitle}" with you`, html);
+  }
+
+  async sendMeetingInvitationEmail(
+    to: string,
+    subject: string,
+    context: {
+      headline: string;
+      hostName: string;
+      orgName: string;
+      title: string;
+      description?: string | null;
+      whenLabel: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+      ctaLabel: string;
+      isExternal: boolean;
+    },
+    ics?: { uid: string; startsAt: Date; endsAt: Date; organizerEmail?: string },
+  ): Promise<void> {
+    const t = this.templates.get('meeting-invitation');
+    if (!t) return;
+    const html = t(context);
+    const attachments: EmailAttachment[] | undefined = ics
+      ? [
+          {
+            filename: 'meeting.ics',
+            content: generateIcsEvent({
+              uid: ics.uid,
+              title: context.title,
+              description: context.description ?? undefined,
+              location: context.joinUrl,
+              startsAt: ics.startsAt,
+              endsAt: ics.endsAt,
+              organizerEmail: ics.organizerEmail,
+              organizerName: context.hostName,
+              method:
+                context.headline.toLowerCase().includes('cancelled')
+                  ? 'CANCEL'
+                  : 'REQUEST',
+            }),
+            contentType: 'text/calendar; method=REQUEST',
+          },
+        ]
+      : undefined;
+    await this.send(to, subject, html, attachments);
+  }
+
+  async sendMeetingReminderEmail(
+    to: string,
+    orgName: string,
+    context: {
+      title: string;
+      hostName: string;
+      whenLabel: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+    },
+  ): Promise<void> {
+    const t = this.templates.get('meeting-reminder');
+    if (!t) return;
+    const html = t(context);
+    await this.send(
+      to,
+      `[${orgName}] Reminder: ${context.title} starts in 15 minutes`,
+      html,
+    );
   }
 
   async sendKpiAlertEmail(

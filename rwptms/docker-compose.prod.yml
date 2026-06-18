@@ -221,6 +221,23 @@ services:
     networks:
       - rwptms_network
 
+  postgres-meeting:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_meeting
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_meeting_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
   nats:
     image: nats:2.10-alpine
     restart: unless-stopped
@@ -280,6 +297,15 @@ services:
     command: ["node", "dist/apps/notion-svc/src/main"]
     depends_on:
       postgres-notion:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  meeting-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/meeting-svc/src/main"]
+    depends_on:
+      postgres-meeting:
         condition: service_healthy
       nats:
         condition: service_started
@@ -554,6 +580,8 @@ services:
         condition: service_healthy
       postgres-notion:
         condition: service_healthy
+      postgres-meeting:
+        condition: service_healthy
 
 networks:
   rwptms_network:
@@ -572,6 +600,7 @@ volumes:
   postgres_admin_data:
   postgres_comm_data:
   postgres_notion_data:
+  postgres_meeting_data:
   redis_data:
   nats_data:
   minio_data:

@@ -155,6 +155,19 @@ services:
     networks:
       - rwptms_network
 
+  postgres-meeting:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_meeting
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5445:5432'
+    volumes:
+      - postgres_meeting_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
   livekit:
     image: livekit/livekit-server:latest
     ports:
@@ -215,6 +228,7 @@ networks:
 volumes:
   postgres_comm_data:
   postgres_notion_data:
+  postgres_meeting_data:
   postgres_auth_data:
   postgres_users_data:
   postgres_projects_data:

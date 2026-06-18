@@ -2,6 +2,8 @@
 
 Unified Notion-style workspace: pages, blocks, Kanban todos, collaboration, comments, public share links, and todo reminders.
 
+**Frontend integration guide:** [28-notion-frontend-integration.md](./28-notion-frontend-integration.md) — features, permissions, routes, and implementation checklist.
+
 Base path: `/v1/notion` (authenticated) and `/v1/public/notion` (anonymous read).
 
 **Interactive Swagger:** `GET /api/docs` — filter by tags **Notion — Pages**, **Notion — Blocks**, **Notion — Share**, **Notion — Collaborators**, **Notion — Comments**, **Notion — Public**. All endpoints include request body examples and response schemas.

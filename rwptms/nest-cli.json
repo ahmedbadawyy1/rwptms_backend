@@ -142,6 +142,15 @@
       "compilerOptions": {
         "tsConfigPath": "apps/notion-svc/tsconfig.app.json"
       }
+    },
+    "meeting-svc": {
+      "type": "application",
+      "root": "apps/meeting-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/meeting-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/meeting-svc/tsconfig.app.json"
+      }
     }
   }
 }

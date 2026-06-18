@@ -1748,6 +1748,231 @@ export class NotifSvcController {
     }
   }
 
+  private formatMeetingWhen(startsAt: string, timezone: string): string {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        dateStyle: 'full',
+        timeStyle: 'short',
+        timeZone: timezone || 'UTC',
+      }).format(new Date(startsAt));
+    } catch {
+      return new Date(startsAt).toUTCString();
+    }
+  }
+
+  private async handleMeetingEmailEvent(
+    payload: {
+      email: string;
+      displayName?: string;
+      userId?: string | null;
+      meetingId: string;
+      orgId: string;
+      title: string;
+      description?: string | null;
+      startsAt: string;
+      endsAt: string;
+      timezone: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+      hostName: string;
+      orgName: string;
+      participantType: string;
+      isLiveNow?: boolean;
+      action?: string;
+    },
+    kind: 'invited' | 'updated' | 'cancelled' | 'reminder',
+  ): Promise<void> {
+    const whenLabel = this.formatMeetingWhen(payload.startsAt, payload.timezone);
+    const isExternal = payload.participantType === 'external';
+
+    if (kind === 'reminder') {
+      if (payload.userId) {
+        const pref = await this.notifService.getOrCreatePreferences(
+          payload.userId,
+        );
+        if (pref.inAppEnabled) {
+          await this.notifService.create(
+            payload.userId,
+            payload.orgId,
+            'meeting_reminder',
+            'Meeting starts in 15 minutes',
+            payload.title,
+            'meeting',
+            payload.meetingId,
+            { joinUrl: payload.joinUrl },
+          );
+        }
+      }
+      await this.emailService.sendMeetingReminderEmail(
+        payload.email,
+        payload.orgName,
+        {
+          title: payload.title,
+          hostName: payload.hostName,
+          whenLabel,
+          joinUrl: payload.joinUrl,
+          passcode: payload.passcode,
+          passcodeEnabled: payload.passcodeEnabled,
+        },
+      );
+      return;
+    }
+
+    if (payload.userId && kind === 'invited') {
+      const pref = await this.notifService.getOrCreatePreferences(
+        payload.userId,
+      );
+      if (pref.inAppEnabled) {
+        await this.notifService.create(
+          payload.userId,
+          payload.orgId,
+          'meeting_invited',
+          payload.isLiveNow ? 'Join meeting now' : 'Meeting invitation',
+          payload.title,
+          'meeting',
+          payload.meetingId,
+          { joinUrl: payload.joinUrl },
+        );
+      }
+    }
+
+    let headline = `Meeting invitation: ${payload.title}`;
+    let ctaLabel = 'Join meeting';
+    let subject = `[${payload.orgName}] Meeting invitation: ${payload.title}`;
+    if (kind === 'updated') {
+      headline = `Meeting updated: ${payload.title}`;
+      subject = `[${payload.orgName}] Meeting updated: ${payload.title}`;
+    } else if (kind === 'cancelled') {
+      headline = `Meeting cancelled: ${payload.title}`;
+      ctaLabel = 'View details';
+      subject = `[${payload.orgName}] Meeting cancelled: ${payload.title}`;
+    } else if (payload.isLiveNow) {
+      headline = `Meeting in progress: ${payload.title}`;
+      ctaLabel = 'Join now';
+      subject = `[${payload.orgName}] Join now: ${payload.title}`;
+    }
+
+    await this.emailService.sendMeetingInvitationEmail(
+      payload.email,
+      subject,
+      {
+        headline,
+        hostName: payload.hostName,
+        orgName: payload.orgName,
+        title: payload.title,
+        description: payload.description,
+        whenLabel,
+        joinUrl: payload.joinUrl,
+        passcode: payload.passcode,
+        passcodeEnabled: payload.passcodeEnabled,
+        ctaLabel,
+        isExternal,
+      },
+      kind === 'cancelled'
+        ? undefined
+        : {
+            uid: `meeting-${payload.meetingId}@rwptms`,
+            startsAt: new Date(payload.startsAt),
+            endsAt: new Date(payload.endsAt),
+          },
+    );
+  }
+
+  @EventPattern('meeting.invited')
+  async onMeetingInvited(
+    @Payload()
+    payload: {
+      email: string;
+      userId?: string | null;
+      meetingId: string;
+      orgId: string;
+      title: string;
+      description?: string | null;
+      startsAt: string;
+      endsAt: string;
+      timezone: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+      hostName: string;
+      orgName: string;
+      participantType: string;
+      isLiveNow?: boolean;
+    },
+  ) {
+    await this.handleMeetingEmailEvent(payload, 'invited');
+  }
+
+  @EventPattern('meeting.updated')
+  async onMeetingUpdated(
+    @Payload()
+    payload: {
+      email: string;
+      userId?: string | null;
+      meetingId: string;
+      orgId: string;
+      title: string;
+      description?: string | null;
+      startsAt: string;
+      endsAt: string;
+      timezone: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+      hostName: string;
+      orgName: string;
+      participantType: string;
+    },
+  ) {
+    await this.handleMeetingEmailEvent(payload, 'updated');
+  }
+
+  @EventPattern('meeting.cancelled')
+  async onMeetingCancelled(
+    @Payload()
+    payload: {
+      email: string;
+      meetingId: string;
+      orgId: string;
+      title: string;
+      description?: string | null;
+      startsAt: string;
+      endsAt: string;
+      timezone: string;
+      joinUrl: string;
+      passcodeEnabled: boolean;
+      hostName: string;
+      orgName: string;
+      participantType: string;
+    },
+  ) {
+    await this.handleMeetingEmailEvent(payload, 'cancelled');
+  }
+
+  @EventPattern('meeting.reminder_due')
+  async onMeetingReminder(
+    @Payload()
+    payload: {
+      email: string;
+      userId?: string | null;
+      meetingId: string;
+      orgId: string;
+      title: string;
+      startsAt: string;
+      endsAt: string;
+      timezone: string;
+      joinUrl: string;
+      passcode?: string | null;
+      passcodeEnabled: boolean;
+      hostName: string;
+      orgName: string;
+      participantType: string;
+    },
+  ) {
+    await this.handleMeetingEmailEvent(payload, 'reminder');
+  }
+
   // —— MessagePattern: notifications ——
   @MessagePattern(NATS_PATTERNS.NOTIF.LIST)
   async list(

@@ -20,6 +20,7 @@ default_services=(
   admin-svc
   comm-svc
   notion-svc
+  meeting-svc
 )
 
 # Optional: comma-separated subset, e.g. MIGRATION_SERVICES=auth-svc,agent-svc ./scripts/run-all-migrations.sh

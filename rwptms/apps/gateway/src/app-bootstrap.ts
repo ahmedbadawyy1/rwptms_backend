@@ -98,6 +98,14 @@ async function bootstrap() {
     .addTag('Notion — Comments', 'Threaded comments on pages')
     .addTag('Notion — Public', 'Anonymous public page access via share token')
     .addTag('Notion — Assets', 'Uploaded notion images (MinIO/S3)')
+    .addTag(
+      'Meetings',
+      'Scheduled video meetings — create, invite, join via LiveKit, optional passcode & email reminders',
+    )
+    .addTag(
+      'Meetings — Public',
+      'Guest join flow via share link — no login required',
+    )
     .addTag('Gateway', 'Root health')
     .build();
   const document = SwaggerModule.createDocument(app, swaggerConfig);

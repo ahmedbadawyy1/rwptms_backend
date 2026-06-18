@@ -1,0 +1,370 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiExtraModels,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
+import { NATS_PATTERNS, CurrentUser, type IAuthUser } from '@rwptms/shared';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
+import {
+  AddMeetingParticipantsDto,
+  CreateMeetingDto,
+  JoinMeetingDto,
+  ListMeetingsQueryDto,
+  UpdateMeetingDto,
+  MeetingResponseDto,
+  MeetingListResponseDto,
+  MeetingJoinResponseDto,
+  MeetingPasscodeResponseDto,
+  MeetingSuccessResponseDto,
+} from './dto';
+
+@ApiTags('Meetings')
+@ApiBearerAuth('access-token')
+@ApiExtraModels(
+  MeetingResponseDto,
+  MeetingListResponseDto,
+  MeetingJoinResponseDto,
+  MeetingPasscodeResponseDto,
+  MeetingSuccessResponseDto,
+)
+@ApiBadRequestResponse({
+  type: ApiErrorEnvelopeDto,
+  description: 'Validation error or invalid schedule (e.g. endsAt before startsAt).',
+})
+@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+@ApiForbiddenResponse({
+  type: ApiErrorEnvelopeDto,
+  description: 'Not a participant, or host-only action attempted by non-host.',
+})
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@Controller({ path: 'meetings', version: '1' })
+@UseGuards(JwtAuthGuard)
+export class MeetingController {
+  constructor(
+    @Inject('MEETING_SERVICE') private readonly meetingClient: ClientProxy,
+  ) {}
+
+  private reqId(req: { requestId?: string }) {
+    return req?.requestId;
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Create a scheduled meeting',
+    description:
+      'Creates a meeting with a shareable join link and optional passcode. ' +
+      'Returns `passcode` once when `passcodeEnabled` is true. ' +
+      'Invite org members and external guests immediately or later via POST …/participants. ' +
+      'Invitation emails include a `.ics` calendar attachment.',
+  })
+  @ApiCreatedResponse({
+    type: MeetingResponseDto,
+    description:
+      'Meeting created. Response includes `joinUrl`, `joinToken`, and plaintext `passcode` (when enabled).',
+  })
+  async create(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: CreateMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get()
+  @ApiOperation({
+    summary: 'List meetings for the current user',
+    description:
+      'Returns meetings where the caller is host or an invited participant. ' +
+      'Use `filter=upcoming` for active/future meetings or `filter=past` for history.',
+  })
+  @ApiOkResponse({ type: MeetingListResponseDto })
+  async list(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ListMeetingsQueryDto,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LIST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        filter: query.filter,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Get meeting details',
+    description:
+      'Full meeting record including participants. `passcode` is null unless returned at create/regenerate.',
+  })
+  @ApiParam({
+    name: 'id',
+    format: 'uuid',
+    example: '20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+  })
+  @ApiOkResponse({ type: MeetingResponseDto })
+  async get(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.GET, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Update a meeting',
+    description:
+      'Host only. Rescheduling resets the 15-minute reminder sent flag. ' +
+      'Toggling `passcodeEnabled` on returns a new `passcode` once. ' +
+      'Invitees receive update emails when schedule or details change.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingResponseDto })
+  async update(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: UpdateMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UPDATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        patch: body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id')
+  @ApiOperation({
+    summary: 'Cancel a meeting',
+    description:
+      'Host only. Sets status to `cancelled`, ends the LiveKit room, and emails all invitees.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async cancel(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CANCEL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/participants')
+  @ApiOperation({
+    summary: 'Invite participants',
+    description:
+      'Host only. Add org members (`userIds`) and/or external guests (`emails`). ' +
+      'Works while status is `scheduled` or `live`. Each new invitee receives an email with join link and calendar file. ' +
+      'During a live meeting, email copy uses urgent “join now” wording.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({
+    type: MeetingResponseDto,
+    description: 'Updated meeting including the full participant list.',
+  })
+  async addParticipants(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: AddMeetingParticipantsDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.ADD_PARTICIPANTS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        userIds: body.userIds,
+        emails: body.emails,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/participants/:participantId')
+  @ApiOperation({
+    summary: 'Remove an invited participant',
+    description: 'Host only. Cannot remove the host row.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'participantId', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async removeParticipant(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('participantId', ParseUUIDPipe) participantId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.REMOVE_PARTICIPANT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/regenerate-passcode')
+  @ApiOperation({
+    summary: 'Regenerate meeting passcode',
+    description:
+      'Host only. Issues a new numeric passcode and enables passcode protection. ' +
+      'Plaintext `passcode` is returned once in the response.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingPasscodeResponseDto })
+  async regeneratePasscode(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.REGENERATE_PASSCODE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/join')
+  @ApiOperation({
+    summary: 'Join meeting (authenticated)',
+    description:
+      'Returns LiveKit credentials for the logged-in org member. ' +
+      'Pass `passcode` when `passcodeEnabled` is true. ' +
+      'First join transitions meeting status from `scheduled` to `live`. ' +
+      'Connect with `@livekit/components-react` using `livekitToken` and `livekitWsUrl`.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingJoinResponseDto })
+  @ApiForbiddenResponse({
+    type: ApiErrorEnvelopeDto,
+    description: 'Invalid passcode (`INVALID_PASSCODE`) or outside join window.',
+  })
+  @ApiConflictResponse({
+    type: ApiErrorEnvelopeDto,
+    description: 'Meeting ended/cancelled or room at capacity (`ROOM_FULL`).',
+  })
+  async join(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: JoinMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.JOIN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        passcode: body.passcode,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/leave')
+  @ApiOperation({
+    summary: 'Leave meeting',
+    description: 'Marks the caller’s participant row as left (`leftAt` timestamp).',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async leave(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LEAVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/end')
+  @ApiOperation({
+    summary: 'End meeting for everyone',
+    description:
+      'Host only. Sets status to `ended`, deletes the LiveKit room, and disconnects all participants.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async end(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+}

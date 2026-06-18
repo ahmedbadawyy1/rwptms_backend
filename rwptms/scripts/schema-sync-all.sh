@@ -19,6 +19,7 @@ default_services=(
   admin-svc
   comm-svc
   notion-svc
+  meeting-svc
 )
 
 if [[ -n "${SCHEMA_SYNC_SERVICES:-}" ]]; then

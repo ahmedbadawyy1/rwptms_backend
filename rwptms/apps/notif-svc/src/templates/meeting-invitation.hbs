@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Meeting invitation</title>
+  </head>
+  <body style="margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f3f6fb;color:#0f172a;">
+    <div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;">
+      <h1 style="margin:0 0 8px;font-size:20px;">{{headline}}</h1>
+      <p style="margin:0 0 8px;color:#475569;">Hosted by <strong>{{hostName}}</strong> · {{orgName}}</p>
+      <p style="margin:0 0 16px;color:#475569;"><strong>{{title}}</strong></p>
+      <p style="margin:0 0 8px;color:#475569;">When: {{whenLabel}}</p>
+      {{#if description}}
+      <p style="margin:0 0 16px;color:#475569;">{{description}}</p>
+      {{/if}}
+      {{#if passcodeEnabled}}
+      {{#if passcode}}
+      <p style="margin:0 0 16px;color:#475569;">Passcode: <strong style="letter-spacing:2px;">{{passcode}}</strong></p>
+      {{else}}
+      <p style="margin:0 0 16px;color:#475569;">This meeting is passcode protected. Ask the host for the passcode.</p>
+      {{/if}}
+      {{else}}
+      <p style="margin:0 0 16px;color:#475569;">No passcode required — use the link below to join.</p>
+      {{/if}}
+      <a href="{{joinUrl}}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600;">{{ctaLabel}}</a>
+      <p style="margin:16px 0 0;font-size:13px;color:#64748b;">A calendar file (.ics) is attached — add this meeting to your calendar.</p>
+      {{#if isExternal}}
+      <p style="margin:8px 0 0;font-size:13px;color:#64748b;">You do not need a RWPTMS account to join.</p>
+      {{/if}}
+    </div>
+  </body>
+</html>

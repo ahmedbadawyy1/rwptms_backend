@@ -1,0 +1,254 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { MEETING_LIST_FILTERS } from './meeting.enums';
+
+export class MeetingSettingsDto {
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Mute participants when they join the LiveKit room.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({
+    example: 50,
+    description: 'Maximum concurrent participants (default 50).',
+  })
+  @IsOptional()
+  maxParticipants?: number;
+}
+
+export class CreateMeetingDto {
+  @ApiProperty({
+    example: 'Q2 Sprint Planning',
+    description: 'Meeting title shown in calendar invites and the join lobby.',
+    maxLength: 255,
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  title!: string;
+
+  @ApiPropertyOptional({
+    example: 'Review backlog, assign owners, and confirm sprint goals.',
+    description: 'Optional agenda or notes included in invitation emails.',
+    maxLength: 5000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  description?: string;
+
+  @ApiProperty({
+    example: '2026-06-20T10:00:00.000Z',
+    description: 'Scheduled start time (ISO 8601, UTC recommended).',
+  })
+  @IsISO8601()
+  startsAt!: string;
+
+  @ApiProperty({
+    example: '2026-06-20T11:00:00.000Z',
+    description: 'Scheduled end time (ISO 8601). Must be after `startsAt`.',
+  })
+  @IsISO8601()
+  endsAt!: string;
+
+  @ApiPropertyOptional({
+    example: 'Africa/Cairo',
+    description: 'IANA timezone used in emails and calendar attachments.',
+    default: 'UTC',
+  })
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    default: true,
+    description:
+      'When true, joiners must enter a numeric passcode. When false, the join link alone is sufficient.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    default: false,
+    description:
+      'When true, all invited participants receive an email reminder ~15 minutes before `startsAt`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  reminderEmail15MinBefore?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['a1b2c3d4-e5f6-7890-abcd-ef1234567890'],
+    description: 'Org member user IDs to invite immediately (from GET /v1/users/org-peers).',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  participantUserIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['client@acme.com', 'vendor@partner.io'],
+    description: 'External guest emails — no RWPTMS account required to join.',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsEmail({}, { each: true })
+  externalEmails?: string[];
+
+  @ApiPropertyOptional({ type: MeetingSettingsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MeetingSettingsDto)
+  settings?: MeetingSettingsDto;
+}
+
+export class UpdateMeetingDto {
+  @ApiPropertyOptional({ example: 'Q2 Sprint Planning (rescheduled)' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  title?: string;
+
+  @ApiPropertyOptional({
+    example: 'Moved to afternoon — same agenda.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  description?: string | null;
+
+  @ApiPropertyOptional({ example: '2026-06-21T14:00:00.000Z' })
+  @IsOptional()
+  @IsISO8601()
+  startsAt?: string;
+
+  @ApiPropertyOptional({ example: '2026-06-21T15:00:00.000Z' })
+  @IsOptional()
+  @IsISO8601()
+  endsAt?: string;
+
+  @ApiPropertyOptional({ example: 'Africa/Cairo' })
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Toggle passcode requirement. Enabling returns a new passcode once in the response.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Enable or disable the 15-minute email reminder.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  reminderEmail15MinBefore?: boolean;
+
+  @ApiPropertyOptional({ type: MeetingSettingsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MeetingSettingsDto)
+  settings?: MeetingSettingsDto;
+}
+
+export class ListMeetingsQueryDto {
+  @ApiPropertyOptional({
+    enum: MEETING_LIST_FILTERS,
+    example: 'upcoming',
+    description:
+      '`upcoming` — scheduled/live meetings ending in the future. `past` — ended/cancelled or past end time.',
+  })
+  @IsOptional()
+  @IsIn([...MEETING_LIST_FILTERS])
+  filter?: 'upcoming' | 'past';
+}
+
+export class AddMeetingParticipantsDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['b2c3d4e5-f6a7-8901-bcde-f12345678901'],
+    description: 'Active org member IDs. Works while meeting status is `scheduled` or `live`.',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  userIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['guest@example.com'],
+    description: 'External emails — invitation email sent immediately with join link.',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsEmail({}, { each: true })
+  emails?: string[];
+}
+
+export class JoinMeetingDto {
+  @ApiPropertyOptional({
+    example: '482913',
+    description:
+      'Required when `passcodeEnabled` is true on the meeting. Omit when the meeting is link-only.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  passcode?: string;
+}
+
+export class GuestJoinMeetingDto {
+  @ApiProperty({
+    example: 'Jane Guest',
+    description: 'Display name shown to other participants in the LiveKit room.',
+    maxLength: 120,
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  displayName!: string;
+
+  @ApiPropertyOptional({
+    example: 'jane.guest@acme.com',
+    description: 'Optional — used to match an existing invited participant row.',
+  })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    example: '482913',
+    description: 'Required when the meeting has `passcodeEnabled: true`.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  passcode?: string;
+}

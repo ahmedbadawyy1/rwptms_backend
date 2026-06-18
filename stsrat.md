@@ -172,6 +172,9 @@ _________________________
 | 13 | Comm | `pnpm run start:dev:comm-svc` |
 | 14 | **Notion** | `pnpm run start:dev:notion-svc` |
 
+docker compose up -d postgres-meeting nats livekit mailhog
+pnpm migration:run:meeting-svc   # production; dev uses synchronize
+pnpm start:dev:meeting-svc
 **Notion — infra (local):**
 
 ```bash

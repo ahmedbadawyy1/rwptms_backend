@@ -32,6 +32,8 @@ import { NotionShareController } from './controllers/notion/share.controller';
 import { NotionCollaboratorController } from './controllers/notion/collaborator.controller';
 import { NotionCommentController } from './controllers/notion/comment.controller';
 import { NotionPublicPageController } from './controllers/notion/public-page.controller';
+import { MeetingController } from './controllers/meeting/meeting.controller';
+import { PublicMeetingController } from './controllers/meeting/public-meeting.controller';
 import { NotionOrgResolver } from './controllers/notion/notion-org.resolver';
 import { NotionImageStorageService } from './controllers/notion/notion-image-storage.service';
 
@@ -64,6 +66,8 @@ import { NotionImageStorageService } from './controllers/notion/notion-image-sto
     NotionCollaboratorController,
     NotionCommentController,
     NotionPublicPageController,
+    MeetingController,
+    PublicMeetingController,
   ],
   providers: [
     GatewayService,
