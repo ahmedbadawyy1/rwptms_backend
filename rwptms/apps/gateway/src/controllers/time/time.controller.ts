@@ -20,7 +20,6 @@ import {
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
@@ -32,7 +31,7 @@ import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { HTTP_STATUS_MAP, type IPaginationMeta } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -63,6 +62,7 @@ import {
   UpdateShiftDto,
   TimeSuccessResponseDto,
 } from './dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Time')
@@ -74,12 +74,12 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   TimePaginatedResponseDto,
   OrgDefaultShiftResponseDto,
 )
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'time', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
 export class TimeController {
   private readonly logger = new Logger(TimeController.name);
 
@@ -151,6 +151,7 @@ export class TimeController {
     };
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('checkin')
   @ApiOperation({ summary: 'Check in (start work session)' })
   @ApiBody({ type: CheckinDto, required: false })
@@ -183,6 +184,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('checkout')
   @ApiOperation({ summary: 'Check out (end work session)' })
   @ApiBody({ type: CheckoutDto, required: false })
@@ -215,6 +217,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('attendance/me')
   @ApiOperation({ summary: 'Get my attendance/compliance summary for one day' })
   @ApiResponse({ status: 200, description: 'Attendance summary', type: TimeSuccessResponseDto })
@@ -236,6 +239,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('checkin-requirements/me')
   @ApiOperation({
     summary: 'Get required location/shift rules before check-in',
@@ -258,9 +262,10 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('active-checkins')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({
     summary: 'List currently checked-in users with latest check-in location',
   })
@@ -283,6 +288,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Get('shifts')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -306,6 +312,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Post('shifts')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -328,6 +335,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Get('shifts/default')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -355,6 +363,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Put('shifts/default')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
@@ -385,6 +394,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Delete('shifts/default')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
@@ -408,6 +418,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Patch('shifts/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -432,6 +443,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Delete('shifts/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -453,6 +465,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Get('shift-assignments')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -480,6 +493,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Post('shift-assignments')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -502,6 +516,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Delete('shift-assignments/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -523,6 +538,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Get('location-policies')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -550,6 +566,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Post('location-policies')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -572,6 +589,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Patch('location-policies/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -596,6 +614,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_SHIFTS)
   @Delete('location-policies/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -617,6 +636,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Get('leave-requests')
   @ApiOperation({ summary: 'List leave requests' })
   @ApiResponse({
@@ -644,6 +664,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Post('leave-requests')
   @ApiOperation({ summary: 'Create leave request' })
   @ApiBody({ type: CreateLeaveRequestDto })
@@ -664,6 +685,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Patch('leave-requests/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -688,6 +710,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Delete('leave-requests/:id')
   @ApiOperation({ summary: 'Delete leave request' })
   @ApiResponse({ status: 200, description: 'Leave request deleted', type: TimeSuccessResponseDto })
@@ -707,6 +730,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Get('holidays')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -734,6 +758,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Post('holidays')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -756,6 +781,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Patch('holidays/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -780,6 +806,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Delete('holidays/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -801,6 +828,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Get('work-mode-policies')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -828,6 +856,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Post('work-mode-policies')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -850,6 +879,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Patch('work-mode-policies/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -874,6 +904,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_LEAVE)
   @Delete('work-mode-policies/:id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -895,6 +926,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_DISPUTES)
   @Get('disputes')
   @ApiOperation({ summary: 'List attendance disputes' })
   @ApiResponse({
@@ -922,6 +954,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_DISPUTES)
   @Post('disputes')
   @ApiOperation({ summary: 'Create attendance dispute' })
   @ApiBody({ type: CreateAttendanceDisputeDto })
@@ -942,6 +975,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_DISPUTES)
   @Patch('disputes/:id/review')
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
@@ -966,6 +1000,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_DISPUTES)
   @Delete('disputes/:id')
   @ApiOperation({ summary: 'Delete attendance dispute' })
   @ApiResponse({ status: 200, description: 'Attendance dispute deleted', type: TimeSuccessResponseDto })
@@ -985,6 +1020,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('reconcile/offline')
   @ApiOperation({ summary: 'Reconcile offline agent session data' })
   @ApiBody({ type: ReconcileOfflineSessionDto })
@@ -1005,6 +1041,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('reconcile/logs')
   @ApiOperation({ summary: 'List offline reconciliation logs' })
   @ApiResponse({
@@ -1028,6 +1065,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('break/start')
   @ApiOperation({ summary: 'Start break' })
   @ApiBody({ type: StartBreakDto })
@@ -1047,6 +1085,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('break/end')
   @ApiOperation({ summary: 'End break' })
   @ApiResponse({ status: 200, description: 'Break ended', type: TimeSuccessResponseDto })
@@ -1063,6 +1102,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task/:taskId/start')
   @ApiOperation({ summary: 'Start task timer (taskId in path)' })
   @ApiBody({
@@ -1083,6 +1123,7 @@ export class TimeController {
     return this.startTaskTimer(user, taskId, body?.notes ?? null, req);
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task-timer/start')
   @ApiOperation({ summary: 'Start task timer (taskId in body)' })
   @ApiBody({
@@ -1133,6 +1174,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task/:taskId/pause')
   @ApiOperation({ summary: 'Pause task timer (taskId in path)' })
   @ApiResponse({ status: 200, description: 'Timer paused', type: TimeSuccessResponseDto })
@@ -1144,6 +1186,7 @@ export class TimeController {
     return this.pauseTaskTimer(user, taskId, req);
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task-timer/pause')
   @ApiOperation({ summary: 'Pause task timer (taskId in body)' })
   @ApiBody({
@@ -1191,6 +1234,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task/:taskId/resume')
   @ApiOperation({ summary: 'Resume task timer (taskId in path)' })
   @ApiResponse({ status: 200, description: 'Timer resumed', type: TimeSuccessResponseDto })
@@ -1202,6 +1246,7 @@ export class TimeController {
     return this.resumeTaskTimer(user, taskId, req);
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task-timer/resume')
   @ApiOperation({ summary: 'Resume task timer (taskId in body)' })
   @ApiBody({
@@ -1249,6 +1294,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task/:taskId/stop')
   @ApiOperation({ summary: 'Stop task timer (taskId in path)' })
   @ApiBody({
@@ -1269,6 +1315,7 @@ export class TimeController {
     return this.stopTaskTimer(user, taskId, body?.notes ?? null, req);
   }
 
+  @RequiresFeature(FeatureKey.CORE_PM)
   @Post('task-timer/stop')
   @ApiOperation({ summary: 'Stop task timer (taskId in body)' })
   @ApiBody({
@@ -1317,6 +1364,7 @@ export class TimeController {
     }
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('summary/today')
   @ApiOperation({
     summary: 'Today summary (total/active/idle hours, productivity)',
@@ -1337,6 +1385,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('breaks')
   @ApiOperation({ summary: 'Break history for day or date range' })
   @ApiResponse({
@@ -1379,6 +1428,7 @@ export class TimeController {
     return wrapResponse(result.data, meta, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('session/validate')
   @ApiOperation({ summary: 'Validate current session' })
   @ApiResponse({ status: 200, description: 'Session state', type: TimeSuccessResponseDto })
@@ -1395,6 +1445,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Post('session/correct')
   @ApiOperation({ summary: 'Correct session (manager)' })
   @ApiBody({ type: CorrectSessionDto })
@@ -1416,6 +1467,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('timeline')
   @ApiOperation({ summary: 'Get timeline for a work session' })
   @ApiResponse({
@@ -1440,6 +1492,7 @@ export class TimeController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @RequiresFeature(FeatureKey.HR_ATTENDANCE)
   @Get('sessions')
   @ApiOperation({
     summary: 'Get sessions (paginated, supports multiple sessions per day)',
@@ -1462,7 +1515,7 @@ export class TimeController {
     },
     @Req() req: { requestId?: string },
   ) {
-    const canQueryOtherUsers = [UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN].includes(user.role);
+    const canQueryOtherUsers = [UserRole.MANAGER, UserRole.ORG_ADMIN].includes(user.role);
     const requestedUserId = query.userId?.trim();
     const targetUserId = canQueryOtherUsers ? (requestedUserId || user.userId) : user.userId;
     const payload: Record<string, unknown> = {

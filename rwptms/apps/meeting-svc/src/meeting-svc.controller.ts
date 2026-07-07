@@ -1,12 +1,20 @@
 import { Controller } from '@nestjs/common';
-import { MessagePattern, Payload } from '@nestjs/microservices';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
+import { Meeting, MeetingParticipant } from './entities';
 import { MeetingService } from './services/meeting.service';
 import type { CreateMeetingInput, UpdateMeetingInput } from './services/meeting.service';
 
 @Controller()
 export class MeetingSvcController {
-  constructor(private readonly meetingService: MeetingService) {}
+  constructor(
+    private readonly meetingService: MeetingService,
+    @InjectRepository(Meeting) private readonly meetingRepo: Repository<Meeting>,
+    @InjectRepository(MeetingParticipant)
+    private readonly participantRepo: Repository<MeetingParticipant>,
+  ) {}
 
   @MessagePattern(NATS_PATTERNS.MEETING.CREATE)
   create(
@@ -45,6 +53,28 @@ export class MeetingSvcController {
     },
   ) {
     return this.meetingService.update(
+      p.meetingId,
+      p.userId,
+      p.orgId,
+      p.patch,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.UPDATE_LINKS)
+  updateLinks(
+    @Payload()
+    p: {
+      userId: string;
+      orgId: string;
+      meetingId: string;
+      patch: {
+        linkedTaskIds?: string[];
+        recordingUrl?: string | null;
+        recordingDurationSec?: number | null;
+      };
+    },
+  ) {
+    return this.meetingService.updateLinks(
       p.meetingId,
       p.userId,
       p.orgId,
@@ -151,5 +181,42 @@ export class MeetingSvcController {
       email: p.email,
       passcode: p.passcode,
     });
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const meetings = await this.meetingRepo.find({ where: { organizationId: orgId } });
+    const meetingIds = meetings.map((m) => m.id);
+    const participants = meetingIds.length
+      ? await this.participantRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    return { meetings, participants, exportedAt: new Date().toISOString() };
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const meetingIds = (
+      await this.meetingRepo.find({ where: { organizationId: orgId }, select: ['id'] })
+    ).map((m) => m.id);
+    if (meetingIds.length > 0) {
+      await this.participantRepo.delete({ meetingId: In(meetingIds) });
+    }
+    const result = await this.meetingRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      meetingsRemoved: result.affected ?? 0,
+    };
   }
 }

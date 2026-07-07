@@ -1,7 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { ClientProxyFactory, Transport } from '@nestjs/microservices';
-import { getRequiredConfig } from '@rwptms/shared';
+import { ClientProxy, ClientProxyFactory, Transport } from '@nestjs/microservices';
+import {
+  CircuitBreakerRegistry,
+  getDefaultNatsRpcTimeoutMs,
+  getRequiredConfig,
+  wrapResilientNatsClient,
+} from '@rwptms/shared';
 
 const NATS_SERVICES = [
   'AUTH_SERVICE',
@@ -17,15 +22,28 @@ const NATS_SERVICES = [
   'COMM_SERVICE',
   'NOTION_SERVICE',
   'MEETING_SERVICE',
+  'BILLING_SERVICE',
+  'PLATFORM_SERVICE',
+  'SUPPORT_SERVICE',
+  'COMPLIANCE_SERVICE',
 ] as const;
+
+export const NATS_CIRCUIT_BREAKER_REGISTRY = 'NATS_CIRCUIT_BREAKER_REGISTRY';
 
 @Module({
   imports: [ConfigModule],
   providers: [
+    {
+      provide: NATS_CIRCUIT_BREAKER_REGISTRY,
+      useValue: new CircuitBreakerRegistry(),
+    },
     ...NATS_SERVICES.map((token) => ({
       provide: token,
-      useFactory: (config: ConfigService) => {
-        return ClientProxyFactory.create({
+      useFactory: (
+        config: ConfigService,
+        registry: CircuitBreakerRegistry,
+      ): ClientProxy => {
+        const inner = ClientProxyFactory.create({
           transport: Transport.NATS,
           options: {
             servers: [
@@ -36,10 +54,17 @@ const NATS_SERVICES = [
             ],
           },
         });
+        return wrapResilientNatsClient(inner, {
+          serviceKey: token,
+          timeoutMs: getDefaultNatsRpcTimeoutMs(
+            config.get<string>('NATS_RPC_TIMEOUT_MS'),
+          ),
+          registry,
+        });
       },
-      inject: [ConfigService],
+      inject: [ConfigService, NATS_CIRCUIT_BREAKER_REGISTRY],
     })),
   ],
-  exports: [...NATS_SERVICES],
+  exports: [...NATS_SERVICES, NATS_CIRCUIT_BREAKER_REGISTRY],
 })
 export class NatsClientsModule {}

@@ -12,7 +12,6 @@ import {
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
@@ -22,7 +21,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
@@ -31,16 +30,18 @@ import {
   CommSuccessResponseDto,
 } from './dto/responses.dto';
 import { SubmitVoiceDiagnosticDto } from './dto/voice-diagnostic.dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Communication — Voice')
 @ApiBearerAuth('access-token')
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.COLLAB_VOICE)
 export class VoiceController {
   constructor(
     @Inject('COMM_SERVICE') private readonly commClient: ClientProxy,

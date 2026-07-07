@@ -11,8 +11,12 @@ import {
   KpiAlert,
   ReportExport,
   ProductivityTarget,
+  StandupSummary,
+  SavedView,
+  DashboardWidget,
 } from './entities';
 import { ReportSvcController } from './report-svc.controller';
+import { ReportViewsController } from './report-views.controller';
 import { ReportSvcService } from './report-svc.service';
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
@@ -40,6 +44,9 @@ import { ProjectReportsService } from './services/project-reports.service';
           KpiAlert,
           ReportExport,
           ProductivityTarget,
+          StandupSummary,
+          SavedView,
+          DashboardWidget,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -53,9 +60,12 @@ import { ProjectReportsService } from './services/project-reports.service';
       KpiAlert,
       ReportExport,
       ProductivityTarget,
+      StandupSummary,
+      SavedView,
+      DashboardWidget,
     ]),
   ],
-  controllers: [ReportSvcController],
+  controllers: [ReportSvcController, ReportViewsController],
   providers: [
     ReportSvcService,
     ReportGeneratorService,

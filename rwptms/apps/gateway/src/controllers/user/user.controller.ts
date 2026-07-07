@@ -37,7 +37,7 @@ import { RpcException } from '@nestjs/microservices';
 import type { Response } from 'express';
 import sharp from 'sharp';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, RequiresSeat, EntitlementGuard, AuditAction } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -72,6 +72,7 @@ import {
 } from './dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { AvatarStorageService } from './avatar-storage.service';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47];
 const JPEG_SIG = [0xff, 0xd8, 0xff];
@@ -549,7 +550,8 @@ export class UserController {
   }
 
   @Post('users/invite')
-  @UseGuards(RolesGuard)
+  @UseGuards(RolesGuard, EntitlementGuard)
+  @RequiresSeat()
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({
     summary: 'Invite a user to the organization',
@@ -558,7 +560,8 @@ export class UserController {
   })
   @ApiOkResponse({ type: InviteUserResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorResponseDto })
-  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  @ApiEntitlementForbiddenResponse()
+  @AuditAction('user.invited', 'user')
   async inviteUser(
     @CurrentUser() user: IAuthUser,
     @Body() dto: InviteUserDto,
@@ -575,7 +578,8 @@ export class UserController {
   }
 
   @Post('users/invite-bulk')
-  @UseGuards(RolesGuard)
+  @UseGuards(RolesGuard, EntitlementGuard)
+  @RequiresSeat()
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({
     summary: 'Bulk invite users',
@@ -584,7 +588,7 @@ export class UserController {
   })
   @ApiOkResponse({ type: InviteBulkResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorResponseDto })
-  @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  @ApiEntitlementForbiddenResponse()
   async inviteBulk(
     @CurrentUser() user: IAuthUser,
     @Body() dto: InviteBulkDto,
@@ -840,6 +844,7 @@ export class UserController {
   })
   @ApiBadRequestResponse({ type: ApiErrorResponseDto })
   @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  @AuditAction('user.role_changed', 'user')
   async updateUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -870,6 +875,7 @@ export class UserController {
     type: UserResponseDto,
   })
   @ApiForbiddenResponse({ type: ApiErrorResponseDto })
+  @AuditAction('user.deactivated', 'user')
   async deactivateUser(
     @CurrentUser() user: IAuthUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,

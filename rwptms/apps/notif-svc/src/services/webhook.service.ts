@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Queue } from 'bullmq';
 import * as crypto from 'crypto';
+import { RpcException } from '@nestjs/microservices';
 import { Webhook, WebhookDelivery } from '../entities';
 import { CryptoService } from './crypto.service';
 
@@ -75,7 +76,7 @@ export class WebhookService {
     const webhook = await this.webhookRepo.findOne({
       where: { id, organizationId },
     });
-    if (!webhook) throw new Error('Webhook not found');
+    if (!webhook) throw new RpcException({ code: 'NOT_FOUND', message: 'Webhook not found' });
     if (data.name != null) webhook.name = data.name;
     if (data.url != null) webhook.url = data.url;
     if (data.secret != null) webhook.secret = this.crypto.encrypt(data.secret);

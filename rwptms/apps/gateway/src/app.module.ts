@@ -1,4 +1,6 @@
-import { Module, Scope } from '@nestjs/common';
+import { Module, NestModule, MiddlewareConsumer, Scope } from '@nestjs/common';
+import { TenantResolverMiddleware } from './common/middleware/tenant-resolver.middleware';
+import { OrgRateLimitMiddleware } from './common/middleware/org-rate-limit.middleware';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
@@ -7,12 +9,9 @@ import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { CacheModule } from '@nestjs/cache-manager';
 import { GatewayModule } from './gateway.module';
 import { GlobalExceptionFilter } from '@rwptms/shared';
-import {
-  RequestIdInterceptor,
-  TimeoutInterceptor,
-  AuditInterceptor,
-} from '@rwptms/shared';
+import { RequestIdInterceptor, TimeoutInterceptor } from '@rwptms/shared';
 import { JwtStrategy } from './auth/jwt.strategy';
+import { PlatformJwtStrategy } from './auth/platform-jwt.strategy';
 import { MultipartSkipValidationInterceptor } from './common/interceptors/multipart-skip-validation.interceptor';
 import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-validation.pipe';
 
@@ -38,7 +37,9 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
     GatewayModule,
   ],
   providers: [
+    OrgRateLimitMiddleware,
     JwtStrategy,
+    PlatformJwtStrategy,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     {
@@ -48,8 +49,13 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
     },
     { provide: APP_INTERCEPTOR, useClass: MultipartSkipValidationInterceptor },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
-    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TimeoutInterceptor },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(TenantResolverMiddleware, OrgRateLimitMiddleware)
+      .forRoutes('*');
+  }
+}

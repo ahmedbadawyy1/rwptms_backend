@@ -62,6 +62,29 @@ export class ApiErrorDetailDto {
   request_id?: string;
 }
 
+/** Returned when `@RequiresFeature()` blocks access (HTTP 403). */
+export class EntitlementErrorDetailDto extends ApiErrorDetailDto {
+  @ApiPropertyOptional({
+    example: 'monitor.agent',
+    description: 'Feature key that was required but not enabled.',
+  })
+  feature?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://portal.taskio.digital/billing/upgrade',
+    description: 'Link for the client to show an upgrade CTA.',
+  })
+  upgradeUrl?: string;
+}
+
+export class EntitlementErrorEnvelopeDto {
+  @ApiProperty({ example: false })
+  success!: false;
+
+  @ApiProperty({ type: EntitlementErrorDetailDto })
+  error!: EntitlementErrorDetailDto;
+}
+
 export class ApiErrorEnvelopeDto {
   @ApiProperty({ example: false })
   success!: false;

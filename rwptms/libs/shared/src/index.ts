@@ -1,4 +1,5 @@
 export * from './shared.module';
+export * from './entitlements';
 export * from './utils/calendar-day';
 export * from './utils/rpc-client-error';
 export * from './utils/livekit';
@@ -9,9 +10,12 @@ export * from './decorators';
 export * from './dto';
 export * from './events';
 export * from './guards';
+export { PlatformRolesGuard } from './guards/platform-roles.guard';
 export * from './filters';
 export * from './interceptors';
 export * from './config/env';
 export * from './config/s3';
 export * from './project/project-capabilities';
 export * from './project/workflow-config';
+export * from './compliance/gdpr-org';
+export * from './nats';

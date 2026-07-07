@@ -502,4 +502,82 @@ describe('TimeSvcController', () => {
       }),
     ).rejects.toBeInstanceOf(RpcException);
   });
+
+  it('getActiveSessionsBulk returns one map entry per user', async () => {
+    const qb = {
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        {
+          id: 'sess-1',
+          userId: 'user-1',
+          organizationId: 'org-1',
+          status: 'active',
+          checkedInAt: new Date('2026-07-02T09:00:00.000Z'),
+          date: '2026-07-02',
+        },
+      ]),
+    };
+    mockRepo.createQueryBuilder.mockReturnValueOnce(qb);
+
+    const result = await controller.getActiveSessionsBulk({
+      orgId: 'org-1',
+      userIds: ['user-1', 'user-2'],
+      timezone: 'UTC',
+      date: '2026-07-02',
+    });
+
+    expect(result.sessions['user-1']).toMatchObject({ id: 'sess-1' });
+    expect(result.sessions['user-2']).toBeNull();
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      's.organizationId = :orgId',
+      expect.objectContaining({ orgId: 'org-1' }),
+    );
+  });
+
+  it('summaryTodayBulk returns summaries keyed by user id', async () => {
+    jest.spyOn(controller as never, 'buildComplianceSummary').mockResolvedValue({
+      date: '2026-07-02',
+      timezone: 'UTC',
+      shift: null,
+      leave: null,
+      holiday: null,
+      locationPolicy: null,
+      workModePolicy: null,
+      sessionCount: 1,
+      completedSessionCount: 1,
+      totalSecs: 3600,
+      activeSecs: 3000,
+      idleSecs: 600,
+      effectiveWorkSecs: 3600,
+      effectiveActiveSecs: 3000,
+      effectiveIdleSecs: 600,
+      expectedShiftSecs: 28800,
+      overtimeSecs: 0,
+      idleOvertimeSecs: 0,
+      netOvertimeSecs: 0,
+      isLate: false,
+      leftEarly: false,
+      attendanceStatus: 'present',
+      productivityPct: 83,
+      policyAdjustedProductivityPct: 83,
+      firstCheckIn: new Date(),
+      lastCheckOut: new Date(),
+      confidenceHints: {
+        missingActivityData: false,
+        incompleteSessionData: false,
+        hadOfflineConflict: false,
+      },
+    });
+
+    const result = await controller.summaryTodayBulk({
+      orgId: 'org-1',
+      userIds: ['user-1', 'user-2'],
+      timezone: 'UTC',
+    });
+
+    expect(result.summaries['user-1'].totalSecs).toBe(3600);
+    expect(result.summaries['user-2'].totalSecs).toBe(3600);
+  });
 });

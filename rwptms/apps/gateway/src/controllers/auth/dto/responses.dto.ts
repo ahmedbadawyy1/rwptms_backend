@@ -41,6 +41,25 @@ export class RegisterSuccessDataDto {
   status!: string;
 
   @ApiPropertyOptional({
+    example: 'b8a2a1d4-2c7c-4b0d-9a63-58c4d1b9ce5a',
+    description: 'Newly created organization id. Present when orgName was supplied.',
+  })
+  orgId?: string;
+
+  @ApiPropertyOptional({
+    example: 'acme-inc',
+    description: 'URL-safe org slug, derived from orgName. Use for subdomain routing.',
+  })
+  slug?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://acme-inc.taskio.digital',
+    description:
+      'Full workspace URL for the new org. Frontend should redirect here after registration.',
+  })
+  workspaceUrl?: string;
+
+  @ApiPropertyOptional({
     description:
       'When org creation succeeds, registration immediately returns tokens for the new session.',
   })

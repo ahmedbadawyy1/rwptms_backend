@@ -8,6 +8,7 @@ import {
   NATS_PATTERNS,
   getCalendarDayUtcBounds,
   todayIsoDateInTimezone,
+  assertNatsInternalCaller,
 } from '@rwptms/shared';
 import { ActivityLog, AppClassification, AgentInstallation } from './entities';
 import type { ActivityType, AppCategory } from './entities/activity-log.entity';
@@ -667,5 +668,32 @@ export class AgentSvcController {
     if (s.includes('mac') || s.includes('darwin')) return 'macos';
     if (s.includes('linux')) return 'linux';
     return 'linux';
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    const orgId = assertOrgId(payload.orgId);
+    const [installations, activityLogs, classifications] = await Promise.all([
+      this.installationRepo.find({ where: { organizationId: orgId } }),
+      this.activityRepo.find({ where: { organizationId: orgId }, take: 5000 }),
+      this.classificationRepo.find({ where: { organizationId: orgId } }),
+    ]);
+    return {
+      installations,
+      activityLogs,
+      classifications,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    const orgId = assertOrgId(payload.orgId);
+    await this.activityRepo.delete({ organizationId: orgId });
+    await this.installationRepo.delete({ organizationId: orgId });
+    await this.classificationRepo.delete({ organizationId: orgId });
+    return { deleted: true, orgId, mode: 'hard_delete' };
   }
 }

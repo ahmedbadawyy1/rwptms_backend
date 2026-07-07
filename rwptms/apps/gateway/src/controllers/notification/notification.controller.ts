@@ -15,7 +15,6 @@ import {
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
@@ -25,9 +24,11 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey, AllowsApiKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { WorkspaceOrApiKeyGuard } from '../../auth/workspace-or-api-key.guard';
+import { OAuthScopeGuard } from '../../auth/oauth-scope.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import { PaginationDto } from '@rwptms/shared';
 import type { IPaginationMeta } from '@rwptms/shared';
@@ -36,14 +37,15 @@ import {
   NotificationPaginatedResponseDto,
   NotificationSuccessResponseDto,
 } from './dto/responses.dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Notifications')
 @ApiBearerAuth('access-token')
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'notifications', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class NotificationController {
@@ -182,6 +184,9 @@ export class NotificationController {
   }
 
   @Get('webhooks')
+  @UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+  @AllowsApiKey('webhooks:manage')
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'List webhooks' })
   @ApiResponse({ status: 200, description: 'Webhooks', type: NotificationCollectionResponseDto })
   async listWebhooks(
@@ -198,6 +203,9 @@ export class NotificationController {
   }
 
   @Post('webhooks')
+  @UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+  @AllowsApiKey('webhooks:manage')
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'Create webhook' })
   @ApiResponse({ status: 201, description: 'Created', type: NotificationSuccessResponseDto })
   async createWebhook(
@@ -230,6 +238,9 @@ export class NotificationController {
   }
 
   @Patch('webhooks/:id')
+  @UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+  @AllowsApiKey('webhooks:manage')
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'Update webhook' })
   @ApiResponse({ status: 200, description: 'Updated', type: NotificationSuccessResponseDto })
   async updateWebhook(
@@ -262,6 +273,9 @@ export class NotificationController {
   }
 
   @Post('webhooks/:id/test')
+  @UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+  @AllowsApiKey('webhooks:manage')
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'Send test webhook' })
   @ApiResponse({ status: 200, description: 'Test sent', type: NotificationSuccessResponseDto })
   async testWebhook(
@@ -280,6 +294,9 @@ export class NotificationController {
   }
 
   @Delete('webhooks/:id')
+  @UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+  @AllowsApiKey('webhooks:manage')
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'Delete webhook' })
   @ApiResponse({ status: 200, description: 'Deleted', type: NotificationSuccessResponseDto })
   async deleteWebhook(
@@ -298,6 +315,8 @@ export class NotificationController {
   }
 
   @Get('webhooks/:id/deliveries')
+  @UseGuards(EntitlementGuard)
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'List webhook deliveries' })
   @ApiResponse({ status: 200, description: 'Deliveries', type: NotificationCollectionResponseDto })
   async listDeliveries(
@@ -318,6 +337,8 @@ export class NotificationController {
   }
 
   @Post('deliveries/:id/retry')
+  @UseGuards(EntitlementGuard)
+  @RequiresFeature(FeatureKey.INTEGRATIONS_WEBHOOKS)
   @ApiOperation({ summary: 'Retry webhook delivery' })
   @ApiResponse({ status: 200, description: 'Retry queued', type: NotificationSuccessResponseDto })
   async retryDelivery(

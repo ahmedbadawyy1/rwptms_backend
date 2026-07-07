@@ -151,6 +151,42 @@
       "compilerOptions": {
         "tsConfigPath": "apps/meeting-svc/tsconfig.app.json"
       }
+    },
+    "billing-svc": {
+      "type": "application",
+      "root": "apps/billing-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/billing-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/billing-svc/tsconfig.app.json"
+      }
+    },
+    "platform-svc": {
+      "type": "application",
+      "root": "apps/platform-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/platform-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/platform-svc/tsconfig.app.json"
+      }
+    },
+    "support-svc": {
+      "type": "application",
+      "root": "apps/support-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/support-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/support-svc/tsconfig.app.json"
+      }
+    },
+    "compliance-svc": {
+      "type": "application",
+      "root": "apps/compliance-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/compliance-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/compliance-svc/tsconfig.app.json"
+      }
     }
   }
 }

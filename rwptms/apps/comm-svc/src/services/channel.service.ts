@@ -220,8 +220,17 @@ export class ChannelService {
   async getChannel(
     id: string,
     userId: string,
+    orgId: string,
   ): Promise<Channel & { members: ChannelMember[]; peerUserId?: string | null }> {
-    const channel = await this.channelRepo.findOne({ where: { id } });
+    if (!orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'organizationId is required',
+      });
+    }
+    const channel = await this.channelRepo.findOne({
+      where: { id, organizationId: orgId },
+    });
     if (!channel) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Channel not found' });
     }

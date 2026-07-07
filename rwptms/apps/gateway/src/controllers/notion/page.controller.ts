@@ -16,7 +16,6 @@ import {
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiParam,
@@ -28,10 +27,11 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 import { NotionOrgResolver } from './notion-org.resolver';
 import {
@@ -55,12 +55,13 @@ import {
   NotionKanbanResponseDto,
   NotionActionResponseDto,
 )
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'notion/pages', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.WORKSPACE_NOTION)
 export class NotionPageController {
   constructor(
     @Inject('NOTION_SERVICE') private readonly notionClient: ClientProxy,

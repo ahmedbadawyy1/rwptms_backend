@@ -57,6 +57,9 @@ export class Screenshot {
   @Column({ name: 'captured_at', type: 'timestamptz' })
   capturedAt!: Date;
 
+  @Column({ name: 'window_title', type: 'varchar', length: 500, nullable: true })
+  windowTitle!: string | null;
+
   @Column({ name: 'uploaded_at', type: 'timestamptz', nullable: true })
   uploadedAt!: Date | null;
 

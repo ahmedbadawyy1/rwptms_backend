@@ -23,7 +23,7 @@ export type IssueWorkflowStatus =
   | 'cancelled'
   | 'backlog';
 
-export const WORKLOG_SOURCES = ['manual', 'agent_suggested'] as const;
+export const WORKLOG_SOURCES = ['manual', 'agent_suggested', 'timer'] as const;
 export type WorklogSource = (typeof WORKLOG_SOURCES)[number];
 
 /** JP-100 — Jira-style link types; `is_required_by` normalizes to `requires` with swapped ends. */

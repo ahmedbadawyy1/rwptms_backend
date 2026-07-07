@@ -1,6 +1,8 @@
 import { Controller, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
+import { EventPattern, MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
@@ -9,6 +11,9 @@ import {
   getRequiredConfig,
   joinUrl,
   NATS_PATTERNS,
+  WebhookEvent,
+  WebhookEventLegacyMap,
+  assertNatsInternalCaller,
 } from '@rwptms/shared';
 import { NotificationService } from './services/notification.service';
 import {
@@ -20,6 +25,7 @@ import {
   fairnessConfidenceNote,
 } from './services/email.service';
 import { WebhookService } from './services/webhook.service';
+import { Notification, Webhook, WebhookDelivery } from './entities';
 import type { NotificationType } from './entities/notification.entity';
 
 @Controller()
@@ -35,7 +41,31 @@ export class NotifSvcController {
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
+    @InjectRepository(Notification) private readonly notificationRepo: Repository<Notification>,
+    @InjectRepository(Webhook) private readonly webhookRepo: Repository<Webhook>,
+    @InjectRepository(WebhookDelivery) private readonly deliveryRepo: Repository<WebhookDelivery>,
   ) {}
+
+  private async fanOutWebhooks(
+    orgId: string,
+    canonicalEvent: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const legacyEvent = Object.entries(WebhookEventLegacyMap).find(
+      ([, v]) => v === canonicalEvent,
+    )?.[0];
+    const webhooks = await this.webhookService.listByOrg(orgId);
+    for (const w of webhooks) {
+      const subscribed =
+        w.events?.includes(canonicalEvent) ||
+        (legacyEvent != null && w.events?.includes(legacyEvent));
+      if (!subscribed) continue;
+      await this.webhookService.deliverWebhook(w.id, canonicalEvent, payload);
+      if (legacyEvent && legacyEvent !== canonicalEvent) {
+        await this.webhookService.deliverWebhook(w.id, legacyEvent, payload);
+      }
+    }
+  }
 
   private getPublicAppUrl(): string {
     return (
@@ -508,6 +538,18 @@ export class NotifSvcController {
         reviewedAt: payload.reviewedAt ?? null,
       },
     });
+    if (approved) {
+      await this.fanOutWebhooks(payload.orgId, WebhookEvent.LEAVE_APPROVED, {
+        leaveRequestId: payload.leaveRequestId,
+        userId: payload.userId,
+        orgId: payload.orgId,
+        type: payload.type ?? null,
+        startDate: payload.startDate ?? null,
+        endDate: payload.endDate ?? null,
+        reviewedBy: payload.reviewedBy,
+        reviewedAt: payload.reviewedAt ?? null,
+      });
+    }
   }
 
   @EventPattern('leave.request_deleted')
@@ -743,16 +785,7 @@ export class NotifSvcController {
       }
     }
     if (payload.orgId) {
-      const webhooks = await this.webhookService.listByOrg(payload.orgId);
-      for (const w of webhooks) {
-        if (w.events?.includes('task_created')) {
-          await this.webhookService.deliverWebhook(
-            w.id,
-            'task_created',
-            payload,
-          );
-        }
-      }
+      await this.fanOutWebhooks(payload.orgId, WebhookEvent.TASK_CREATED, payload);
     }
   }
 
@@ -832,15 +865,10 @@ export class NotifSvcController {
         );
       }
     }
-    const webhooks = await this.webhookService.listByOrg(payload.orgId);
-    for (const w of webhooks) {
-      if (w.events?.includes('task_updated')) {
-        await this.webhookService.deliverWebhook(w.id, 'task_updated', {
-          ...payload,
-          event: 'task_assigned',
-        });
-      }
-    }
+    await this.fanOutWebhooks(payload.orgId, WebhookEvent.TASK_UPDATED, {
+      ...payload,
+      event: 'task_assigned',
+    });
   }
 
   private async buildTaskEmailContext(
@@ -944,17 +972,48 @@ export class NotifSvcController {
     },
   ) {
     if (payload.orgId) {
-      const webhooks = await this.webhookService.listByOrg(payload.orgId);
-      for (const w of webhooks) {
-        if (w.events?.includes('task_updated')) {
-          await this.webhookService.deliverWebhook(
-            w.id,
-            'task_updated',
-            payload,
-          );
-        }
-      }
+      await this.fanOutWebhooks(payload.orgId, WebhookEvent.TASK_UPDATED, payload);
     }
+  }
+
+  @EventPattern('employee.checked_out')
+  async onEmployeeCheckedOut(
+    @Payload()
+    payload: {
+      orgId?: string;
+      userId?: string;
+      sessionId?: string;
+      checkedOutAt?: string;
+      [k: string]: unknown;
+    },
+  ) {
+    if (!payload.orgId) return;
+    await this.fanOutWebhooks(
+      payload.orgId,
+      WebhookEvent.SESSION_CHECKED_OUT,
+      payload as Record<string, unknown>,
+    );
+  }
+
+  @EventPattern('meeting.ended')
+  async onMeetingEnded(
+    @Payload()
+    payload: {
+      orgId?: string;
+      meetingId?: string;
+      title?: string;
+      hostUserId?: string;
+      endedAt?: string;
+      startsAt?: string;
+      [k: string]: unknown;
+    },
+  ) {
+    if (!payload.orgId) return;
+    await this.fanOutWebhooks(
+      payload.orgId,
+      WebhookEvent.MEETING_ENDED,
+      payload as Record<string, unknown>,
+    );
   }
 
   @EventPattern('task.comment_added')
@@ -2146,5 +2205,75 @@ export class NotifSvcController {
   ) {
     await this.webhookService.retryDelivery(payload.deliveryId, payload.orgId);
     return { ok: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.SEND_GDPR_EXPORT_READY)
+  async sendGdprExportReady(
+    @Payload()
+    payload: {
+      email: string;
+      downloadUrl: string;
+      expiresInMinutes?: number;
+    },
+  ) {
+    const email = payload.email?.trim();
+    if (!email || !payload.downloadUrl?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'email and downloadUrl are required',
+      });
+    }
+    await this.emailService.sendGdprExportReadyEmail(
+      email,
+      payload.downloadUrl,
+      payload.expiresInMinutes ?? 60,
+    );
+    return { sent: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const [notifications, webhooks] = await Promise.all([
+      this.notificationRepo.find({ where: { organizationId: orgId }, take: 5000 }),
+      this.webhookRepo.find({ where: { organizationId: orgId } }),
+    ]);
+    const webhookIds = webhooks.map((w) => w.id);
+    const deliveries = webhookIds.length
+      ? await this.deliveryRepo.find({ where: { webhookId: In(webhookIds) }, take: 2000 })
+      : [];
+    return {
+      notifications,
+      webhooks,
+      deliveries,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTIF.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const webhookIds = (
+      await this.webhookRepo.find({ where: { organizationId: orgId }, select: ['id'] })
+    ).map((w) => w.id);
+    if (webhookIds.length > 0) {
+      await this.deliveryRepo.delete({ webhookId: In(webhookIds) });
+    }
+    await this.webhookRepo.delete({ organizationId: orgId });
+    const result = await this.notificationRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      notificationsRemoved: result.affected ?? 0,
+    };
   }
 }

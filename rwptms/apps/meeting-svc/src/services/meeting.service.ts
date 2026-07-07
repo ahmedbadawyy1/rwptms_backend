@@ -35,6 +35,9 @@ export interface CreateMeetingInput {
   participantUserIds?: string[];
   externalEmails?: string[];
   settings?: MeetingSettings;
+  linkedTaskIds?: string[];
+  recordingUrl?: string | null;
+  recordingDurationSec?: number | null;
 }
 
 export interface UpdateMeetingInput {
@@ -46,6 +49,9 @@ export interface UpdateMeetingInput {
   passcodeEnabled?: boolean;
   reminderEmail15MinBefore?: boolean;
   settings?: MeetingSettings;
+  linkedTaskIds?: string[];
+  recordingUrl?: string | null;
+  recordingDurationSec?: number | null;
 }
 
 export interface MeetingEventContext {
@@ -68,6 +74,7 @@ export class MeetingService {
     private readonly participantRepo: Repository<MeetingParticipant>,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -269,6 +276,9 @@ export class MeetingService {
       passcodeEnabled: meeting.passcodeEnabled,
       reminderEmail15MinBefore: meeting.reminderEmailEnabled,
       settings: meeting.settings,
+      linkedTaskIds: meeting.linkedTaskIds ?? [],
+      recordingUrl: meeting.recordingUrl ?? null,
+      recordingDurationSec: meeting.recordingDurationSec ?? null,
       createdAt: meeting.createdAt.toISOString(),
       updatedAt: meeting.updatedAt.toISOString(),
       cancelledAt: meeting.cancelledAt?.toISOString() ?? null,
@@ -301,6 +311,28 @@ export class MeetingService {
     orgId: string,
     input: CreateMeetingInput,
   ): Promise<Record<string, unknown>> {
+    const startsAt = new Date(input.startsAt);
+    const endsAt = new Date(input.endsAt);
+    const estimatedHours = Math.max(0, (endsAt.getTime() - startsAt.getTime()) / 3_600_000);
+
+    try {
+      const quota = await firstValueFrom(
+        this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_QUOTA, {
+          orgId,
+          metric: 'collab.meetings.hours',
+          delta: estimatedHours,
+        }),
+      );
+      if (quota?.allowed === false) {
+        throw new RpcException({
+          code: quota.code ?? 'FEATURE_LIMIT_REACHED',
+          message: 'Meeting hours quota exceeded for your plan',
+        });
+      }
+    } catch (err) {
+      if (err instanceof RpcException) throw err;
+    }
+
     const passcodeEnabled = input.passcodeEnabled ?? true;
     const plainPasscode = passcodeEnabled ? generatePasscode() : null;
     const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
@@ -326,6 +358,13 @@ export class MeetingService {
           maxParticipants:
             input.settings?.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
         },
+        linkedTaskIds:
+          input.linkedTaskIds?.filter((id) => id && id.trim().length > 0) ?? [],
+        recordingUrl: input.recordingUrl?.trim() ?? null,
+        recordingDurationSec:
+          input.recordingDurationSec != null
+            ? Math.max(0, Math.floor(input.recordingDurationSec))
+            : null,
       }),
     );
 
@@ -445,6 +484,20 @@ export class MeetingService {
     if (input.settings !== undefined) {
       meeting.settings = { ...meeting.settings, ...input.settings };
     }
+    if (input.linkedTaskIds !== undefined) {
+      meeting.linkedTaskIds = input.linkedTaskIds.filter(
+        (id) => typeof id === 'string' && id.trim().length > 0,
+      );
+    }
+    if (input.recordingUrl !== undefined) {
+      meeting.recordingUrl = input.recordingUrl?.trim() || null;
+    }
+    if (input.recordingDurationSec !== undefined) {
+      meeting.recordingDurationSec =
+        input.recordingDurationSec != null
+          ? Math.max(0, Math.floor(input.recordingDurationSec))
+          : null;
+    }
     if (startsAtChanged) {
       meeting.reminderEmailSentAt = null;
     }
@@ -476,6 +529,47 @@ export class MeetingService {
 
     const full = await this.getMeetingOrThrow(meetingId, orgId);
     return this.serializeMeeting(full, newPasscode);
+  }
+
+  async updateLinks(
+    meetingId: string,
+    userId: string,
+    orgId: string,
+    input: {
+      linkedTaskIds?: string[];
+      recordingUrl?: string | null;
+      recordingDurationSec?: number | null;
+    },
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    const isParticipant = (meeting.participants ?? []).some(
+      (p) => p.userId === userId,
+    );
+    if (!isParticipant && meeting.hostUserId !== userId) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'You are not a participant of this meeting',
+      });
+    }
+
+    if (input.linkedTaskIds !== undefined) {
+      meeting.linkedTaskIds = input.linkedTaskIds.filter(
+        (id) => typeof id === 'string' && id.trim().length > 0,
+      );
+    }
+    if (input.recordingUrl !== undefined) {
+      meeting.recordingUrl = input.recordingUrl?.trim() || null;
+    }
+    if (input.recordingDurationSec !== undefined) {
+      meeting.recordingDurationSec =
+        input.recordingDurationSec != null
+          ? Math.max(0, Math.floor(input.recordingDurationSec))
+          : null;
+    }
+
+    await this.meetingRepo.save(meeting);
+    const full = await this.getMeetingOrThrow(meetingId, orgId);
+    return this.serializeMeeting(full);
   }
 
   async cancel(
@@ -746,6 +840,30 @@ export class MeetingService {
     meeting.endedAt = new Date();
     await this.meetingRepo.save(meeting);
     await deleteLivekitRoom(this.livekit, meeting.livekitRoom);
+
+    const durationHours = Math.max(
+      0,
+      (meeting.endedAt.getTime() - meeting.startsAt.getTime()) / 3_600_000,
+    );
+    if (durationHours > 0) {
+      firstValueFrom(
+        this.billingClient.send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
+          orgId,
+          metric: 'collab.meetings.hours',
+          delta: durationHours,
+        }),
+      ).catch(() => undefined);
+    }
+
+    this.eventClient.emit('meeting.ended', {
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      title: meeting.title,
+      hostUserId: userId,
+      endedAt: meeting.endedAt.toISOString(),
+      startsAt: meeting.startsAt.toISOString(),
+    });
+
     return { success: true };
   }
 

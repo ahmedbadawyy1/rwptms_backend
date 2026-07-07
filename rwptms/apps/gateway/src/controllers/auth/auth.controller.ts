@@ -4,11 +4,14 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
   Logger,
   Param,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -29,7 +32,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { RpcException } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey, AuditAction } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { wrapResponse } from '../../common/helpers/response.helper';
 import {
@@ -50,8 +53,11 @@ import {
   TokenPairResponseDto,
   RevokeOtherSessionsDto,
   RevokeOtherSessionsResultDto,
+  LoginSelectOrgDto,
+  SwitchOrgDto,
 } from './dto';
 import { CommCollectionResponseDto } from '../comm/dto/responses.dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 
 @ApiTags('Auth')
 @Controller({ path: 'auth', version: '1' })
@@ -129,6 +135,24 @@ export class AuthController {
     };
   }
 
+  private normalizeAuthTokens(data: unknown): unknown {
+    if (!data || typeof data !== 'object') return data;
+    const body = data as Record<string, unknown>;
+    if ('accessToken' in body || 'refreshToken' in body) {
+      const { accessToken, refreshToken, ...rest } = body as {
+        accessToken?: string;
+        refreshToken?: string;
+        [k: string]: unknown;
+      };
+      return {
+        ...rest,
+        ...(accessToken && { access_token: accessToken }),
+        ...(refreshToken && { refresh_token: refreshToken }),
+      };
+    }
+    return body;
+  }
+
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
   @ApiOperation({
@@ -190,6 +214,24 @@ export class AuthController {
           example: {
             success: true,
             data: {
+              status: 'org_selection_required',
+              login_session: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.login_session',
+              memberships: [
+                {
+                  orgId: '550e8400-e29b-41d4-a716-446655440001',
+                  orgName: 'Acme Inc',
+                  slug: 'acme-inc',
+                  role: 'org_admin',
+                  workspaceUrl: 'https://acme-inc.taskio.digital',
+                },
+              ],
+            },
+          },
+        },
+        {
+          example: {
+            success: true,
+            data: {
               status: 'mfa_required',
               mfa_token:
                 'mfa_eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature',
@@ -211,34 +253,117 @@ export class AuthController {
     description: 'Too many login attempts.',
     type: ApiErrorResponseDto,
   })
-  async login(@Body() dto: LoginDto) {
+  @AuditAction('auth.login', 'auth')
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: { workspaceSlug?: string | null; ip?: string; headers?: Record<string, string | string[]>; requestId?: string },
+  ) {
     try {
+      const workspaceSlug =
+        dto.workspaceSlug?.trim() ||
+        req.workspaceSlug?.trim() ||
+        undefined;
       const data = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.LOGIN, dto),
+        this.authClient.send(NATS_PATTERNS.AUTH.LOGIN, {
+          email: dto.email,
+          password: dto.password,
+          orgId: dto.orgId,
+          workspaceSlug,
+          device_info: dto.device_info,
+          ipAddress: req.ip,
+          userAgent: req.headers?.['user-agent'],
+        }),
       );
       const normalized =
         data && typeof data === 'object'
-          ? (() => {
-              const body = data as Record<string, unknown>;
-              // Preserve MFA flow shape; only normalize token field names when tokens are present
-              if ('accessToken' in body || 'refreshToken' in body) {
-                const { accessToken, refreshToken, ...rest } = body as {
-                  accessToken?: string;
-                  refreshToken?: string;
-                  [k: string]: unknown;
-                };
-                return {
-                  ...rest,
-                  ...(accessToken && { access_token: accessToken }),
-                  ...(refreshToken && { refresh_token: refreshToken }),
-                };
-              }
-              return body;
-            })()
+          ? this.normalizeAuthTokens(data)
           : data;
       return wrapResponse(normalized);
     } catch (err) {
       this.logger.warn('Login RPC error', err);
+      const { code, message } = this.mapAuthClientError(err);
+      throw new RpcException({ code, message });
+    }
+  }
+
+  @Post('login/select-org')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Complete login after org picker (multi-org users)',
+    description:
+      'Exchange login_session from org_selection_required for workspace tokens.',
+  })
+  @ApiOkResponse({ type: TokenPairResponseDto })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid or expired login_session.',
+    type: ApiErrorResponseDto,
+  })
+  @ApiForbiddenResponse({
+    description: 'Not a member of the selected organization.',
+    type: ApiErrorResponseDto,
+  })
+  async loginSelectOrg(
+    @Body() dto: LoginSelectOrgDto,
+    @Req() req: { ip?: string; headers?: Record<string, string | string[]> },
+  ) {
+    try {
+      const data = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.LOGIN_SELECT_ORG, {
+          loginSession: dto.login_session,
+          orgId: dto.orgId,
+          ipAddress: req.ip,
+          userAgent: req.headers?.['user-agent'],
+        }),
+      );
+      return wrapResponse(this.normalizeAuthTokens(data));
+    } catch (err) {
+      const { code, message } = this.mapAuthClientError(err);
+      throw new RpcException({ code, message });
+    }
+  }
+
+  @Get('memberships')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'List organizations the current user can access' })
+  @ApiOkResponse({
+    description: 'Active memberships for the authenticated global identity',
+  })
+  async listMemberships(@CurrentUser() user: IAuthUser) {
+    const data = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.AUTH.LIST_MEMBERSHIPS, {
+        membershipUserId: user.userId,
+      }),
+    );
+    return wrapResponse(data);
+  }
+
+  @Post('switch-org')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Switch active organization (new JWT for target org)' })
+  @ApiOkResponse({ type: TokenPairResponseDto })
+  @ApiForbiddenResponse({
+    description: 'Not a member of the target organization.',
+    type: ApiErrorResponseDto,
+  })
+  async switchOrg(
+    @Body() dto: SwitchOrgDto,
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { ip?: string; headers?: Record<string, string | string[]> },
+  ) {
+    try {
+      const data = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.SWITCH_ORG, {
+          membershipUserId: user.userId,
+          orgId: dto.orgId,
+          refreshToken: dto.refresh_token,
+          ipAddress: req.ip,
+          userAgent: req.headers?.['user-agent'],
+        }),
+      );
+      return wrapResponse(this.normalizeAuthTokens(data));
+    } catch (err) {
       const { code, message } = this.mapAuthClientError(err);
       throw new RpcException({ code, message });
     }
@@ -304,6 +429,7 @@ export class AuthController {
   })
   @ApiOkResponse({ type: GenericOkResponseDto })
   @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  @AuditAction('auth.logout', 'auth')
   async logout(@CurrentUser() user: IAuthUser) {
     try {
       const data = await firstValueFrom(
@@ -494,6 +620,7 @@ export class AuthController {
     description: 'Invalid or expired reset token.',
     type: ApiErrorResponseDto,
   })
+  @AuditAction('auth.password_reset', 'auth')
   async resetPassword(@Body() dto: ResetPasswordDto) {
     try {
       const payload = { token: dto.token, newPassword: dto.password };
@@ -517,7 +644,8 @@ export class AuthController {
   }
 
   @Post('mfa/setup')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_MFA)
   @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Start MFA setup (TOTP)',
@@ -526,6 +654,7 @@ export class AuthController {
   })
   @ApiOkResponse({ type: MfaSetupResponseDto })
   @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  @ApiEntitlementForbiddenResponse()
   async mfaSetup(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_SETUP, {
@@ -536,7 +665,8 @@ export class AuthController {
   }
 
   @Post('mfa/verify')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_MFA)
   @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Verify MFA code and enable MFA',
@@ -549,6 +679,7 @@ export class AuthController {
     type: ApiErrorResponseDto,
   })
   @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  @ApiEntitlementForbiddenResponse()
   async mfaVerify(@CurrentUser() user: IAuthUser, @Body() dto: MfaVerifyDto) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_VERIFY, {
@@ -560,7 +691,8 @@ export class AuthController {
   }
 
   @Post('mfa/disable')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_MFA)
   @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Disable MFA',
@@ -569,6 +701,7 @@ export class AuthController {
   })
   @ApiOkResponse({ type: GenericOkResponseDto })
   @ApiUnauthorizedResponse({ description: 'Missing/invalid access token.' })
+  @ApiEntitlementForbiddenResponse()
   async mfaDisable(@CurrentUser() user: IAuthUser) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.MFA_DISABLE, {
@@ -589,28 +722,22 @@ export class AuthController {
     description: 'Invalid/expired mfa_token or wrong MFA code.',
     type: ApiErrorResponseDto,
   })
-  async mfaChallenge(@Body() dto: MfaChallengeDto) {
+  async mfaChallenge(
+    @Body() dto: MfaChallengeDto,
+    @Req() req: { workspaceSlug?: string | null; ip?: string; headers?: Record<string, string | string[]> },
+  ) {
     try {
       const data = await firstValueFrom(
-        this.authClient.send(NATS_PATTERNS.AUTH.MFA_CHALLENGE, dto),
+        this.authClient.send(NATS_PATTERNS.AUTH.MFA_CHALLENGE, {
+          mfaToken: dto.mfa_token,
+          code: dto.code,
+          orgId: dto.orgId,
+          workspaceSlug: dto.workspaceSlug?.trim() || req.workspaceSlug?.trim() || undefined,
+          ipAddress: req.ip,
+          userAgent: req.headers?.['user-agent'],
+        }),
       );
-      const normalized =
-        data && typeof data === 'object'
-          ? (() => {
-              const body = data as {
-                accessToken?: string;
-                refreshToken?: string;
-                [k: string]: unknown;
-              };
-              const { accessToken, refreshToken, ...rest } = body;
-              return {
-                ...rest,
-                ...(accessToken && { access_token: accessToken }),
-                ...(refreshToken && { refresh_token: refreshToken }),
-              };
-            })()
-          : data;
-      return wrapResponse(normalized);
+      return wrapResponse(this.normalizeAuthTokens(data));
     } catch (err) {
       this.logger.warn('MFA challenge RPC error', err);
       const payload =
@@ -671,10 +798,104 @@ export class AuthController {
     description: 'Invalid/expired invite token or email conflict.',
     type: ApiErrorResponseDto,
   })
-  async inviteAccept(@Body() dto: AcceptInviteDto) {
+  async inviteAccept(
+    @Body() dto: AcceptInviteDto,
+    @Req() req: {
+      ip?: string;
+      headers?: Record<string, string | string[]>;
+      requestId?: string;
+    },
+  ) {
     const data = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.INVITE_ACCEPT, dto),
     );
+    const accept =
+      data && typeof data === 'object'
+        ? (data as {
+            valid?: boolean;
+            email?: string;
+            orgId?: string;
+            role?: string;
+          })
+        : null;
+
+    if (!accept?.valid || !accept.email) {
+      return wrapResponse(data, undefined, req.requestId);
+    }
+
+    try {
+      const loginData = await firstValueFrom(
+        this.authClient.send(NATS_PATTERNS.AUTH.LOGIN, {
+          email: accept.email,
+          password: dto.password,
+          orgId: accept.orgId,
+          ipAddress: req.ip,
+          userAgent: req.headers?.['user-agent'],
+        }),
+      );
+      const tokens = this.normalizeAuthTokens(loginData);
+      return wrapResponse(
+        {
+          ...accept,
+          ...(tokens && typeof tokens === 'object' ? tokens : {}),
+        },
+        undefined,
+        req.requestId,
+      );
+    } catch (err) {
+      this.logger.warn('Invite accept auto-login failed', err);
+      return wrapResponse(
+        { ...accept, loginRequired: true },
+        undefined,
+        req.requestId,
+      );
+    }
+  }
+
+  @Get('sso/:orgSlug/login')
+  @ApiOperation({
+    summary: 'Initiate Enterprise OIDC SSO',
+    description: 'Returns IdP authorize URL for the given org slug.',
+  })
+  async ssoLogin(@Param('orgSlug') orgSlug: string) {
+    const data = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.ENTERPRISE.SSO_INITIATE, { orgSlug }),
+    );
     return wrapResponse(data);
+  }
+
+  @Post('sso/callback')
+  @ApiOperation({
+    summary: 'OIDC SSO callback',
+    description:
+      'Exchanges authorization code for workspace JWT pair. Production deployments must wire IdP token exchange.',
+  })
+  async ssoCallback(
+    @Body()
+    body: { code: string; state: string; orgId: string },
+  ) {
+    const data = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.ENTERPRISE.SSO_CALLBACK, body),
+    );
+    return wrapResponse(this.normalizeAuthTokens(data));
+  }
+
+  @Post('sso/saml/acs')
+  @ApiOperation({
+    summary: 'SAML SSO ACS',
+    description: 'Validates SAML assertion and issues workspace JWT pair (JIT provisioning).',
+  })
+  async samlAcs(
+    @Body()
+    body: { orgId: string; SAMLResponse: string; RelayState?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.authClient.send(NATS_PATTERNS.ENTERPRISE.SSO_SAML_ACS, {
+        orgId: body.orgId,
+        samlResponse: body.SAMLResponse,
+        relayState: body.RelayState,
+      }),
+    );
+    return wrapResponse(this.normalizeAuthTokens(data));
   }
 }

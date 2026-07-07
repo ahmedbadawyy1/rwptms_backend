@@ -61,6 +61,20 @@ export class Meeting {
   @Column({ type: 'jsonb', default: {} })
   settings!: MeetingSettings;
 
+  @Column({
+    name: 'linked_task_ids',
+    type: 'uuid',
+    array: true,
+    default: () => "'{}'",
+  })
+  linkedTaskIds!: string[];
+
+  @Column({ name: 'recording_url', type: 'text', nullable: true })
+  recordingUrl!: string | null;
+
+  @Column({ name: 'recording_duration_sec', type: 'int', nullable: true })
+  recordingDurationSec!: number | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

@@ -3,12 +3,15 @@ import {
   IsArray,
   IsBoolean,
   IsEmail,
+  IsInt,
   IsIn,
   IsISO8601,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -176,6 +179,32 @@ export class UpdateMeetingDto {
   @ValidateNested()
   @Type(() => MeetingSettingsDto)
   settings?: MeetingSettingsDto;
+}
+
+export class MeetingLinksPatchDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['a1b2c3d4-e5f6-7890-abcd-ef1234567890'],
+    description: 'Task IDs linked to this meeting context.',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  linkedTaskIds?: string[];
+
+  @ApiPropertyOptional({
+    example: 'https://recordings.rwptms.com/meetings/20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUrl({ require_tld: false }, { message: 'recordingUrl must be a valid URL' })
+  recordingUrl?: string | null;
+
+  @ApiPropertyOptional({ example: 1820, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  recordingDurationSec?: number | null;
 }
 
 export class ListMeetingsQueryDto {

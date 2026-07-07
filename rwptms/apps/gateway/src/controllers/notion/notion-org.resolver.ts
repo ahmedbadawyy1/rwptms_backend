@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
@@ -19,7 +19,7 @@ export class NotionOrgResolver {
       orgId = (orgResult as { orgId?: string | null })?.orgId ?? '';
     }
     if (!orgId) {
-      throw new Error('Organization not found for user');
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Organization not found for user' });
     }
     return orgId;
   }

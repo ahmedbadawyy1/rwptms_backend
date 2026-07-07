@@ -16,7 +16,6 @@ import {
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
@@ -27,7 +26,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, RequiresFeature, EntitlementGuard, FeatureKey, AuditAction } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -38,6 +37,7 @@ import {
   AdminSuccessResponseDto,
   UpdatePolicyDto,
 } from './dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Admin')
@@ -47,10 +47,10 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   AdminCollectionResponseDto,
   AdminPaginatedResponseDto,
 )
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'admin', version: '1' })
 @UseGuards(JwtAuthGuard)
 export class AdminController {
@@ -140,7 +140,8 @@ export class AdminController {
   }
 
   @Get('audit-logs')
-  @UseGuards(RolesGuard)
+  @UseGuards(RolesGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_AUDIT)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List audit logs' })
   @ApiResponse({
@@ -169,8 +170,29 @@ export class AdminController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('audit-logs/export')
+  @UseGuards(RolesGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_AUDIT)
+  @Roles(UserRole.ORG_ADMIN)
+  @AuditAction('audit.exported', 'audit')
+  @ApiOperation({ summary: 'Export audit logs (JSON bundle, max 10k rows)' })
+  async exportAuditLogs(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: { startDate?: string; endDate?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.adminClient.send(NATS_PATTERNS.ADMIN.EXPORT_AUDIT_LOGS, {
+        orgId: user.orgId,
+        ...query,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('audit-logs/:id')
-  @UseGuards(RolesGuard)
+  @UseGuards(RolesGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.SECURITY_AUDIT)
   @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Get audit log' })
   @ApiResponse({ status: 200, description: 'Audit log entry', type: AdminSuccessResponseDto })

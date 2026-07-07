@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryColumn,
@@ -13,9 +14,14 @@ import type { UserRole, UserStatus } from '@rwptms/shared';
 
 @Entity('users')
 @Unique(['organizationId', 'email'])
+@Index(['authUserId'])
 export class User {
   @PrimaryColumn('uuid')
   id!: string;
+
+  /** Global auth identity (auth_users.id). Equals id for legacy first-org users. */
+  @Column({ name: 'auth_user_id', type: 'uuid' })
+  authUserId!: string;
 
   @Column({ name: 'organization_id' })
   organizationId!: string;

@@ -168,6 +168,58 @@ services:
     networks:
       - rwptms_network
 
+  postgres-billing:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_billing
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5455:5432'
+    volumes:
+      - postgres_billing_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-platform:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_platform
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5456:5432'
+    volumes:
+      - postgres_platform_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-support:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_support
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5457:5432'
+    volumes:
+      - postgres_support_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
+  postgres-compliance:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_compliance
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5458:5432'
+    volumes:
+      - postgres_compliance_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
   livekit:
     image: livekit/livekit-server:latest
     ports:
@@ -187,7 +239,9 @@ services:
     ports:
       - '4222:4222'
       - '8222:8222'
-    command: -js --http_port 8222
+    command: ['-c', '/etc/nats/nats.conf', '-js', '--http_port', '8222']
+    volumes:
+      - ./nats.conf:/etc/nats/nats.conf:ro
     networks:
       - rwptms_network
 
@@ -229,6 +283,10 @@ volumes:
   postgres_comm_data:
   postgres_notion_data:
   postgres_meeting_data:
+  postgres_billing_data:
+  postgres_platform_data:
+  postgres_support_data:
+  postgres_compliance_data:
   postgres_auth_data:
   postgres_users_data:
   postgres_projects_data:

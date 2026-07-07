@@ -27,6 +27,7 @@ import {
   type RwqlContext,
 } from './rwql-parser';
 import { rankAfter, rankBetween } from './rank.utils';
+import { validateCustomFields } from '../utils/validate-custom-fields';
 
 export type CreateIssueDto = {
   userId: string;
@@ -49,6 +50,8 @@ export type CreateIssueDto = {
   sprintId?: string | null;
   storyPoints?: number | null;
   authRole?: string;
+  customFields?: Record<string, unknown>;
+  startDate?: string;
 };
 
 /** Partial update — all fields except id/userId/orgId optional */
@@ -77,6 +80,8 @@ export type UpdateIssueDto = {
   status?: IssueWorkflowStatus;
   resolution?: string | null;
   role?: string;
+  customFields?: Record<string, unknown>;
+  startDate?: string;
 };
 
 @Injectable()
@@ -95,6 +100,37 @@ export class IssueService {
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
+  }
+
+  private async loadFieldDefinitions(
+    projectId: string,
+    orgId: string,
+    userId: string,
+    authRole?: string,
+  ): Promise<
+    Array<{
+      fieldKey: string;
+      label: string;
+      type: string;
+      options?: unknown[];
+      required?: boolean;
+    }>
+  > {
+    const rows = (await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_FIELD_DEFINITIONS, {
+        orgId,
+        projectId,
+        userId,
+        authRole,
+      }),
+    ).catch(() => [])) as Array<{
+      fieldKey: string;
+      label: string;
+      type: string;
+      options?: unknown[];
+      required?: boolean;
+    }>;
+    return rows ?? [];
   }
 
   /** JP-080 — automation + realtime */
@@ -428,7 +464,7 @@ export class IssueService {
 
     let parentIssue: Issue | null = null;
     if (dto.parentTaskId) {
-      parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId);
+      parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId, dto.orgId);
       if (parentIssue.projectId !== dto.projectId) {
         throw new RpcException({
           code: 'VALIDATION_ERROR',
@@ -499,6 +535,13 @@ export class IssueService {
     }
 
     const estSec = hoursToSeconds(dto.estimatedHours);
+    const fieldDefs = await this.loadFieldDefinitions(
+      dto.projectId,
+      dto.orgId,
+      dto.userId,
+      dto.authRole,
+    );
+    const customFields = validateCustomFields(fieldDefs, dto.customFields);
     const issue = await this.issueRepo.save(
       this.issueRepo.create({
         projectId: dto.projectId,
@@ -521,8 +564,9 @@ export class IssueService {
         timeLogged: 0,
         rank,
         dueDate: dto.dueDate ?? null,
+        startDate: dto.startDate ?? null,
         labels: dto.tags ?? [],
-        customFields: {},
+        customFields,
         startedAt: null,
         completedAt: status === 'done' ? new Date() : null,
         resolution: status === 'done' ? 'Done' : null,
@@ -544,6 +588,8 @@ export class IssueService {
       assigneeId: issue.assigneeId,
       createdBy: dto.userId,
       orgId: dto.orgId,
+      title: issue.title,
+      key: issue.key,
     });
     this.emit('issue.created', {
       issueId: issue.id,
@@ -565,7 +611,7 @@ export class IssueService {
    * Full update: permissions, optional status transition + history, assignee notification.
    */
   async updateIssue(dto: UpdateIssueDto): Promise<Issue> {
-    const issue = await this.taskService.findOneOrThrow(dto.id);
+    const issue = await this.taskService.findOneOrThrow(dto.id, dto.orgId);
     await this.taskService.assertProjectMembership(
       dto.userId,
       dto.orgId,
@@ -619,6 +665,7 @@ export class IssueService {
       ['assigneeId', 'assigneeId'],
       ['priority', 'priority'],
       ['dueDate', 'dueDate'],
+      ['startDate', 'startDate'],
       ['parentId', 'parentTaskId'],
       ['issueType', 'issueType'],
     ];
@@ -637,7 +684,7 @@ export class IssueService {
       if (dto.parentTaskId === null || dto.parentTaskId === '') {
         updates.parentId = null;
       } else {
-        parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId);
+        parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId, dto.orgId);
         if (parentIssue.projectId !== issue.projectId) {
           throw new RpcException({
             code: 'VALIDATION_ERROR',
@@ -678,6 +725,16 @@ export class IssueService {
       updates.labels = Array.isArray(dto.tags) ? dto.tags : issue.labels;
     }
 
+    if (dto.customFields !== undefined) {
+      const fieldDefs = await this.loadFieldDefinitions(
+        issue.projectId,
+        dto.orgId,
+        dto.userId,
+        dto.authRole,
+      );
+      updates.customFields = validateCustomFields(fieldDefs, dto.customFields);
+    }
+
     if (dto.sprintId !== undefined) {
       if (dto.sprintId === null || dto.sprintId === '') {
         updates.sprintId = null;
@@ -695,7 +752,7 @@ export class IssueService {
     if (nextIssueType === 'subtask') {
       const parent =
         parentIssue ??
-        (nextParentId ? await this.taskService.findOneOrThrow(nextParentId) : null);
+        (nextParentId ? await this.taskService.findOneOrThrow(nextParentId, dto.orgId) : null);
       if (parent) updates.sprintId = parent.sprintId;
     }
 
@@ -724,7 +781,13 @@ export class IssueService {
           assignedBy: dto.userId,
         });
       }
-      this.emit('task.updated', { taskId: issue.id, orgId: dto.orgId });
+      this.emit('task.updated', {
+        taskId: issue.id,
+        orgId: dto.orgId,
+        projectId: issue.projectId,
+        title: issue.title,
+        key: issue.key,
+      });
       this.emit('issue.updated', {
         issueId: issue.id,
         projectId: issue.projectId,
@@ -776,7 +839,7 @@ export class IssueService {
       }
     }
 
-    return this.taskService.findOneOrThrow(dto.id);
+    return this.taskService.findOneOrThrow(dto.id, dto.orgId);
   }
 
   private async applyStatusAndFieldsUpdate(
@@ -825,7 +888,7 @@ export class IssueService {
 
     let parentIssue: Issue | null = null;
     if (dto.parentTaskId !== undefined && dto.parentTaskId !== null && dto.parentTaskId !== '') {
-      parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId);
+      parentIssue = await this.taskService.findOneOrThrow(dto.parentTaskId, dto.orgId);
       if (parentIssue.projectId !== issue.projectId) {
         throw new RpcException({
           code: 'VALIDATION_ERROR',
@@ -904,7 +967,7 @@ export class IssueService {
         }
       }
       if (nextIssueType === 'subtask' && nextParentId) {
-        const p = parentIssue ?? (await this.taskService.findOneOrThrow(nextParentId));
+        const p = parentIssue ?? (await this.taskService.findOneOrThrow(nextParentId, dto.orgId));
         updatePayload.sprintId = p.sprintId;
       }
       if (dto.storyPoints !== undefined) {
@@ -945,7 +1008,7 @@ export class IssueService {
       );
     });
 
-    const fresh = await this.taskService.findOneOrThrow(dto.id);
+    const fresh = await this.taskService.findOneOrThrow(dto.id, dto.orgId);
     if (
       dto.assigneeId !== undefined &&
       String(dto.assigneeId) !== String(issue.assigneeId)
@@ -958,7 +1021,13 @@ export class IssueService {
         assignedBy: dto.userId,
       });
     }
-    this.emit('task.updated', { taskId: dto.id, orgId: dto.orgId });
+    this.emit('task.updated', {
+      taskId: dto.id,
+      orgId: dto.orgId,
+      projectId: issue.projectId,
+      title: issue.title,
+      key: issue.key,
+    });
     this.emit('issue.status_changed', {
       issueId: dto.id,
       projectId: issue.projectId,
@@ -1020,7 +1089,7 @@ export class IssueService {
     resolution?: string | null,
     transitionNote?: string | null,
   ): Promise<Issue> {
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, orgId);
     await this.taskService.assertProjectMembership(
       userId,
       orgId,
@@ -1084,7 +1153,7 @@ export class IssueService {
       );
     });
 
-    const fresh = await this.taskService.findOneOrThrow(id);
+    const fresh = await this.taskService.findOneOrThrow(id, orgId);
     this.emit('issue.status_changed', {
       issueId: id,
       projectId: issue.projectId,
@@ -1154,7 +1223,7 @@ export class IssueService {
     expectedUpdatedAt?: string,
     authRole?: string,
   ): Promise<Issue> {
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, orgId);
     if (expectedUpdatedAt) {
       const actual = issue.updatedAt?.toISOString?.();
       if (actual && actual !== expectedUpdatedAt) {
@@ -1226,7 +1295,7 @@ export class IssueService {
       authRole,
     });
 
-    const ranked = await this.taskService.findOneOrThrow(id);
+    const ranked = await this.taskService.findOneOrThrow(id, orgId);
     await this.activity.record(id, userId, 'ranked', {
       rank: ranked.rank,
       sprintId: ranked.sprintId,
@@ -1433,7 +1502,7 @@ export class IssueService {
     source?: string;
     authRole?: string;
   }): Promise<Worklog> {
-    const issue = await this.taskService.findOneOrThrow(params.issueId);
+    const issue = await this.taskService.findOneOrThrow(params.issueId, params.orgId);
     await this.taskService.assertProjectMembership(
       params.userId,
       params.orgId,

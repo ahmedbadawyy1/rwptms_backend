@@ -7,7 +7,7 @@ import { Repository, Not, IsNull, In, Brackets } from 'typeorm';
 import { DataSource } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout, catchError, of } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { DateTime } from 'luxon';
 import {
   AttendanceDispute,
@@ -157,11 +157,41 @@ export class TimeSvcController {
     private readonly workforcePolicy: WorkforcePolicyService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
+    @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
+  }
+
+  private async syncTimerWorklog(input: {
+    userId: string;
+    orgId: string;
+    taskId: string;
+    durationSecs: number;
+    endedAt: Date;
+  }): Promise<void> {
+    if (!input.taskId?.trim() || input.durationSecs <= 0) return;
+    try {
+      await firstValueFrom(
+        this.taskClient.send(NATS_PATTERNS.TASK.ADD_WORKLOG, {
+          userId: input.userId,
+          orgId: input.orgId,
+          taskId: input.taskId,
+          timeSpent: input.durationSecs,
+          source: 'timer',
+          loggedDate: input.endedAt.toISOString().slice(0, 10),
+          comment: null,
+        }),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `TASK.ADD_WORKLOG(timer) failed for task ${input.taskId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**
@@ -759,6 +789,33 @@ export class TimeSvcController {
         incompleteSessionData,
         hadOfflineConflict,
       },
+    };
+  }
+
+  private mapComplianceSummaryRow(
+    summary: Awaited<ReturnType<typeof this.buildComplianceSummary>>,
+  ) {
+    return {
+      totalHours: Math.round((summary.totalSecs / 3600) * 100) / 100,
+      totalSecs: summary.totalSecs,
+      activeHours: Math.round((summary.activeSecs / 3600) * 100) / 100,
+      activeSecs: summary.activeSecs,
+      idleHours: Math.round((summary.idleSecs / 3600) * 100) / 100,
+      idleSecs: summary.idleSecs,
+      productivityPct: summary.productivityPct,
+      policyAdjustedProductivityPct: summary.policyAdjustedProductivityPct,
+      sessionCount: summary.sessionCount,
+      completedSessionCount: summary.completedSessionCount,
+      attendanceStatus: summary.attendanceStatus,
+      expectedShiftSecs: summary.expectedShiftSecs,
+      effectiveWorkSecs: summary.effectiveWorkSecs,
+      overtimeSecs: summary.overtimeSecs,
+      netOvertimeSecs: summary.netOvertimeSecs,
+      isLate: summary.isLate,
+      leftEarly: summary.leftEarly,
+      shift: summary.shift,
+      leave: summary.leave,
+      holiday: summary.holiday,
     };
   }
 
@@ -2354,6 +2411,13 @@ export class TimeSvcController {
           taskSessionId: paused.id,
           durationSecs,
         });
+        await this.syncTimerWorklog({
+          userId: payload.userId,
+          orgId: payload.orgId,
+          taskId: paused.taskId,
+          durationSecs,
+          endedAt: now,
+        });
         const stoppedPaused = await this.taskSessionRepo.findOne({
           where: { id: paused.id },
         });
@@ -2389,6 +2453,13 @@ export class TimeSvcController {
       orgId: payload.orgId,
       taskSessionId: active.id,
       durationSecs,
+    });
+    await this.syncTimerWorklog({
+      userId: payload.userId,
+      orgId: payload.orgId,
+      taskId: active.taskId,
+      durationSecs,
+      endedAt: now,
     });
     const stoppedActive = await this.taskSessionRepo.findOne({
       where: { id: active.id },
@@ -2729,28 +2800,92 @@ export class TimeSvcController {
       today,
       tz,
     );
-    return {
-      totalHours: Math.round((summary.totalSecs / 3600) * 100) / 100,
-      totalSecs: summary.totalSecs,
-      activeHours: Math.round((summary.activeSecs / 3600) * 100) / 100,
-      activeSecs: summary.activeSecs,
-      idleHours: Math.round((summary.idleSecs / 3600) * 100) / 100,
-      idleSecs: summary.idleSecs,
-      productivityPct: summary.productivityPct,
-      policyAdjustedProductivityPct: summary.policyAdjustedProductivityPct,
-      sessionCount: summary.sessionCount,
-      completedSessionCount: summary.completedSessionCount,
-      attendanceStatus: summary.attendanceStatus,
-      expectedShiftSecs: summary.expectedShiftSecs,
-      effectiveWorkSecs: summary.effectiveWorkSecs,
-      overtimeSecs: summary.overtimeSecs,
-      netOvertimeSecs: summary.netOvertimeSecs,
-      isLate: summary.isLate,
-      leftEarly: summary.leftEarly,
-      shift: summary.shift,
-      leave: summary.leave,
-      holiday: summary.holiday,
-    };
+    return this.mapComplianceSummaryRow(summary);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.GET_ACTIVE_SESSIONS_BULK)
+  async getActiveSessionsBulk(
+    @Payload()
+    payload: {
+      orgId?: string;
+      userIds?: string[];
+      timezone?: string;
+      date?: string;
+    },
+  ) {
+    const userIds = [...new Set((payload.userIds ?? []).filter(Boolean))];
+    const sessions: Record<
+      string,
+      {
+        id: string;
+        userId: string;
+        organizationId: string;
+        status: string;
+        checkedInAt: Date;
+        date: string;
+      } | null
+    > = {};
+    for (const id of userIds) sessions[id] = null;
+    if (userIds.length === 0) return { sessions };
+
+    const now = new Date();
+    const qb = this.sessionRepo
+      .createQueryBuilder('s')
+      .where('s.userId IN (:...userIds)', { userIds })
+      .andWhere('s.status IN (:...st)', { st: ['active', 'on_break'] })
+      .andWhere('s.checkedOutAt IS NULL')
+      .orderBy('s.checkedInAt', 'DESC');
+    if (payload.orgId?.trim()) {
+      qb.andWhere('s.organizationId = :orgId', { orgId: payload.orgId.trim() });
+    }
+    const d = payload.date?.trim();
+    if (d) {
+      const tz = payload.timezone?.trim() || 'UTC';
+      const { startUtc, endExclusiveUtc } = this.timezoneService.dayBounds(d, tz);
+      qb.andWhere('s.checkedInAt < :dayEndExcl', { dayEndExcl: endExclusiveUtc })
+        .andWhere('COALESCE(s.checkedOutAt, :now) > :dayStart', {
+          dayStart: startUtc,
+          now,
+        });
+    }
+    const rows = await qb.getMany();
+    for (const session of rows) {
+      if (sessions[session.userId] != null) continue;
+      sessions[session.userId] = {
+        id: session.id,
+        userId: session.userId,
+        organizationId: session.organizationId,
+        status: session.status,
+        checkedInAt: session.checkedInAt,
+        date: session.date,
+      };
+    }
+    return { sessions };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.SUMMARY_TODAY_BULK)
+  async summaryTodayBulk(
+    @Payload() payload: { orgId: string; userIds?: string[]; timezone?: string },
+  ) {
+    const tz = payload.timezone?.trim() || 'UTC';
+    const today = this.timezoneService.todayInTz(tz);
+    const userIds = [...new Set((payload.userIds ?? []).filter(Boolean))];
+    const summaries: Record<
+      string,
+      ReturnType<typeof this.mapComplianceSummaryRow>
+    > = {};
+    await Promise.all(
+      userIds.map(async (userId) => {
+        const summary = await this.buildComplianceSummary(
+          userId,
+          payload.orgId,
+          today,
+          tz,
+        );
+        summaries[userId] = this.mapComplianceSummaryRow(summary);
+      }),
+    );
+    return { summaries };
   }
 
   /**
@@ -2927,5 +3062,83 @@ export class TimeSvcController {
         workDate,
       );
     return { ...row, taskTotalDurationSecsToday };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const [
+      workSessions,
+      shifts,
+      shiftAssignments,
+      leaveRequests,
+      holidays,
+      locationPolicies,
+      workModePolicies,
+      attendanceDisputes,
+    ] = await Promise.all([
+      this.sessionRepo.find({ where: { organizationId: orgId } }),
+      this.shiftRepo.find({ where: { organizationId: orgId } }),
+      this.shiftAssignmentRepo.find({ where: { organizationId: orgId } }),
+      this.leaveRepo.find({ where: { organizationId: orgId } }),
+      this.holidayRepo.find({ where: { organizationId: orgId } }),
+      this.locationPolicyRepo.find({ where: { organizationId: orgId } }),
+      this.workModePolicyRepo.find({ where: { organizationId: orgId } }),
+      this.attendanceDisputeRepo.find({ where: { organizationId: orgId } }),
+    ]);
+    return {
+      workSessions,
+      shifts,
+      shiftAssignments,
+      leaveRequests,
+      holidays,
+      locationPolicies,
+      workModePolicies,
+      attendanceDisputes,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TIME.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const sessions = await this.sessionRepo.find({
+      where: { organizationId: orgId },
+      select: ['id', 'userId'],
+    });
+    const sessionIds = sessions.map((s) => s.id);
+    const userIds = [...new Set(sessions.map((s) => s.userId))];
+    if (sessionIds.length > 0) {
+      await this.breakRepo.delete({ workSessionId: In(sessionIds) });
+    }
+    if (userIds.length > 0) {
+      await this.taskSessionRepo.delete({ userId: In(userIds) });
+    }
+    await this.reconciliationRepo.delete({ organizationId: orgId });
+    await this.attendanceDisputeAuditRepo
+      .createQueryBuilder()
+      .delete()
+      .where(
+        'dispute_id IN (SELECT id FROM attendance_disputes WHERE organization_id = :orgId)',
+        { orgId },
+      )
+      .execute();
+    await this.attendanceDisputeRepo.delete({ organizationId: orgId });
+    await this.sessionRepo.delete({ organizationId: orgId });
+    await this.shiftAssignmentRepo.delete({ organizationId: orgId });
+    await this.shiftRepo.delete({ organizationId: orgId });
+    await this.leaveRepo.delete({ organizationId: orgId });
+    await this.holidayRepo.delete({ organizationId: orgId });
+    await this.locationPolicyRepo.delete({ organizationId: orgId });
+    await this.workModePolicyRepo.delete({ organizationId: orgId });
+    return { deleted: true, orgId, mode: 'hard_delete' };
   }
 }

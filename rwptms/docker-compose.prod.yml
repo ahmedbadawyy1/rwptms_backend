@@ -170,6 +170,23 @@ services:
     networks:
       - rwptms_network
 
+  postgres-billing:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_billing
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_billing_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
   postgres-admin:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -245,9 +262,10 @@ services:
     # exceed NATS' default 1 MB max_payload and be silently dropped. As of the
     # S3-backed digest service, only a small pre-signed URL travels over NATS,
     # so the default max_payload is sufficient.
-    command: -js --store_dir /data --http_port 8222
+    command: ['-c', '/etc/nats/nats.conf', '-js', '--store_dir', '/data', '--http_port', '8222']
     volumes:
       - nats_data:/data
+      - ./nats.conf:/etc/nats/nats.conf:ro
     networks:
       - rwptms_network
 
@@ -262,6 +280,17 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    networks:
+      - rwptms_network
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-changeme}
+      MEILI_ENV: production
+    volumes:
+      - meili_data:/meili_data
     networks:
       - rwptms_network
 
@@ -413,6 +442,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
+      meilisearch:
+        condition: service_started
 
   # ─── ws-gateway: 2 replicas behind nginx (sticky sessions / ip_hash) ───
   # Both instances share Redis (Socket.IO Redis adapter) so events broadcast
@@ -532,11 +563,111 @@ services:
       nats:
         condition: service_started
 
+  billing-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/billing-svc/src/main"]
+    environment:
+      BILLING_HTTP_PORT: "3020"
+      BILLING_DB_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-billing:5432/rwptms_billing"
+    ports:
+      - "3020:3020"
+    depends_on:
+      postgres-billing:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
   admin-svc:
     <<: *backend-service
     command: ["node", "dist/apps/admin-svc/src/main"]
     depends_on:
       postgres-admin:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  postgres-platform:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_platform
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_platform_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
+  platform-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/platform-svc/src/main"]
+    environment:
+      PLATFORM_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-platform:5432/rwptms_platform
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  postgres-support:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_support
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_support_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
+  support-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/support-svc/src/main"]
+    environment:
+      SUPPORT_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-support:5432/rwptms_support
+    depends_on:
+      postgres-support:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  postgres-compliance:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_compliance
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_compliance_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
+  compliance-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/compliance-svc/src/main"]
+    environment:
+      COMPLIANCE_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-compliance:5432/rwptms_compliance
+    depends_on:
+      postgres-compliance:
         condition: service_healthy
       nats:
         condition: service_started
@@ -582,6 +713,39 @@ services:
         condition: service_healthy
       postgres-meeting:
         condition: service_healthy
+      postgres-billing:
+        condition: service_healthy
+      postgres-platform:
+        condition: service_healthy
+      postgres-support:
+        condition: service_healthy
+      postgres-compliance:
+        condition: service_healthy
+
+  backup-cron:
+    image: docker:27-cli
+    restart: unless-stopped
+    working_dir: /app
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        apk add --no-cache bash
+        while true; do
+          ./scripts/backup-all-databases.sh || true
+          ./scripts/backup-minio-data.sh || true
+          sleep 86400
+        done
+    volumes:
+      - .:/app
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      COMPOSE_FILE: docker-compose.prod.yml
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      MINIO_ALIAS: ${MINIO_ALIAS:-prod-minio}
+    depends_on:
+      minio:
+        condition: service_started
 
 networks:
   rwptms_network:
@@ -601,6 +765,11 @@ volumes:
   postgres_comm_data:
   postgres_notion_data:
   postgres_meeting_data:
+  postgres_billing_data:
+  postgres_platform_data:
+  postgres_support_data:
+  postgres_compliance_data:
   redis_data:
   nats_data:
   minio_data:
+  meili_data:

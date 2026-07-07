@@ -111,6 +111,19 @@ import { WorkforcePolicyService } from './services/workforce-policy.service';
         }),
       inject: [ConfigService],
     },
+    {
+      provide: 'TASK_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
   ],
 })
 export class TimeSvcModule {}

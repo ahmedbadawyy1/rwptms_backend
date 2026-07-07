@@ -19,7 +19,6 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiCreatedResponse,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -32,7 +31,7 @@ import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { reportPeriodToIsoDateRange, NATS_PATTERNS } from '@rwptms/shared';
 import type { Cache } from 'cache-manager';
-import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, RequiresFeature, EntitlementGuard, FeatureKey, AuditAction } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -48,18 +47,20 @@ import {
   UpsertProductivityTargetDto,
   buildUpsertTargetNatsPayload,
 } from './dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Reports')
 @ApiBearerAuth('access-token')
 @ApiOkResponse({ type: ReportSuccessResponseDto })
 @ApiCreatedResponse({ type: ReportSuccessResponseDto })
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'reports', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY)
 export class ReportController {
   constructor(
     @Inject('REPORT_SERVICE') private readonly reportClient: ClientProxy,
@@ -333,7 +334,7 @@ export class ReportController {
    */
   @Post('admin/trigger-org-daily-digest')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({
     summary: 'Re-send the per-org manager daily-digest email for one date',
     description:
@@ -361,8 +362,6 @@ export class ReportController {
         );
       }
       targetOrgId = user.orgId;
-    } else if (user.role === UserRole.SUPER_ADMIN && !body.orgId?.trim()) {
-      throw new BadRequestException('orgId is required for super_admin');
     }
 
     const data = await firstValueFrom(
@@ -393,7 +392,6 @@ export class ReportController {
       const elevated = [
         UserRole.MANAGER,
         UserRole.ORG_ADMIN,
-        UserRole.SUPER_ADMIN,
       ].includes(user.role as UserRole);
       if (!elevated) {
         throw new ForbiddenException(
@@ -415,9 +413,56 @@ export class ReportController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('execution-score')
+  @ApiOperation({
+    summary: 'Get unified execution score',
+    description:
+      'Combines attendance compliance, productivity, and task completion into one weighted score.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Execution score result',
+    type: ReportSuccessResponseDto,
+  })
+  async getExecutionScore(
+    @CurrentUser() user: IAuthUser,
+    @Query() query: ReportQueryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const requested =
+      query.userId?.trim() && query.userId.trim() !== user.userId
+        ? query.userId.trim()
+        : user.userId;
+    if (requested !== user.userId) {
+      const elevated = [
+        UserRole.MANAGER,
+        UserRole.ORG_ADMIN,
+        UserRole.SUPER_ADMIN,
+      ].includes(user.role as UserRole);
+      if (!elevated) {
+        throw new ForbiddenException(
+          'Only managers and admins can view another user execution score',
+        );
+      }
+    }
+
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.GET_EXECUTION_SCORE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        targetUserId: requested,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        period: query.period,
+        timezone: query.timezone,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get('drilldown')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({
     summary: 'Manager drill-down for one user + one day',
     description:
@@ -508,10 +553,7 @@ export class ReportController {
     description: 'Validation error (missing/invalid `userId` or `date`).',
     type: ApiErrorEnvelopeDto,
   })
-  @ApiForbiddenResponse({
-    description: 'Caller is not a manager/org_admin/super_admin.',
-    type: ApiErrorEnvelopeDto,
-  })
+  @ApiEntitlementForbiddenResponse()
   async drilldownDay(
     @CurrentUser() user: IAuthUser,
     @Query('userId') targetUserId: string,
@@ -924,6 +966,8 @@ export class ReportController {
   }
 
   @Post('export')
+  @RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY, FeatureKey.REPORTS_EXPORTS)
+  @AuditAction('report.exported', 'report')
   @ApiOperation({
     summary:
       'Queue PDF/CSV export (same filters as GET export-data: userId, teamId, dates)',
@@ -964,6 +1008,7 @@ export class ReportController {
   }
 
   @Get('export-data')
+  @RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY, FeatureKey.REPORTS_EXPORTS)
   @ApiOperation({
     summary:
       'Productivity export (JSON) — same dataset as PDF/CSV; optional userId (one employee) or teamId (managers)',
@@ -1070,6 +1115,7 @@ export class ReportController {
   }
 
   @Get('export/:exportId')
+  @RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY, FeatureKey.REPORTS_EXPORTS)
   @ApiOperation({ summary: 'Get export status' })
   @ApiResponse({ status: 200, description: 'Export status', type: ReportSuccessResponseDto })
   @ApiResponse({ status: 200, description: 'Export status result', type: ReportSuccessResponseDto })
@@ -1089,6 +1135,7 @@ export class ReportController {
   }
 
   @Get('export/:exportId/download')
+  @RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY, FeatureKey.REPORTS_EXPORTS)
   @ApiOperation({
     summary: 'Get signed download URL for a report export (PDF/CSV)',
     description:

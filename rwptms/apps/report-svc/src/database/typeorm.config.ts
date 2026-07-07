@@ -8,6 +8,7 @@ import {
   KpiAlert,
   ReportExport,
   ProductivityTarget,
+  StandupSummary,
 } from '../entities';
 
 dotenv.config();
@@ -24,6 +25,7 @@ export default new DataSource({
     KpiAlert,
     ReportExport,
     ProductivityTarget,
+    StandupSummary,
   ],
   migrations: ['apps/report-svc/src/database/migrations/*.ts'],
 });

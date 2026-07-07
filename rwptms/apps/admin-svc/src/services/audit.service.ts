@@ -131,4 +131,39 @@ export class AuditService {
       newValues: this.redactSensitiveFields(log.newValues),
     } as AuditLog;
   }
+
+  async exportLogs(
+    organizationId: string,
+    startDate?: string,
+    endDate?: string,
+  ): Promise<{ items: AuditLog[]; exportedAt: string }> {
+    const qb = this.auditRepo
+      .createQueryBuilder('a')
+      .where('a.organization_id = :organizationId', { organizationId });
+    if (startDate)
+      qb.andWhere('a.performed_at >= :startDate', { startDate });
+    if (endDate)
+      qb.andWhere('a.performed_at <= :endDate', { endDate });
+    const rows = await qb.orderBy('a.performed_at', 'DESC').take(10000).getMany();
+    return {
+      items: rows.map((r) => ({
+        ...r,
+        oldValues: this.redactSensitiveFields(r.oldValues),
+        newValues: this.redactSensitiveFields(r.newValues),
+      })) as AuditLog[],
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Purge audit rows older than retentionDays (default 90). */
+  async purgeExpired(retentionDays = 90): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - retentionDays);
+    const result = await this.auditRepo
+      .createQueryBuilder()
+      .delete()
+      .where('performed_at < :cutoff', { cutoff: cutoff.toISOString() })
+      .execute();
+    return result.affected ?? 0;
+  }
 }

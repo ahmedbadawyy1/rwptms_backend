@@ -7,16 +7,16 @@ import {
 } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, UserStatus, UserRole, NATS_INTERNAL_CALLERS, assertNatsInternalCaller } from '@rwptms/shared';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryFailedError, FindOptionsWhere, In } from 'typeorm';
 import { User } from './entities/user.entity';
 import { Organization } from './entities/organization.entity';
 import { TeamMember } from './entities/team-member.entity';
 import { UserService } from './services/user.service';
 import { TeamService } from './services/team.service';
-import { UserStatus, UserRole } from '@rwptms/shared';
 import { v4 as uuidv4 } from 'uuid';
+import { workspaceUrlFromOrg } from './utils/workspace-url';
 
 function slugFromName(name: string): string {
   return name
@@ -24,6 +24,17 @@ function slugFromName(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+/** Match memberships by global auth id, including legacy rows where users.id === auth_users.id. */
+function membershipAuthWhere(
+  authUserId: string,
+  extra?: Partial<FindOptionsWhere<User>>,
+): FindOptionsWhere<User>[] {
+  return [
+    { authUserId, ...extra },
+    { id: authUserId, ...extra },
+  ];
 }
 
 @Controller()
@@ -40,6 +51,7 @@ export class UserSvcController {
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {}
 
   @MessagePattern(NATS_PATTERNS.USER.CREATE_ORG_AND_USER)
@@ -70,6 +82,7 @@ export class UserSvcController {
     const user = await this.userRepo.save(
       this.userRepo.create({
         id: payload.userId,
+        authUserId: payload.userId,
         organizationId: org.id,
         email: payload.email.toLowerCase(),
         firstName: (payload.firstName ?? '').trim(),
@@ -86,7 +99,13 @@ export class UserSvcController {
       memberIds: [user.id],
     });
 
-    return { orgId: org.id, user, organization: org };
+    // Create free subscription in billing-svc (fire-and-forget)
+    this.billingClient.emit(NATS_PATTERNS.BILLING.CREATE_FREE_SUBSCRIPTION, {
+      orgId: org.id,
+      billingEmail: payload.email.toLowerCase(),
+    });
+
+    return { orgId: org.id, user, organization: org, slug };
   }
 
   /** Literal subject avoids BAD_SUBJECT if `dist/libs/shared` is stale (run `nest build shared`). */
@@ -107,7 +126,78 @@ export class UserSvcController {
       orgId: user?.organizationId ?? null,
       role: user?.role ?? null,
       orgPlan: user?.organization?.plan ?? null,
+      authUserId: user?.authUserId ?? user?.id ?? null,
     };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.RESOLVE_AUTH_USER_ID)
+  async resolveAuthUserId(@Payload() payload: { membershipUserId: string }) {
+    const user = await this.userRepo.findOne({
+      where: { id: payload.membershipUserId },
+    });
+    return { authUserId: user?.authUserId ?? user?.id ?? null };
+  }
+
+  private toMembershipDto(user: User & { organization: Organization }) {
+    return {
+      orgId: user.organizationId,
+      orgName: user.organization.name,
+      slug: user.organization.slug,
+      role: user.role,
+      userId: user.id,
+      authUserId: user.authUserId,
+      status: user.status,
+      orgIsActive: user.organization.isActive,
+      workspaceUrl: workspaceUrlFromOrg(user.organization),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_MEMBERSHIPS_FOR_AUTH_USER)
+  async listMembershipsForAuthUser(
+    @Payload() payload: { authUserId: string; loginEligible?: boolean },
+  ) {
+    const users = await this.userRepo.find({
+      where: membershipAuthWhere(payload.authUserId),
+      relations: ['organization'],
+      order: { createdAt: 'ASC' },
+    });
+    let memberships = users.map((u) => this.toMembershipDto(u));
+    if (payload.loginEligible) {
+      memberships = memberships.filter(
+        (m) =>
+          m.status === UserStatus.ACTIVE &&
+          m.orgIsActive !== false,
+      );
+    }
+    return { memberships };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_MEMBERSHIP)
+  async getMembership(
+    @Payload() payload: { authUserId: string; orgId: string },
+  ) {
+    const user = await this.userRepo.findOne({
+      where: membershipAuthWhere(payload.authUserId, {
+        organizationId: payload.orgId,
+      }),
+      relations: ['organization'],
+    });
+    if (!user) return { membership: null };
+    return { membership: this.toMembershipDto(user) };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_MEMBERSHIP_BY_SLUG)
+  async getMembershipBySlug(
+    @Payload() payload: { authUserId: string; slug: string },
+  ) {
+    const user = await this.userRepo.findOne({
+      where: membershipAuthWhere(payload.authUserId, {
+        organization: { slug: payload.slug.toLowerCase() },
+      }),
+      relations: ['organization'],
+    });
+    if (!user) return { membership: null };
+    return { membership: this.toMembershipDto(user) };
   }
 
   @MessagePattern(NATS_PATTERNS.USER.LIST_USER_TEAM_IDS)
@@ -155,6 +245,7 @@ export class UserSvcController {
       role: string;
       firstName?: string;
       lastName?: string;
+      authUserId?: string;
     },
   ) {
     const user = await this.userRepo.findOne({
@@ -169,6 +260,9 @@ export class UserSvcController {
         code: 'NOT_FOUND',
         message: 'Invited user not found',
       });
+    }
+    if (payload.authUserId?.trim()) {
+      user.authUserId = payload.authUserId.trim();
     }
     user.role = payload.role as never;
     user.status = UserStatus.ACTIVE;
@@ -191,6 +285,9 @@ export class UserSvcController {
       userName: display || undefined,
       peerUserIds,
     });
+
+    // Increment seat count in billing-svc (fire-and-forget; do not block user activation)
+    this.billingClient.emit(NATS_PATTERNS.BILLING.INCREMENT_SEATS, { orgId: payload.orgId });
 
     return { user: updated };
   }
@@ -414,10 +511,35 @@ export class UserSvcController {
       avatarUrl?: string;
     },
   ) {
+    // super_admin is a platform role — it must never be assigned to customer users.
+    if (payload.role === UserRole.SUPER_ADMIN) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'super_admin is not a valid customer role',
+      });
+    }
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
+
+    // Seat enforcement: check with billing-svc before creating the invite
+    try {
+      const seatCheck = await firstValueFrom(
+        this.billingClient.send(NATS_PATTERNS.BILLING.GET_SEAT_AVAILABILITY, { orgId: payload.orgId }),
+      );
+      if (seatCheck && seatCheck.available === false) {
+        throw new RpcException({
+          code: 'SEAT_LIMIT_REACHED',
+          message: `You have reached your seat limit (${seatCheck.used}/${seatCheck.purchased}). Purchase more seats or upgrade your plan.`,
+          upgradeUrl: `${process.env.PUBLIC_APP_URL ?? 'https://portal.taskio.digital'}/billing/upgrade`,
+        });
+      }
+    } catch (err: any) {
+      // Re-throw RpcExceptions (seat limit); swallow connectivity errors so invite still works if billing-svc is down
+      if (err?.error?.code === 'SEAT_LIMIT_REACHED' || err?.code === 'SEAT_LIMIT_REACHED') throw err;
+    }
+    const email = payload.email.toLowerCase();
     const existing = await this.userRepo.findOne({
       where: {
-        email: payload.email.toLowerCase(),
+        email,
         organizationId: payload.orgId,
       },
     });
@@ -427,18 +549,22 @@ export class UserSvcController {
         message: 'Email already in organization',
       });
     }
+    const existingAnyOrg = await this.userRepo.findOne({ where: { email } });
+    const authUserId = existingAnyOrg?.authUserId ?? uuidv4();
+    const membershipId = uuidv4();
     const { token } = await firstValueFrom(
       this.authClient.send(NATS_PATTERNS.AUTH.INVITE_CREATE, {
         orgId: payload.orgId,
-        email: payload.email.toLowerCase(),
+        email,
         role: payload.role,
       }),
     );
     const user = await this.userRepo.save(
       this.userRepo.create({
-        id: uuidv4(),
+        id: membershipId,
+        authUserId,
         organizationId: payload.orgId,
-        email: payload.email.toLowerCase(),
+        email,
         firstName: payload.firstName ?? '',
         lastName: payload.lastName ?? '',
         avatarUrl: payload.avatarUrl ?? null,
@@ -627,6 +753,8 @@ export class UserSvcController {
       userId: payload.id,
       orgId: payload.orgId,
     });
+    // Decrement seat count in billing-svc (fire-and-forget)
+    this.billingClient.emit(NATS_PATTERNS.BILLING.DECREMENT_SEATS, { orgId: payload.orgId });
     return user;
   }
 
@@ -640,6 +768,8 @@ export class UserSvcController {
       userId: payload.id,
       orgId: payload.orgId,
     });
+    // Increment seat count in billing-svc (fire-and-forget)
+    this.billingClient.emit(NATS_PATTERNS.BILLING.INCREMENT_SEATS, { orgId: payload.orgId });
     return user;
   }
 
@@ -824,15 +954,324 @@ export class UserSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.USER.LIST_ORGS)
-  async listOrgs(@Payload() payload: { page?: number; limit?: number }) {
+  async listOrgs(
+    @Payload()
+    payload: { page?: number; limit?: number; search?: string; isActive?: boolean },
+  ) {
     const page = Math.max(1, payload.page ?? 1);
     const limit = Math.max(1, Math.min(payload.limit ?? 20, 100));
-    const [data, total] = await this.orgRepo.findAndCount({
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const qb = this.orgRepo.createQueryBuilder('o').orderBy('o.createdAt', 'DESC');
+    if (payload.search?.trim()) {
+      const q = `%${payload.search.trim()}%`;
+      qb.andWhere('(o.name ILIKE :q OR o.slug ILIKE :q)', { q });
+    }
+    if (payload.isActive !== undefined) {
+      qb.andWhere('o.isActive = :isActive', { isActive: payload.isActive });
+    }
+    qb.skip((page - 1) * limit).take(limit);
+    const [data, total] = await qb.getManyAndCount();
     return { data, total, page, limit };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ORG_BY_ID)
+  async getOrgById(
+    @Payload() payload: { orgId: string; callerService?: string },
+  ) {
+    const caller = payload.callerService?.trim();
+    if (!caller || !NATS_INTERNAL_CALLERS.includes(caller as (typeof NATS_INTERNAL_CALLERS)[number])) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Unauthorized NATS caller for GET_ORG_BY_ID',
+      });
+    }
+    const org = await this.orgRepo.findOne({ where: { id: payload.orgId } });
+    if (!org) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    const userCount = await this.userRepo.count({ where: { organizationId: org.id } });
+    return { ...org, userCount };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_ORGS_BY_IDS)
+  async getOrgsByIds(
+    @Payload() payload: { orgIds: string[]; callerService?: string },
+  ) {
+    assertNatsInternalCaller(payload.callerService);
+    const ids = [...new Set((payload.orgIds ?? []).filter(Boolean))];
+    if (!ids.length) return [];
+    const orgs = await this.orgRepo.find({ where: { id: In(ids) } });
+    return orgs.map((org) => ({
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      plan: org.plan,
+      isActive: org.isActive,
+      createdAt: org.createdAt,
+    }));
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_ORG_STATUS)
+  async updateOrgStatus(
+    @Payload() payload: { targetOrgId: string; isActive: boolean },
+  ) {
+    const org = await this.orgRepo.findOne({ where: { id: payload.targetOrgId } });
+    if (!org) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    org.isActive = payload.isActive;
+    await this.orgRepo.save(org);
+    this.eventClient.emit(payload.isActive ? 'org.activated' : 'org.deactivated', {
+      orgId: org.id,
+      slug: org.slug,
+    });
+    return org;
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.UPDATE_ORG_TENANT)
+  async updateOrgTenant(
+    @Payload()
+    payload: {
+      targetOrgId: string;
+      tenantTier?: string;
+      dbConnectionKey?: string | null;
+      customDomain?: string | null;
+    },
+  ) {
+    const org = await this.orgRepo.findOne({ where: { id: payload.targetOrgId } });
+    if (!org) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    if (payload.tenantTier !== undefined) org.tenantTier = payload.tenantTier;
+    if (payload.dbConnectionKey !== undefined) org.dbConnectionKey = payload.dbConnectionKey;
+    if (payload.customDomain !== undefined) org.customDomain = payload.customDomain;
+    return this.orgRepo.save(org);
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.CHECK_ORG_ACTIVE)
+  async checkOrgActive(@Payload() payload: { orgId: string }) {
+    const org = await this.orgRepo.findOne({
+      where: { id: payload.orgId },
+      select: ['id', 'isActive'],
+    });
+    return { active: org?.isActive === true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.COUNT_BY_ORG)
+  async countByOrg(@Payload() payload: { orgId: string }) {
+    const count = await this.userRepo.count({
+      where: { organizationId: payload.orgId, status: UserStatus.ACTIVE },
+    });
+    return { count };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.REQUEST_GDPR_EXPORT)
+  async requestGdprExport(@Payload() payload: { orgId: string; userId: string }) {
+    throw new RpcException({
+      code: 'DEPRECATED',
+      message: 'Use compliance-svc via POST /v1/compliance/gdpr/export',
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.REQUEST_GDPR_DELETE)
+  async requestGdprDelete(
+    @Payload() payload: { orgId: string; userId: string; confirm?: boolean },
+  ) {
+    throw new RpcException({
+      code: 'DEPRECATED',
+      message: 'Use compliance-svc via POST /v1/compliance/gdpr/delete',
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.CHECK_LEGAL_HOLD)
+  async checkLegalHold(@Payload() payload: { orgId: string }) {
+    const org = await this.orgRepo.findOne({
+      where: { id: payload.orgId },
+      select: ['id', 'legalHold'],
+    });
+    return { legalHold: org?.legalHold === true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    const [org, users, teamsResult] = await Promise.all([
+      this.orgRepo.findOne({ where: { id: payload.orgId } }),
+      this.userRepo.find({
+        where: { organizationId: payload.orgId },
+        select: [
+          'id',
+          'email',
+          'firstName',
+          'lastName',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt',
+        ],
+      }),
+      this.teamService.listTeams(payload.orgId, { page: 1, limit: 1000 }),
+    ]);
+    return {
+      organization: org
+        ? {
+            id: org.id,
+            name: org.name,
+            slug: org.slug,
+            plan: org.plan,
+            timezone: org.timezone,
+            createdAt: org.createdAt,
+          }
+        : null,
+      users,
+      teams: teamsResult.data,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.LIST_AUTH_USER_IDS)
+  async listAuthUserIds(@Payload() payload: { orgId: string }) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const users = await this.userRepo.find({
+      where: { organizationId: payload.orgId },
+      select: ['authUserId'],
+    });
+    return {
+      authUserIds: users.map((u) => u.authUserId).filter((id): id is string => Boolean(id)),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.PROVISION_SSO_USER)
+  async provisionSsoUser(
+    @Payload()
+    payload: {
+      orgId: string;
+      email: string;
+      firstName?: string;
+      lastName?: string;
+      role?: string;
+    },
+  ) {
+    const email = payload.email.toLowerCase().trim();
+    const existing = await this.userRepo.findOne({
+      where: { organizationId: payload.orgId, email },
+    });
+    if (existing) {
+      if (existing.status === 'inactive') {
+        existing.status = 'active' as UserStatus;
+        await this.userRepo.save(existing);
+      }
+      return {
+        userId: existing.id,
+        authUserId: existing.authUserId,
+        email: existing.email,
+        role: existing.role,
+        provisioned: false,
+      };
+    }
+
+    const role = (payload.role ?? 'employee') as import('@rwptms/shared').UserRole;
+    if (role === UserRole.SUPER_ADMIN) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'super_admin is not a valid customer role',
+      });
+    }
+
+    const existingAnyOrg = await this.userRepo.findOne({ where: { email } });
+    const authUserId = existingAnyOrg?.authUserId ?? uuidv4();
+    const user = await this.userRepo.save(
+      this.userRepo.create({
+        id: uuidv4(),
+        authUserId,
+        organizationId: payload.orgId,
+        email,
+        firstName: payload.firstName ?? '',
+        lastName: payload.lastName ?? '',
+        role: role as never,
+        status: UserStatus.ACTIVE,
+      }),
+    );
+    return {
+      userId: user.id,
+      authUserId: user.authUserId,
+      email: user.email,
+      role: user.role,
+      provisioned: true,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    const org = await this.orgRepo.findOne({ where: { id: payload.orgId } });
+    if (!org) {
+      return { deleted: false, reason: 'not_found' };
+    }
+    if (org.legalHold) {
+      throw new RpcException({
+        code: 'LEGAL_HOLD_ACTIVE',
+        message: 'Organization is under legal hold',
+      });
+    }
+    const users = await this.userRepo.find({
+      where: { organizationId: payload.orgId },
+    });
+    for (const user of users) {
+      user.email = `deleted-${user.id}@anonymized.local`;
+      user.firstName = 'Deleted';
+      user.lastName = 'User';
+      user.status = 'inactive' as UserStatus;
+      user.avatarUrl = null;
+      user.phone = null;
+    }
+    if (users.length > 0) {
+      await this.userRepo.save(users);
+    }
+    org.isActive = false;
+    org.name = `Deleted Org ${payload.orgId.slice(0, 8)}`;
+    await this.orgRepo.save(org);
+    return {
+      deleted: true,
+      orgId: payload.orgId,
+      mode: 'anonymized',
+      usersAnonymized: users.length,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.RESOLVE_ORG_BY_SLUG)
+  async resolveOrgBySlug(@Payload() payload: { slug: string }) {
+    const org = await this.orgRepo.findOne({
+      where: { slug: payload.slug.toLowerCase().trim() },
+    });
+    if (!org) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Organization not found' });
+    }
+    return { orgId: org.id, slug: org.slug, name: org.name };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.RESOLVE_MEMBER_BY_EMAIL)
+  async resolveMemberByEmail(
+    @Payload() payload: { orgId: string; email: string },
+  ) {
+    const user = await this.userRepo.findOne({
+      where: {
+        organizationId: payload.orgId,
+        email: payload.email.toLowerCase().trim(),
+      },
+    });
+    if (!user) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'User not found in organization' });
+    }
+    return {
+      userId: user.id,
+      authUserId: user.authUserId,
+      email: user.email,
+      role: user.role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.USER.UPDATE_ORG_PLAN)
@@ -863,12 +1302,136 @@ export class UserSvcController {
     return org;
   }
 
+  /**
+   * Projection sync: billing-svc is the single source of truth for a tenant's
+   * plan. We mirror it onto organizations.plan / maxUsers so reads that don't
+   * call billing (e.g. the user profile) stay correct.
+   */
+  @EventPattern('billing.subscription.changed')
+  async onBillingSubscriptionChanged(
+    @Payload()
+    payload: {
+      orgId: string;
+      planSlug?: string | null;
+      maxUsers?: number | null;
+    },
+  ) {
+    if (!payload?.orgId || !payload.planSlug) return;
+    const org = await this.orgRepo.findOne({ where: { id: payload.orgId } });
+    if (!org) return;
+    let dirty = false;
+    if (org.plan !== payload.planSlug) {
+      org.plan = payload.planSlug;
+      dirty = true;
+    }
+    if (payload.maxUsers != null && org.maxUsers !== payload.maxUsers) {
+      org.maxUsers = payload.maxUsers;
+      dirty = true;
+    }
+    if (dirty) await this.orgRepo.save(org);
+  }
+
   @MessagePattern(NATS_PATTERNS.USER.PLATFORM_STATS)
   async platformStats() {
-    const [totalOrgs, totalUsers] = await Promise.all([
+    const [totalOrgs, totalUsers, activeOrgs] = await Promise.all([
       this.orgRepo.count(),
       this.userRepo.count(),
+      this.orgRepo.count({ where: { isActive: true } }),
     ]);
-    return { totalOrgs, totalUsers };
+    return {
+      totalOrgs,
+      totalUsers,
+      activeOrgs,
+      inactiveOrgs: totalOrgs - activeOrgs,
+    };
+  }
+
+  /**
+   * Platform-only: provision an org + associate the already-created auth user
+   * as org_admin. Called by platform-svc after AUTH.PROVISION_TENANT_ADMIN.
+   */
+  @MessagePattern(NATS_PATTERNS.USER.PROVISION_TENANT)
+  async provisionTenant(
+    @Payload()
+    payload: {
+      userId: string;
+      authUserId: string;
+      email: string;
+      firstName?: string;
+      lastName?: string;
+      orgName: string;
+      timezone?: string;
+      linkedExistingAccount?: boolean;
+      activateImmediately?: boolean;
+    },
+  ) {
+    const email = payload.email.toLowerCase();
+
+    const baseSlug = slugFromName(payload.orgName) || 'org';
+    let slug = baseSlug;
+    let n = 0;
+    while (await this.orgRepo.findOne({ where: { slug } })) {
+      slug = `${baseSlug}-${++n}`;
+    }
+
+    const org = await this.orgRepo.save(
+      this.orgRepo.create({
+        name: payload.orgName.trim(),
+        slug,
+        timezone: payload.timezone ?? 'UTC',
+      }),
+    );
+
+    const membershipActive =
+      payload.activateImmediately === true ||
+      payload.linkedExistingAccount === true;
+
+    const authUserId = payload.authUserId?.trim() || payload.userId;
+
+    try {
+      const user = await this.userRepo.save(
+        this.userRepo.create({
+          id: payload.userId,
+          authUserId,
+          organizationId: org.id,
+          email,
+          firstName: (payload.firstName ?? '').trim(),
+          lastName: (payload.lastName ?? '').trim(),
+          role: UserRole.ORG_ADMIN,
+          status: membershipActive ? UserStatus.ACTIVE : UserStatus.INVITED,
+          timezone: payload.timezone ?? 'UTC',
+        }),
+      );
+
+      this.eventClient.emit('org.registered', {
+        orgId: org.id,
+        adminUserId: user.id,
+        memberIds: [user.id],
+      });
+
+      this.billingClient.emit(NATS_PATTERNS.BILLING.CREATE_FREE_SUBSCRIPTION, {
+        orgId: org.id,
+        billingEmail: email,
+      });
+
+      const workspaceUrl = workspaceUrlFromOrg(org);
+      return { orgId: org.id, slug, workspaceUrl, user, organization: org };
+    } catch (e) {
+      await this.orgRepo.delete({ id: org.id }).catch(() => undefined);
+      if (e instanceof QueryFailedError) {
+        const pgCode = (e.driverError as { code?: string })?.code;
+        if (pgCode === '23505') {
+          throw new RpcException({
+            code: 'PROVISION_CONFLICT',
+            message:
+              'This admin is already a member of an organization with this email in the target workspace',
+          });
+        }
+      }
+      throw new RpcException({
+        code: 'PROVISION_FAILED',
+        message: 'Could not create the tenant organization membership',
+      });
+    }
   }
 }

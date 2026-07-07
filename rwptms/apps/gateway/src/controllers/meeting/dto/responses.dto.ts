@@ -135,6 +135,21 @@ export class MeetingDto {
   @ApiProperty({ type: MeetingSettingsResponseDto })
   settings!: MeetingSettingsResponseDto;
 
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['a1b2c3d4-e5f6-7890-abcd-ef1234567890'],
+  })
+  linkedTaskIds!: string[];
+
+  @ApiPropertyOptional({
+    example: 'https://recordings.rwptms.com/meetings/20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+    nullable: true,
+  })
+  recordingUrl!: string | null;
+
+  @ApiPropertyOptional({ example: 1820, nullable: true })
+  recordingDurationSec!: number | null;
+
   @ApiProperty({ example: '2026-06-18T08:30:00.000Z' })
   createdAt!: string;
 

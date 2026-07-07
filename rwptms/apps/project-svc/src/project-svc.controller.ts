@@ -6,14 +6,14 @@ import { Payload } from '@nestjs/microservices/decorators/payload.decorator';
 import { RpcException } from '@nestjs/microservices/exceptions/rpc-exception';
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm/dist/common/typeorm.decorators';
-import { Repository } from 'typeorm';
+import { Repository, In } from 'typeorm';
 import type {
   ProjectCapability,
   ProjectCapabilityResource,
   WorkflowConfigV2,
   WorkflowStatusCategory,
 } from '@rwptms/shared';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { ColumnService } from './services/column.service';
 import { ProjectService } from './services/project.service';
 import { AutomationSeedService } from './services/automation-seed.service';
@@ -31,6 +31,7 @@ import {
   SprintSnapshot,
   Workflow,
 } from './entities';
+import { ProjectTemplate } from './entities/project-template.entity';
 import { ProjectStatus, SprintStatus } from './constants/enums';
 import { deriveKeyFromName } from './utils/derive-project-key';
 import { ProjectPermissionService } from './services/project-permission.service';
@@ -71,6 +72,8 @@ export class ProjectSvcController {
     private readonly versionRepo: Repository<ProjectVersion>,
     @InjectRepository(ProjectKeySequence)
     private readonly keySeqRepo: Repository<ProjectKeySequence>,
+    @InjectRepository(ProjectTemplate)
+    private readonly templateRepo: Repository<ProjectTemplate>,
     private readonly projectService: ProjectService,
     private readonly columnService: ColumnService,
     private readonly automationSeed: AutomationSeedService,
@@ -79,6 +82,7 @@ export class ProjectSvcController {
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {}
 
   private defaultWorkflowV2(): WorkflowConfigV2 {
@@ -216,6 +220,26 @@ export class ProjectSvcController {
       teamIds?: string[];
     },
   ) {
+    if (this.billingClient) {
+      try {
+        const quota = await firstValueFrom(
+          this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_QUOTA, {
+            orgId: payload.orgId,
+            metric: 'projects',
+            delta: 1,
+          }),
+        );
+        if (quota?.allowed === false) {
+          throw new RpcException({
+            code: quota.code ?? 'PROJECT_LIMIT_REACHED',
+            message: 'Project limit reached for your plan',
+          });
+        }
+      } catch (err) {
+        if (err instanceof RpcException) throw err;
+      }
+    }
+
     const normalizedName = payload.name.trim();
     const duplicate = await this.projectRepo
       .createQueryBuilder('p')
@@ -375,7 +399,21 @@ export class ProjectSvcController {
 
     await this.automationSeed.seedTemplatesForProject(project.id);
 
+    this.eventClient.emit('project.updated', {
+      projectId: project.id,
+      orgId: project.organizationId,
+      name: project.name,
+    });
+
     return { ...project, columns };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.COUNT_BY_ORG)
+  async countByOrg(@Payload() payload: { orgId: string }) {
+    const count = await this.projectRepo.count({
+      where: { organizationId: payload.orgId, status: ProjectStatus.Active },
+    });
+    return { count };
   }
 
   @MessagePattern(NATS_PATTERNS.PROJECT.LIST)
@@ -462,6 +500,7 @@ export class ProjectSvcController {
       try {
         const overdue = await firstValueFrom(
           this.taskClient.send(NATS_PATTERNS.TASK.COUNT_OVERDUE_BY_PROJECT_IDS, {
+            orgId: payload.orgId,
             projectIds: scopedProjectIds,
           }),
         );
@@ -499,6 +538,7 @@ export class ProjectSvcController {
         memberCount: memberCountByProject.get(project.id) ?? 0,
         progress: await this.projectService.computeProgress(
           project.id,
+          payload.orgId,
           this.taskClient,
         ),
       })),
@@ -530,8 +570,14 @@ export class ProjectSvcController {
   @MessagePattern(NATS_PATTERNS.PROJECT.GET_BY_ID)
   async getById(
     @Payload()
-    payload: { userId: string; orgId?: string; id: string; authRole?: string },
+    payload: { userId: string; orgId: string; id: string; authRole?: string },
   ) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'organizationId is required',
+      });
+    }
     await this.projectService.assertViewAccess(
       payload.userId,
       payload.id,
@@ -539,11 +585,9 @@ export class ProjectSvcController {
       payload.authRole,
     );
 
-    const where: { id: string; organizationId?: string } = { id: payload.id };
-    if (payload.orgId && payload.orgId.trim()) {
-      where.organizationId = payload.orgId;
-    }
-    const project = await this.projectRepo.findOne({ where });
+    const project = await this.projectRepo.findOne({
+      where: { id: payload.id, organizationId: payload.orgId },
+    });
     if (!project) {
       throw new RpcException({
         code: 'NOT_FOUND',
@@ -559,7 +603,7 @@ export class ProjectSvcController {
         order: { position: 'ASC' },
       }),
       this.boardRepo.findOne({ where: { projectId: project.id } }),
-      this.projectService.computeProgress(project.id, this.taskClient),
+      this.projectService.computeProgress(project.id, payload.orgId, this.taskClient),
     ]);
 
     return {
@@ -575,8 +619,14 @@ export class ProjectSvcController {
   @MessagePattern(NATS_PATTERNS.PROJECT.GET_STATS)
   async getProjectStats(
     @Payload()
-    payload: { userId: string; orgId?: string; projectId: string; authRole?: string },
+    payload: { userId: string; orgId: string; projectId: string; authRole?: string },
   ) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'organizationId is required',
+      });
+    }
     const role = (payload.authRole ?? '').toLowerCase();
     const isOrgWideRole = role === 'org_admin' || role === 'super_admin';
     if (isOrgWideRole) {
@@ -595,10 +645,10 @@ export class ProjectSvcController {
       );
     }
 
-    const where: { id: string; organizationId?: string } = { id: payload.projectId };
-    if (payload.orgId && payload.orgId.trim()) {
-      where.organizationId = payload.orgId;
-    }
+    const where: { id: string; organizationId: string } = {
+      id: payload.projectId,
+      organizationId: payload.orgId,
+    };
 
     const project = await this.projectRepo.findOne({ where });
     if (!project) {
@@ -608,7 +658,11 @@ export class ProjectSvcController {
       });
     }
 
-    return this.projectService.computeProgress(payload.projectId, this.taskClient);
+    return this.projectService.computeProgress(
+      payload.projectId,
+      payload.orgId,
+      this.taskClient,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.PROJECT.LIST_MEMBERS)
@@ -815,6 +869,12 @@ export class ProjectSvcController {
       await this.boardRepo.save(board);
     }
 
+    this.eventClient.emit('project.updated', {
+      projectId: saved.id,
+      orgId: saved.organizationId,
+      name: saved.name,
+    });
+
     return saved;
   }
 
@@ -877,6 +937,7 @@ export class ProjectSvcController {
     const board = await this.getDefaultBoard(payload.projectId);
     return this.projectService.getKanbanBoard(
       payload.projectId,
+      payload.orgId,
       board?.id ?? null,
       board?.boardFilter ?? null,
       this.taskClient,
@@ -1894,5 +1955,80 @@ export class ProjectSvcController {
     } catch {
       return { workflow: DEFAULT_WORKFLOW_CONFIG_V1 };
     }
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const projects = await this.projectRepo.find({ where: { organizationId: orgId } });
+    const projectIds = projects.map((p) => p.id);
+    const [members, sprints] = await Promise.all([
+      projectIds.length
+        ? this.projectMemberRepo.find({ where: { projectId: In(projectIds) } })
+        : [],
+      projectIds.length
+        ? this.sprintRepo.find({ where: { projectId: In(projectIds) } })
+        : [],
+    ]);
+    return {
+      projects,
+      members,
+      sprints,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const result = await this.projectRepo.delete({ organizationId: payload.orgId });
+    return {
+      deleted: true,
+      orgId: payload.orgId,
+      mode: 'hard_delete',
+      projectsRemoved: result.affected ?? 0,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_PROJECT_TEMPLATES)
+  async listProjectTemplates() {
+    return this.templateRepo.find({ order: { name: 'ASC' } });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_FROM_TEMPLATE)
+  async createFromTemplate(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      templateSlug: string;
+      name: string;
+      key?: string;
+    },
+  ) {
+    const template = await this.templateRepo.findOne({
+      where: { slug: payload.templateSlug },
+    });
+    if (!template) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Template not found' });
+    }
+    const project = await this.createProject({
+      userId: payload.userId,
+      orgId: payload.orgId,
+      name: payload.name,
+      key: payload.key,
+      type: 'kanban',
+    });
+    return {
+      project,
+      template: { slug: template.slug, name: template.name },
+    };
   }
 }

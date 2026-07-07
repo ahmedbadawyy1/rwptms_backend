@@ -8,7 +8,7 @@ import { firstValueFrom, timeout, catchError, of } from 'rxjs';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { DateTime } from 'luxon';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { Screenshot } from './entities/screenshot.entity';
 import { ImageService } from './services/image.service';
 import { StorageService } from './services/storage.service';
@@ -68,6 +68,7 @@ type UploadMetadataPayload = {
   fileSize: number;
   checksum: string;
   capturedAt: string;
+  windowTitle?: string;
   retentionDays?: number;
 };
 
@@ -268,6 +269,7 @@ export class ScreenshotSvcController {
         thumbnailPath: thumbPath,
         checksum: computedChecksum,
         capturedAt,
+        windowTitle: payload.windowTitle?.trim() || null,
         uploadedAt,
         retentionDays,
         expiresAt,
@@ -368,6 +370,7 @@ export class ScreenshotSvcController {
         thumbnailPath: payload.thumbnailPath,
         checksum: payload.checksum,
         capturedAt,
+        windowTitle: payload.windowTitle?.trim() || null,
         uploadedAt,
         retentionDays,
         expiresAt,
@@ -765,5 +768,51 @@ export class ScreenshotSvcController {
       this.logger.log(
         `Retention: deleted ${expired.length} expired screenshots`,
       );
+  }
+
+  @MessagePattern(NATS_PATTERNS.SCREENSHOT.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const screenshots = await this.screenshotRepo.find({
+      where: { organizationId: payload.orgId },
+      select: [
+        'id',
+        'userId',
+        'workSessionId',
+        'capturedAt',
+        'windowTitle',
+        'fileSize',
+        'checksum',
+        'status',
+        'retentionDays',
+        'createdAt',
+      ],
+    });
+    return { screenshots, exportedAt: new Date().toISOString() };
+  }
+
+  @MessagePattern(NATS_PATTERNS.SCREENSHOT.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const prefix = `screenshots/${orgId}/`;
+    const keys = await this.storageService.listKeysWithPrefix(prefix);
+    for (const key of keys) {
+      await this.storageService.deleteFromS3(key);
+    }
+    const result = await this.screenshotRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      objectsPurged: keys.length,
+      rowsRemoved: result.affected ?? 0,
+    };
   }
 }

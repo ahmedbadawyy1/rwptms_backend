@@ -20,7 +20,6 @@ import {
   ApiBody,
   ApiBadRequestResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiUnauthorizedResponse,
   ApiOperation,
@@ -32,10 +31,12 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole, RequiresFeature, EntitlementGuard, FeatureKey, AllowsApiKey, AuditAction } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
-import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { WorkspaceOrApiKeyGuard } from '../../auth/workspace-or-api-key.guard';
+import { OAuthScopeGuard } from '../../auth/oauth-scope.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { type IPaginationMeta } from '@rwptms/shared';
 import {
   CreateProjectDto,
@@ -73,14 +74,11 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   description: 'Missing/invalid access token.',
   type: ApiErrorEnvelopeDto,
 })
-@ApiForbiddenResponse({
-  description:
-    'Insufficient permissions for org/project operation (role guard or service-level ACL).',
-  type: ApiErrorEnvelopeDto,
-})
+@ApiEntitlementForbiddenResponse()
 @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'projects', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.CORE_PM)
 export class ProjectController {
   constructor(
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
@@ -106,6 +104,7 @@ export class ProjectController {
     description: 'Validation error',
     type: ApiErrorEnvelopeDto,
   })
+  @AuditAction('project.created', 'project')
   async create(
     @CurrentUser() user: IAuthUser,
     @Body() dto: CreateProjectDto,
@@ -117,6 +116,34 @@ export class ProjectController {
         orgId: user.orgId,
         ...dto,
       }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('from-template')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Create project from built-in template' })
+  async createFromTemplate(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { templateSlug: string; name: string; key?: string },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_FROM_TEMPLATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('templates')
+  @ApiOperation({ summary: 'List built-in project templates' })
+  async listTemplates(@Req() req: { requestId?: string }) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_PROJECT_TEMPLATES, {}),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
@@ -173,6 +200,7 @@ export class ProjectController {
   }
 
   @Get()
+  @AllowsApiKey('projects:read')
   @ApiOperation({ summary: 'List projects' })
   @ApiResponse({
     status: 200,
@@ -231,6 +259,7 @@ export class ProjectController {
   }
 
   @Post('sprints/:sprintId/start')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Start sprint' })
@@ -252,6 +281,7 @@ export class ProjectController {
   }
 
   @Post('sprints/:sprintId/complete')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Complete sprint' })
@@ -278,6 +308,7 @@ export class ProjectController {
   }
 
   @Get(':id/sprints')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @ApiOperation({ summary: 'List sprints for project' })
   @ApiResponse({
     status: 200,
@@ -301,6 +332,7 @@ export class ProjectController {
   }
 
   @Post(':id/sprints')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
@@ -326,6 +358,7 @@ export class ProjectController {
   }
 
   @Get(':id/epics')
+  @RequiresFeature(FeatureKey.PM_EPICS)
   @ApiOperation({ summary: 'List epics (placeholder until task-svc aggregates)' })
   @ApiResponse({
     status: 200,
@@ -659,6 +692,7 @@ export class ProjectController {
     description: 'Archived',
     type: ProjectSuccessResponseDto,
   })
+  @AuditAction('project.archived', 'project')
   async archive(
     @CurrentUser() user: IAuthUser,
     @Param('id') id: string,
@@ -1004,6 +1038,159 @@ export class ProjectController {
         authRole: user.role,
         projectId: id,
         teamId: teamId?.trim() || undefined,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/fields')
+  @ApiOperation({ summary: 'List custom field definitions for project' })
+  async listFields(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_FIELD_DEFINITIONS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/fields')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Create custom field definition' })
+  async createField(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      fieldKey: string;
+      label: string;
+      type: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_FIELD_DEFINITION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/fields/:fieldId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Update custom field definition' })
+  async updateField(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Body()
+    body: {
+      label?: string;
+      type?: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_FIELD_DEFINITION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        fieldId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/fields/:fieldId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Delete custom field definition' })
+  async deleteField(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_FIELD_DEFINITION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        fieldId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/automations')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Create user-defined automation rule' })
+  async createAutomation(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      name: string;
+      triggerType: string;
+      triggerConfig?: Record<string, unknown>;
+      conditionType: string;
+      conditionConfig?: Record<string, unknown>;
+      actionType: string;
+      actionConfig?: Record<string, unknown>;
+      isActive?: boolean;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_AUTOMATION_RULE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/automations/:ruleId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Delete automation rule' })
+  async deleteAutomation(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('ruleId') ruleId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_AUTOMATION_RULE, {
+        orgId: user.orgId,
+        projectId: id,
+        ruleId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

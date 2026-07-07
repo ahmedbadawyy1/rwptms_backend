@@ -11,7 +11,6 @@ import {
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
@@ -22,7 +21,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { firstValueFrom, catchError, throwError, timeout } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { validate as validateUuid } from 'uuid';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
@@ -37,20 +36,22 @@ import {
   AgentSessionSyncResponseDto,
   HeartbeatDto,
 } from './dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 const AGENT_SVC_TIMEOUT_MS = 15_000;
 
 @ApiTags('Agent')
 @ApiBearerAuth('access-token')
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 /** Heartbeats + activity batches exceed global IP limits; JWT identifies the agent user. */
 @SkipThrottle()
 @Controller({ path: 'agent', version: '1' })
-@UseGuards(AgentJwtGuard)
+@UseGuards(AgentJwtGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.MONITOR_AGENT)
 export class AgentController {
   constructor(
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,

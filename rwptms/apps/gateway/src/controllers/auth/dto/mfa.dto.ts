@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Length } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, Length } from 'class-validator';
 
 export class MfaVerifyDto {
   @ApiProperty({
@@ -33,6 +33,16 @@ export class MfaChallengeDto {
   @IsString()
   @Length(6, 6)
   code!: string;
+
+  @ApiPropertyOptional({ description: 'Organization when user has multiple memberships' })
+  @IsOptional()
+  @IsString()
+  orgId?: string;
+
+  @ApiPropertyOptional({ description: 'Workspace slug from subdomain login' })
+  @IsOptional()
+  @IsString()
+  workspaceSlug?: string;
 }
 
 export class MfaSendOtpDto {

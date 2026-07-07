@@ -21,14 +21,38 @@ export interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
+  scope?: string;
+}
+
+/** Fresh billing claims loaded on token refresh (not from stale refresh JWT). */
+export interface BillingClaimsForToken {
+  orgPlan?: string | null;
+  subscriptionStatus?: string | null;
+  entitlements?: string[] | null;
+  trialEndsAt?: string | null;
+  quotas?: AccessPayload['quotas'] | null;
 }
 
 export interface AccessPayload {
   sub: string;
   org: string;
   role: UserRole;
-  /** Billing / tier plan slug from user-svc (e.g. starter, enterprise). Optional on legacy tokens. */
+  aud?: 'workspace' | 'platform' | 'mfa-challenge' | 'login-session';
+  /** Billing / tier plan slug from billing-svc (e.g. free, team, business). */
   orgPlan?: string;
+  /** Current subscription status (trialing | active | past_due | canceled | unpaid). */
+  subscriptionStatus?: string;
+  /** Compact feature-key list (enabled features). Omitted on legacy tokens. */
+  entitlements?: string[];
+  trialEndsAt?: string | null;
+  quotas?: {
+    seats?: { used: number; limit: number | null };
+    projects?: { used: number; limit: number | null };
+    storageGb?: { used: number; limit: number | null };
+  };
+  /** OAuth2 granted scopes (dot-notation integration scopes). */
+  scopes?: string[];
+  authType?: 'jwt' | 'oauth';
   jti: string;
   iat: number;
   exp: number;
@@ -41,6 +65,16 @@ export interface MfaPayload {
   iat: number;
   exp: number;
 }
+
+export interface LoginSessionPayload {
+  sub: string;
+  aud: 'login-session';
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+const LOGIN_SESSION_TTL_SEC = 5 * 60;
 
 export interface AuthSessionView {
   id: string;
@@ -108,25 +142,50 @@ export class TokenService {
   }
 
   async generateTokenPair(
-    userId: string,
+    membershipUserId: string,
     orgId: string,
     role: UserRole,
     ipAddress?: string,
     userAgent?: string,
     orgPlan?: string | null,
+    subscriptionStatus?: string | null,
+    entitlements?: string[] | null,
+    authUserId?: string,
+    trialEndsAt?: string | Date | null,
+    quotas?: AccessPayload['quotas'] | null,
+    oauth?: { scopes: string[]; authType: 'oauth' },
   ): Promise<TokenPair> {
+    const sessionOwnerId = authUserId ?? membershipUserId;
     const jti = uuidv4();
     const planClaim =
       orgPlan != null && String(orgPlan).trim() !== ''
         ? String(orgPlan).trim()
         : undefined;
+    const statusClaim = subscriptionStatus?.trim() || undefined;
+    const entClaim = entitlements?.length ? entitlements : undefined;
+    const trialClaim =
+      trialEndsAt != null
+        ? typeof trialEndsAt === 'string'
+          ? trialEndsAt
+          : trialEndsAt.toISOString()
+        : undefined;
+    const oauthScopes = oauth?.scopes?.length ? oauth.scopes : undefined;
+
     const accessToken = jwt.sign(
       {
-        sub: userId,
+        sub: membershipUserId,
         org: orgId,
         role,
+        aud: 'workspace',
         jti,
         ...(planClaim != null ? { orgPlan: planClaim } : {}),
+        ...(statusClaim != null ? { subscriptionStatus: statusClaim } : {}),
+        ...(entClaim != null ? { entitlements: entClaim } : {}),
+        ...(trialClaim != null ? { trialEndsAt: trialClaim } : {}),
+        ...(quotas != null ? { quotas } : {}),
+        ...(oauthScopes != null && oauth
+          ? { scopes: oauthScopes, authType: oauth.authType }
+          : {}),
       } as Omit<AccessPayload, 'iat' | 'exp'>,
       this.privateKey,
       { algorithm: 'RS256', expiresIn: ACCESS_TTL_SEC },
@@ -134,7 +193,7 @@ export class TokenService {
 
     const refreshId = uuidv4();
     const refreshPayload = {
-      sub: userId,
+      sub: membershipUserId,
       org: orgId,
       role,
       jti: refreshId,
@@ -150,20 +209,21 @@ export class TokenService {
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SEC * 1000);
     await this.refreshTokenRepo.save({
       id: refreshId,
-      userId,
+      userId: sessionOwnerId,
       tokenHash,
       expiresAt,
       ipAddress: ipAddress ?? null,
       userAgent: userAgent ?? null,
     });
 
-    await this.redis.sadd(USER_JTIS_KEY(userId), jti);
-    await this.redis.expire(USER_JTIS_KEY(userId), REFRESH_TTL_SEC);
+    await this.redis.sadd(USER_JTIS_KEY(sessionOwnerId), jti);
+    await this.redis.expire(USER_JTIS_KEY(sessionOwnerId), REFRESH_TTL_SEC);
 
     return {
       accessToken,
       refreshToken,
       expiresIn: ACCESS_TTL_SEC,
+      ...(oauthScopes != null ? { scope: oauthScopes.join(' ') } : {}),
     };
   }
 
@@ -172,6 +232,24 @@ export class TokenService {
       algorithms: ['RS256'],
     }) as AccessPayload;
     return decoded;
+  }
+
+  generateLoginSessionToken(authUserId: string): string {
+    return jwt.sign(
+      { sub: authUserId, aud: 'login-session', jti: uuidv4() },
+      this.privateKey,
+      { algorithm: 'RS256', expiresIn: LOGIN_SESSION_TTL_SEC },
+    );
+  }
+
+  verifyLoginSessionToken(token: string): { authUserId: string } {
+    const decoded = jwt.verify(token, this.publicKey, {
+      algorithms: ['RS256'],
+    }) as LoginSessionPayload;
+    if (decoded.aud !== 'login-session') {
+      throw new Error('Invalid login session token');
+    }
+    return { authUserId: decoded.sub };
   }
 
   async blacklistJti(
@@ -185,6 +263,7 @@ export class TokenService {
     oldRefreshToken: string,
     ipAddress?: string,
     userAgent?: string,
+    billingFetcher?: (orgId: string) => Promise<BillingClaimsForToken | null>,
   ): Promise<TokenPair | null> {
     let decoded: {
       sub: string;
@@ -230,13 +309,22 @@ export class TokenService {
       { revokedAt: new Date() },
     );
 
+    const billingClaims = billingFetcher
+      ? await billingFetcher(decoded.org).catch(() => null)
+      : null;
+
     return this.generateTokenPair(
       decoded.sub,
       decoded.org,
       decoded.role,
       ipAddress,
       userAgent,
-      decoded.orgPlan ?? null,
+      billingClaims?.orgPlan ?? decoded.orgPlan ?? null,
+      billingClaims?.subscriptionStatus ?? null,
+      billingClaims?.entitlements ?? null,
+      undefined,
+      billingClaims?.trialEndsAt ?? null,
+      billingClaims?.quotas ?? null,
     );
   }
 

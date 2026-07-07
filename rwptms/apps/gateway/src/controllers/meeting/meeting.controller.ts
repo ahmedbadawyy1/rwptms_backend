@@ -20,7 +20,6 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -30,15 +29,17 @@ import {
 } from '@nestjs/swagger';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { NATS_PATTERNS, CurrentUser, type IAuthUser } from '@rwptms/shared';
+import { NATS_PATTERNS, CurrentUser, type IAuthUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 import {
   AddMeetingParticipantsDto,
   CreateMeetingDto,
   JoinMeetingDto,
   ListMeetingsQueryDto,
+  MeetingLinksPatchDto,
   UpdateMeetingDto,
   MeetingResponseDto,
   MeetingListResponseDto,
@@ -61,13 +62,11 @@ import {
   description: 'Validation error or invalid schedule (e.g. endsAt before startsAt).',
 })
 @ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({
-  type: ApiErrorEnvelopeDto,
-  description: 'Not a participant, or host-only action attempted by non-host.',
-})
+@ApiEntitlementForbiddenResponse()
 @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'meetings', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.COLLAB_MEETINGS)
 export class MeetingController {
   constructor(
     @Inject('MEETING_SERVICE') private readonly meetingClient: ClientProxy,
@@ -175,6 +174,32 @@ export class MeetingController {
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.UPDATE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        patch: body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/links')
+  @ApiOperation({
+    summary: 'Patch meeting links and recording metadata',
+    description:
+      'Updates linked tasks and optional recording metadata for a meeting. ' +
+      'Allowed for the host or invited participants.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingResponseDto })
+  async patchLinks(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: MeetingLinksPatchDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UPDATE_LINKS, {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,
@@ -298,10 +323,7 @@ export class MeetingController {
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: MeetingJoinResponseDto })
-  @ApiForbiddenResponse({
-    type: ApiErrorEnvelopeDto,
-    description: 'Invalid passcode (`INVALID_PASSCODE`) or outside join window.',
-  })
+  @ApiEntitlementForbiddenResponse()
   @ApiConflictResponse({
     type: ApiErrorEnvelopeDto,
     description: 'Meeting ended/cancelled or room at capacity (`ROOM_FULL`).',

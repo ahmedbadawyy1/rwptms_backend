@@ -1,6 +1,15 @@
 import { Controller } from '@nestjs/common';
-import { MessagePattern, Payload } from '@nestjs/microservices';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
+import {
+  Page,
+  Block,
+  PageShareLink,
+  PageCollaborator,
+  PageComment,
+} from './entities';
 import { PageService } from './services/page.service';
 import { BlockService } from './services/block.service';
 import { ShareLinkService } from './services/share-link.service';
@@ -15,6 +24,11 @@ export class NotionSvcController {
     private readonly shareLinkService: ShareLinkService,
     private readonly collaboratorService: CollaboratorService,
     private readonly commentService: CommentService,
+    @InjectRepository(Page) private readonly pageRepo: Repository<Page>,
+    @InjectRepository(Block) private readonly blockRepo: Repository<Block>,
+    @InjectRepository(PageShareLink) private readonly shareLinkRepo: Repository<PageShareLink>,
+    @InjectRepository(PageCollaborator) private readonly collaboratorRepo: Repository<PageCollaborator>,
+    @InjectRepository(PageComment) private readonly commentRepo: Repository<PageComment>,
   ) {}
 
   @MessagePattern(NATS_PATTERNS.NOTION.PAGE_LIST)
@@ -322,5 +336,61 @@ export class NotionSvcController {
       p.userId,
       p.orgId,
     );
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTION.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const pages = await this.pageRepo.find({ where: { organizationId: orgId } });
+    const pageIds = pages.map((p) => p.id);
+    const [blocks, shareLinks, collaborators, comments] = await Promise.all([
+      pageIds.length ? this.blockRepo.find({ where: { pageId: In(pageIds) } }) : [],
+      pageIds.length
+        ? this.shareLinkRepo.find({ where: { pageId: In(pageIds) } })
+        : [],
+      pageIds.length
+        ? this.collaboratorRepo.find({ where: { pageId: In(pageIds) } })
+        : [],
+      pageIds.length
+        ? this.commentRepo.find({ where: { pageId: In(pageIds) } })
+        : [],
+    ]);
+    return {
+      pages,
+      blocks,
+      shareLinks,
+      collaborators,
+      comments,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.NOTION.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const pageIds = (
+      await this.pageRepo.find({ where: { organizationId: orgId }, select: ['id'] })
+    ).map((p) => p.id);
+    if (pageIds.length > 0) {
+      await this.commentRepo.delete({ pageId: In(pageIds) });
+      await this.collaboratorRepo.delete({ pageId: In(pageIds) });
+      await this.shareLinkRepo.delete({ pageId: In(pageIds) });
+      await this.blockRepo.delete({ pageId: In(pageIds) });
+    }
+    const result = await this.pageRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      pagesRemoved: result.affected ?? 0,
+    };
   }
 }

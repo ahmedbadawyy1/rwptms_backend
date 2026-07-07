@@ -15,11 +15,12 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiGatedControllerErrors } from '../../common/swagger/api-error.decorators';
 
 /**
  * Alias routes expected by some frontends (e.g. GET /v1/monitoring/policy/me).
@@ -27,8 +28,10 @@ import { wrapResponse } from '../../common/helpers/response.helper';
  */
 @ApiTags('Monitoring')
 @ApiBearerAuth('access-token')
+@ApiGatedControllerErrors()
 @Controller({ path: 'monitoring', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.MONITOR_AGENT)
 export class MonitoringController {
   constructor(
     @Inject('ADMIN_SERVICE') private readonly adminClient: ClientProxy,

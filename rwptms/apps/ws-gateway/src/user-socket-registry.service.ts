@@ -77,6 +77,19 @@ export class UserSocketRegistryService {
     private readonly metrics: WsMetricsService,
   ) {}
 
+  /**
+   * Resolve the map of locally-connected sockets defensively. Depending on the
+   * socket.io adapter/version, `server.sockets.sockets` may be undefined, so we
+   * fall back to the default namespace before giving up.
+   */
+  private getLocalSockets(server: Server): Map<string, Socket> | undefined {
+    const s = server as unknown as {
+      sockets?: { sockets?: Map<string, Socket> };
+      of?: (nsp: string) => { sockets?: Map<string, Socket> } | undefined;
+    };
+    return s?.sockets?.sockets ?? s?.of?.('/')?.sockets ?? undefined;
+  }
+
   getClientIp(client: Socket): string {
     const xf = client.handshake.headers['x-forwarded-for'];
     const fromHeader =
@@ -123,11 +136,14 @@ export class UserSocketRegistryService {
     const setKey = wsUserSocketsKey(ctx.userId);
     const now = Date.now();
 
+    const localSockets = this.getLocalSockets(server);
     const members = await this.redis.smembers(setKey);
     const alive: string[] = [];
 
     for (const sid of members) {
-      if (server.sockets.sockets.has(sid)) {
+      // If we can't inspect local sockets, assume the member is alive rather
+      // than pruning (and crashing) — worst case the cap check is lenient.
+      if (!localSockets || localSockets.has(sid)) {
         alive.push(sid);
       } else {
         await this.redis.srem(setKey, sid);
@@ -148,7 +164,7 @@ export class UserSocketRegistryService {
       if (!victim) {
         break;
       }
-      const sock = server.sockets.sockets.get(victim.socketId);
+      const sock = localSockets?.get(victim.socketId);
       if (sock) {
         sock.emit('session_limit', {
           code: 'SOCKET_CAP_REACHED',

@@ -18,3 +18,10 @@ export {
   type ReportExportStatus,
 } from './report-export.entity';
 export { ProductivityTarget } from './productivity-target.entity';
+export {
+  StandupSummary,
+  STANDUP_SUMMARY_SOURCES,
+  type StandupSummarySource,
+} from './standup-summary.entity';
+export { SavedView } from './saved-view.entity';
+export { DashboardWidget } from './dashboard-widget.entity';

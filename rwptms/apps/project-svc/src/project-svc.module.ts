@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { Queue, Worker } from 'bullmq';
+import { ProjectPhaseBController } from './project-phase-b.controller';
 import { ProjectSvcController } from './project-svc.controller';
 import { AutomationEventsController } from './automation/automation-events.controller';
 import {
@@ -20,6 +21,8 @@ import {
   SprintSnapshot,
   AutomationRule,
   Workflow,
+  ProjectFieldDefinition,
+  ProjectTemplate,
 } from './entities';
 import { ProjectService } from './services/project.service';
 import { ColumnService } from './services/column.service';
@@ -53,6 +56,8 @@ import { ProjectPermissionService } from './services/project-permission.service'
           KanbanColumn,
           AutomationRule,
           Workflow,
+          ProjectFieldDefinition,
+          ProjectTemplate,
         ],
         autoLoadEntities: true,
         /** Use migrations (`pnpm migration:run:project-svc`). Set DATABASE_SYNC=true only for local experiments. */
@@ -76,9 +81,11 @@ import { ProjectPermissionService } from './services/project-permission.service'
       KanbanColumn,
       AutomationRule,
       Workflow,
+      ProjectFieldDefinition,
+      ProjectTemplate,
     ]),
   ],
-  controllers: [ProjectSvcController, AutomationEventsController],
+  controllers: [ProjectSvcController, AutomationEventsController, ProjectPhaseBController],
   providers: [
     ProjectService,
     ColumnService,
@@ -149,6 +156,19 @@ import { ProjectPermissionService } from './services/project-permission.service'
     },
     {
       provide: 'EVENT_CLIENT',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'BILLING_SERVICE',
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,

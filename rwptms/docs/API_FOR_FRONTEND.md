@@ -1,5 +1,7 @@
 # Using the RWPTMS API from the Frontend
 
+> **Full integration handoff (recommended):** [docs/frontend/README.md](./frontend/README.md) — architecture, roles, customer portal, platform admin portal, and per-service guides under `docs/frontend/apps/`.
+
 ## Base URL and versioning
 
 - **Base URL:** `http://localhost:3000` (or your gateway URL; ensure CORS allows your frontend origin).

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
 import sharp from 'sharp';
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47];
@@ -12,7 +13,7 @@ export class ImageService {
    */
   validateMagicBytes(buffer: Buffer): void {
     if (!buffer || buffer.length < 4) {
-      throw new Error('INVALID_FILE_TYPE');
+      throw new RpcException({ code: 'INVALID_FILE_TYPE', message: 'File is too small or empty' });
     }
     const ok =
       (buffer[0] === PNG_SIG[0] &&
@@ -23,7 +24,7 @@ export class ImageService {
         buffer[1] === JPEG_SIG[1] &&
         buffer[2] === JPEG_SIG[2]);
     if (!ok) {
-      throw new Error('INVALID_FILE_TYPE');
+      throw new RpcException({ code: 'INVALID_FILE_TYPE', message: 'Only PNG and JPEG files are accepted' });
     }
   }
 

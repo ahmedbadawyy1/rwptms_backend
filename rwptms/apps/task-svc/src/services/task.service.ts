@@ -333,8 +333,21 @@ export class TaskService {
     });
   }
 
-  async findOneOrThrow(id: string, projectId?: string): Promise<Issue> {
-    const where: { id: string; projectId?: string } = { id };
+  async findOneOrThrow(
+    id: string,
+    orgId: string,
+    projectId?: string,
+  ): Promise<Issue> {
+    if (!orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'organizationId is required',
+      });
+    }
+    const where: { id: string; organizationId: string; projectId?: string } = {
+      id,
+      organizationId: orgId,
+    };
     if (projectId) where.projectId = projectId;
     const issue = await this.issueRepo.findOne({ where });
     if (!issue)

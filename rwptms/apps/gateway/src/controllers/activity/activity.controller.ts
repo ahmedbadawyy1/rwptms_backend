@@ -17,7 +17,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
@@ -25,12 +25,15 @@ import {
   ActivityAppUsageResponseDto,
   ActivityTodayResponseDto,
 } from './dto/responses.dto';
+import { ApiGatedControllerErrors } from '../../common/swagger/api-error.decorators';
 
 @ApiTags('Activity')
 @ApiBearerAuth('access-token')
+@ApiGatedControllerErrors()
 @Controller({ path: 'activity', version: '1' })
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+@UseGuards(JwtAuthGuard, RolesGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.MONITOR_AGENT)
+@Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
 export class ActivityController {
   constructor(
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,

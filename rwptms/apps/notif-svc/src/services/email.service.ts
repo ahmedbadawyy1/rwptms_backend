@@ -208,6 +208,20 @@ export class EmailService {
       .then(() => {});
   }
 
+  async sendGdprExportReadyEmail(
+    to: string,
+    downloadUrl: string,
+    expiresInMinutes: number,
+  ): Promise<void> {
+    const html = `
+      <p>Your organization data export is ready.</p>
+      <p><a href="${downloadUrl}">Download export bundle</a></p>
+      <p>This link expires in ${expiresInMinutes} minutes. Store the file securely.</p>
+      <p>If you did not request this export, contact your workspace administrator.</p>
+    `;
+    await this.send(to, 'Your data export is ready', html);
+  }
+
   async sendInvitationEmail(
     to: string,
     orgName: string,

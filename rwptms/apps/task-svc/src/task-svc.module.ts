@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { TaskSvcController } from './task-svc.controller';
 import { TaskSvcService } from './task-svc.service';
@@ -20,10 +21,12 @@ import { TaskStateMachineService } from './services/task-state-machine.service';
 import { IssueSequenceService } from './services/issue-sequence.service';
 import { IssueService } from './services/issue.service';
 import { IssueActivityService } from './services/issue-activity.service';
+import { TaskRecurrenceCron } from './task-recurrence.cron';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
@@ -70,6 +73,7 @@ import { IssueActivityService } from './services/issue-activity.service';
     IssueSequenceService,
     IssueService,
     IssueActivityService,
+    TaskRecurrenceCron,
     {
       provide: 'PROJECT_SERVICE',
       useFactory: (config: ConfigService) =>

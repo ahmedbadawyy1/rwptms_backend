@@ -74,6 +74,7 @@ export class ProjectService {
 
   async computeProgress(
     projectId: string,
+    orgId: string,
     taskClient: ClientProxy,
   ): Promise<{
     totalCount: number;
@@ -90,6 +91,7 @@ export class ProjectService {
       const stats = await firstValueFrom(
         taskClient.send(NATS_PATTERNS.TASK.PROJECT_PROGRESS_STATS, {
           projectId,
+          orgId,
         }),
       );
       const totalCount = stats.totalCount ?? 0;
@@ -129,6 +131,7 @@ export class ProjectService {
 
   async getKanbanBoard(
     projectId: string,
+    orgId: string,
     boardId: string | null,
     boardFilter: Record<string, unknown> | null,
     taskClient: ClientProxy,
@@ -143,6 +146,7 @@ export class ProjectService {
     try {
       const result = await firstValueFrom(
         taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, {
+          orgId,
           projectId,
           columns: columns.map((c) => ({
             id: c.id,

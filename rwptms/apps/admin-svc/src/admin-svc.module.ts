@@ -12,6 +12,7 @@ import {
 import { AdminSvcController } from './admin-svc.controller';
 import { AdminSvcService } from './admin-svc.service';
 import { AuditService } from './services/audit.service';
+import { AuditRetentionService } from './services/audit-retention.service';
 import { PolicyService } from './services/policy.service';
 
 @Module({
@@ -41,6 +42,7 @@ import { PolicyService } from './services/policy.service';
   providers: [
     AdminSvcService,
     AuditService,
+    AuditRetentionService,
     PolicyService,
     {
       provide: 'EVENT_CLIENT',
@@ -70,6 +72,19 @@ import { PolicyService } from './services/policy.service';
     },
     {
       provide: 'AGENT_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'BILLING_SERVICE',
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,

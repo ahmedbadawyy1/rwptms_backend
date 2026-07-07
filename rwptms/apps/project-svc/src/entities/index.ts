@@ -11,3 +11,5 @@ export * from './kanban-column.entity';
 export * from './automation-rule.entity';
 export * from './workflow.entity';
 export * from './sprint-snapshot.entity';
+export * from './project-field-definition.entity';
+export * from './project-template.entity';

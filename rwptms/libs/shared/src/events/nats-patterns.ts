@@ -2,6 +2,9 @@ export const NATS_PATTERNS = {
   AUTH: {
     REGISTER: 'auth.register',
     LOGIN: 'auth.login',
+    LOGIN_SELECT_ORG: 'auth.login_select_org',
+    LIST_MEMBERSHIPS: 'auth.list_memberships',
+    SWITCH_ORG: 'auth.switch_org',
     REFRESH: 'auth.refresh',
     VALIDATE_TOKEN: 'auth.validate_token',
     LOGOUT: 'auth.logout',
@@ -23,6 +26,10 @@ export const NATS_PATTERNS = {
     PASSWORD_RESET: 'auth.password.reset',
     CHANGE_PASSWORD: 'auth.change_password',
     REVOKE_USER: 'auth.revoke_user',
+    /** GDPR export: auth session metadata (no secrets). */
+    EXPORT_ORG_DATA: 'auth.export_org_data',
+    /** GDPR delete: revoke refresh tokens for org members. */
+    DELETE_ORG_DATA: 'auth.delete_org_data',
   },
   USER: {
     CREATE_ORG_AND_USER: 'user.create_org_and_user',
@@ -54,6 +61,23 @@ export const NATS_PATTERNS = {
     ADD_TEAM_MEMBER: 'user.add_team_member',
     REMOVE_TEAM_MEMBER: 'user.remove_team_member',
     LIST_ORGS: 'user.list_orgs',
+    /** All org memberships for a global auth user (multi-org login). */
+    LIST_MEMBERSHIPS_FOR_AUTH_USER: 'user.list_memberships_for_auth_user',
+    GET_MEMBERSHIP: 'user.get_membership',
+    GET_MEMBERSHIP_BY_SLUG: 'user.get_membership_by_slug',
+    RESOLVE_AUTH_USER_ID: 'user.resolve_auth_user_id',
+    /** Super-admin: get any org by id (no membership check). */
+    GET_ORG_BY_ID: 'user.get_org_by_id',
+    /** Internal bulk org lookup for platform admin enrichment. */
+    GET_ORGS_BY_IDS: 'user.get_orgs_by_ids',
+    /** Super-admin: activate/deactivate tenant workspace. */
+    UPDATE_ORG_STATUS: 'user.update_org_status',
+    /** Super-admin: update tenant tier / enterprise settings. */
+    UPDATE_ORG_TENANT: 'user.update_org_tenant',
+    /** Lightweight org active check for entitlement guard. */
+    CHECK_ORG_ACTIVE: 'user.check_org_active',
+    /** Billing quota reconciliation: count active members in org. */
+    COUNT_BY_ORG: 'user.count_by_org',
     /** Internal: active user ids in org (cron/report-svc; no end-user JWT). */
     LIST_ORG_MEMBER_IDS: 'user.list_org_member_ids',
     /** Internal: active manager-tier recipients (manager/org_admin/super_admin) for cron emails. */
@@ -65,11 +89,28 @@ export const NATS_PATTERNS = {
     LIST_USER_TEAM_IDS: 'user.list_user_team_ids',
     UPDATE_ORG_PLAN: 'user.update_org_plan',
     PLATFORM_STATS: 'user.platform_stats',
+    /** Platform-svc: provision org + admin user without going through self-serve register. */
+    PROVISION_TENANT: 'user.provision_tenant',
     /** Resolve @mention tokens to user ids (comm-svc). Returns Record<label, userId | null>. */
     RESOLVE_MENTION_LABELS: 'user.resolve_mention_labels',
+    /** GDPR data export request (async job). */
+    REQUEST_GDPR_EXPORT: 'user.request_gdpr_export',
+    /** GDPR org deletion request (requires platform approval). */
+    REQUEST_GDPR_DELETE: 'user.request_gdpr_delete',
+    EXPORT_ORG_DATA: 'user.export_org_data',
+    DELETE_ORG_DATA: 'user.delete_org_data',
+    CHECK_LEGAL_HOLD: 'user.check_legal_hold',
+    RESOLVE_ORG_BY_SLUG: 'user.resolve_org_by_slug',
+    RESOLVE_MEMBER_BY_EMAIL: 'user.resolve_member_by_email',
+    /** JIT: create or activate workspace user from SSO identity. */
+    PROVISION_SSO_USER: 'user.provision_sso_user',
+    /** Internal: auth user ids for org session revocation. */
+    LIST_AUTH_USER_IDS: 'user.list_auth_user_ids',
   },
   PROJECT: {
     CREATE: 'project.create',
+    /** Billing quota: count active projects in org. */
+    COUNT_BY_ORG: 'project.count_by_org',
     LIST: 'project.list',
     GET_BY_ID: 'project.get_by_id',
     LIST_MEMBERS: 'project.list_members',
@@ -109,12 +150,24 @@ export const NATS_PATTERNS = {
     LIST_AUTOMATION_RULES: 'project.list_automation_rules',
     /** §10 — toggle or update rule (e.g. is_active) */
     UPDATE_AUTOMATION_RULE: 'project.update_automation_rule',
+    CREATE_AUTOMATION_RULE: 'project.create_automation_rule',
+    DELETE_AUTOMATION_RULE: 'project.delete_automation_rule',
+    LIST_FIELD_DEFINITIONS: 'project.list_field_definitions',
+    CREATE_FIELD_DEFINITION: 'project.create_field_definition',
+    UPDATE_FIELD_DEFINITION: 'project.update_field_definition',
+    DELETE_FIELD_DEFINITION: 'project.delete_field_definition',
+    LIST_PROJECT_TEMPLATES: 'project.list_templates',
+    CREATE_FROM_TEMPLATE: 'project.create_from_template',
     /** JP-002 — §11 capability check */
     CHECK_CAPABILITY: 'project.check_capability',
     /** JP-020/021 — workflow transitions JSON */
     GET_WORKFLOW: 'project.get_workflow',
     /** Project dashboard stats (total/done/overdue/progress) */
     GET_STATS: 'project.get_stats',
+    /** GDPR export: project-svc contribution (compliance-svc). */
+    EXPORT_ORG_DATA: 'project.export_org_data',
+    /** GDPR delete: project-svc hard delete by org (compliance-svc). */
+    DELETE_ORG_DATA: 'project.delete_org_data',
     /** V2 board/workflow separation */
     LIST_BOARDS: 'project.list_boards',
     CREATE_BOARD: 'project.create_board',
@@ -149,6 +202,10 @@ export const NATS_PATTERNS = {
     /** Project-level dashboard stats used by project-svc */
     PROJECT_PROGRESS_STATS: 'task.project_progress_stats',
     COUNT_OVERDUE_BY_PROJECT_IDS: 'task.count_overdue_by_project_ids',
+    /** GDPR export: task-svc contribution (compliance-svc). */
+    EXPORT_ORG_DATA: 'task.export_org_data',
+    /** GDPR delete: task-svc hard delete by org (compliance-svc). */
+    DELETE_ORG_DATA: 'task.delete_org_data',
     COUNT_BY_COLUMN: 'task.count_by_column',
     /** §16.2 — aliases / extended issue API */
     SEARCH_ISSUES: 'task.search_issues',
@@ -175,6 +232,9 @@ export const NATS_PATTERNS = {
     SPRINT_SNAPSHOT: 'task.sprint_snapshot',
     /** Aggregates for sprint planning / progress (story points, counts) */
     SPRINT_STATS: 'task.sprint_stats',
+    GET_SCHEDULE: 'task.get_schedule',
+    SET_RECURRENCE: 'task.set_recurrence',
+    SPAWN_RECURRING_ISSUES: 'task.spawn_recurring_issues',
   },
   TIME: {
     CHECKIN: 'time.checkin',
@@ -225,11 +285,17 @@ export const NATS_PATTERNS = {
     GET_TIMELINE: 'time.get_timeline',
     GET_SESSIONS: 'time.get_sessions',
     GET_ACTIVE_WORK_SESSION_TODAY: 'time.get_active_work_session_today',
+    GET_ACTIVE_SESSIONS_BULK: 'time.get_active_sessions_bulk',
     GET_ACTIVE_CHECKINS: 'time.get_active_checkins',
     SUMMARY_TODAY: 'time.summary_today',
+    SUMMARY_TODAY_BULK: 'time.summary_today_bulk',
     /** Same productivity math as today summary, for one calendar `date` (YYYY-MM-DD) in user timezone. */
     SUMMARY_FOR_DATE: 'time.summary_for_date',
     GET_BREAKS: 'time.get_breaks',
+    /** GDPR export: time-svc contribution (compliance-svc). */
+    EXPORT_ORG_DATA: 'time.export_org_data',
+    /** GDPR delete: time-svc hard delete by org (compliance-svc). */
+    DELETE_ORG_DATA: 'time.delete_org_data',
   },
   AGENT: {
     REGISTER: 'agent.register',
@@ -253,6 +319,10 @@ export const NATS_PATTERNS = {
     RESOLVE_APP_CATEGORIES: 'agent.resolve_app_categories',
     LIST_INSTALLATIONS_FOR_ORG: 'agent.list_installations_for_org',
     DEREGISTER_INSTALLATION: 'agent.deregister_installation',
+    /** GDPR export: agent-svc contribution (compliance-svc). */
+    EXPORT_ORG_DATA: 'agent.export_org_data',
+    /** GDPR delete: agent-svc hard delete by org (compliance-svc). */
+    DELETE_ORG_DATA: 'agent.delete_org_data',
   },
   SCREENSHOT: {
     UPLOAD: 'screenshot.upload',
@@ -262,6 +332,10 @@ export const NATS_PATTERNS = {
     THUMBNAIL: 'screenshot.thumbnail',
     DELETE: 'screenshot.delete',
     RECONCILE_FROM_STORAGE: 'screenshot.reconcile_from_storage',
+    /** GDPR export: screenshot-svc contribution (metadata only). */
+    EXPORT_ORG_DATA: 'screenshot.export_org_data',
+    /** GDPR delete: screenshot-svc hard delete by org. */
+    DELETE_ORG_DATA: 'screenshot.delete_org_data',
   },
   REPORT: {
     GET_MY_REPORT: 'report.get_my_report',
@@ -287,6 +361,14 @@ export const NATS_PATTERNS = {
     GET_COMPARISON: 'report.get_comparison',
     /** Per-task efficiency rows for My Reports / manager drill-down */
     GET_TASKS_PERFORMANCE: 'report.get_tasks_performance',
+    GET_EXECUTION_SCORE: 'report.get_execution_score',
+    GENERATE_STANDUP_SUMMARY: 'report.generate_standup_summary',
+    LIST_SAVED_VIEWS: 'report.list_saved_views',
+    CREATE_SAVED_VIEW: 'report.create_saved_view',
+    UPDATE_SAVED_VIEW: 'report.update_saved_view',
+    DELETE_SAVED_VIEW: 'report.delete_saved_view',
+    LIST_DASHBOARD_WIDGETS: 'report.list_dashboard_widgets',
+    UPSERT_DASHBOARD_WIDGETS: 'report.upsert_dashboard_widgets',
     MANAGER_DASHBOARD: 'report.manager_dashboard',
     /** Employee home: today metrics + 7-day productivity series (aligned with time summary). */
     EMPLOYEE_DASHBOARD: 'report.employee_dashboard',
@@ -309,6 +391,10 @@ export const NATS_PATTERNS = {
     PROJECT_CONTROL_CHART: 'report.project.control_chart',
     PROJECT_WORKLOAD: 'report.project.workload',
     PROJECT_LEAD_TIME: 'report.project.lead_time',
+    /** GDPR export: report-svc contribution. */
+    EXPORT_ORG_DATA: 'report.export_org_data',
+    /** GDPR delete: report-svc hard delete by org. */
+    DELETE_ORG_DATA: 'report.delete_org_data',
   },
   NOTIF: {
     LIST: 'notif.list',
@@ -325,6 +411,12 @@ export const NATS_PATTERNS = {
     TEST_WEBHOOK: 'notif.test_webhook',
     LIST_DELIVERIES: 'notif.list_deliveries',
     RETRY_DELIVERY: 'notif.retry_delivery',
+    /** GDPR export: notif-svc contribution. */
+    EXPORT_ORG_DATA: 'notif.export_org_data',
+    /** GDPR delete: notif-svc hard delete by org. */
+    DELETE_ORG_DATA: 'notif.delete_org_data',
+    /** Transactional email when a GDPR export bundle is ready. */
+    SEND_GDPR_EXPORT_READY: 'notif.send_gdpr_export_ready',
   },
   ADMIN: {
     GET_POLICY: 'admin.get_policy',
@@ -332,12 +424,20 @@ export const NATS_PATTERNS = {
     LIST_POLICY_ACKNOWLEDGEMENTS: 'admin.list_policy_acknowledgements',
     LIST_AUDIT_LOGS: 'admin.list_audit_logs',
     GET_AUDIT_LOG: 'admin.get_audit_log',
+    EXPORT_AUDIT_LOGS: 'admin.export_audit_logs',
     LIST_AGENT_INSTALLATIONS: 'admin.list_agent_installations',
     DEREGISTER_AGENT: 'admin.deregister_agent',
     LIST_ORGS: 'admin.list_orgs',
+    GET_ORG: 'admin.get_org',
     UPDATE_ORG_PLAN: 'admin.update_org_plan',
+    UPDATE_ORG_STATUS: 'admin.update_org_status',
+    UPDATE_ORG_TENANT: 'admin.update_org_tenant',
     SYSTEM_STATS: 'admin.system_stats',
     PUBLISH_AGENT_VERSION: 'admin.publish_agent_version',
+    /** GDPR export: admin-svc contribution. */
+    EXPORT_ORG_DATA: 'admin.export_org_data',
+    /** GDPR delete: admin-svc hard delete by org. */
+    DELETE_ORG_DATA: 'admin.delete_org_data',
   },
   COMM: {
     CHANNEL_LIST: 'comm.channel.list',
@@ -380,6 +480,10 @@ export const NATS_PATTERNS = {
     VOICE_MUTE_PARTICIPANT: 'comm.voice.mute_participant',
     /** Fire-and-forget client telemetry: ICE candidate-pair type, RTT, jitter, loss. Used to detect when relay (TURN) is needed. */
     VOICE_DIAGNOSTIC: 'comm.voice.diagnostic',
+    /** GDPR export: comm-svc contribution. */
+    EXPORT_ORG_DATA: 'comm.export_org_data',
+    /** GDPR delete: comm-svc hard delete by org. */
+    DELETE_ORG_DATA: 'comm.delete_org_data',
   },
   NOTION: {
     PAGE_LIST: 'notion.page.list',
@@ -406,12 +510,124 @@ export const NATS_PATTERNS = {
     COMMENT_CREATE: 'notion.comment.create',
     COMMENT_UPDATE: 'notion.comment.update',
     COMMENT_DELETE: 'notion.comment.delete',
+    /** GDPR export: notion-svc contribution. */
+    EXPORT_ORG_DATA: 'notion.export_org_data',
+    /** GDPR delete: notion-svc hard delete by org. */
+    DELETE_ORG_DATA: 'notion.delete_org_data',
+  },
+  BILLING: {
+    GET_ENTITLEMENTS: 'billing.get_entitlements',
+    CHECK_FEATURE: 'billing.check_feature',
+    GET_SEAT_AVAILABILITY: 'billing.get_seat_availability',
+    INCREMENT_SEATS: 'billing.increment_seats',
+    DECREMENT_SEATS: 'billing.decrement_seats',
+    CREATE_FREE_SUBSCRIPTION: 'billing.create_free_subscription',
+    GET_SUBSCRIPTION: 'billing.get_subscription',
+    UPDATE_SUBSCRIPTION_STATUS: 'billing.update_subscription_status',
+    CREATE_CHECKOUT_SESSION: 'billing.create_checkout_session',
+    CREATE_PORTAL_SESSION: 'billing.create_portal_session',
+    LIST_PLANS: 'billing.list_plans',
+    GET_PLAN: 'billing.get_plan',
+    CREATE_PLAN: 'billing.create_plan',
+    UPDATE_PLAN: 'billing.update_plan',
+    SET_PLAN_FEATURES: 'billing.set_plan_features',
+    SET_PLAN_PRICING: 'billing.set_plan_pricing',
+    PUBLISH_PLAN: 'billing.publish_plan',
+    CREATE_OFFER: 'billing.create_offer',
+    UPDATE_OFFER: 'billing.update_offer',
+    VALIDATE_COUPON: 'billing.validate_coupon',
+    LIST_FEATURES: 'billing.list_features',
+    CREATE_FEATURE: 'billing.create_feature',
+    UPSERT_FEATURE_OVERRIDE: 'billing.upsert_feature_override',
+    LIST_FEATURE_OVERRIDES: 'billing.list_feature_overrides',
+    DELETE_FEATURE_OVERRIDE: 'billing.delete_feature_override',
+    UPDATE_ORG_SUBSCRIPTION: 'billing.update_org_subscription',
+    LIST_ALL_SUBSCRIPTIONS: 'billing.list_all_subscriptions',
+    GET_USAGE: 'billing.get_usage',
+    CHECK_QUOTA: 'billing.check_quota',
+    RECORD_USAGE: 'billing.record_usage',
+    RECONCILE_ORG: 'billing.reconcile_org',
+    LIST_COUPONS: 'billing.list_coupons',
+    GET_COUPON: 'billing.get_coupon',
+    CREATE_COUPON: 'billing.create_coupon',
+    UPDATE_COUPON: 'billing.update_coupon',
+    LIST_COUPON_ORGS: 'billing.list_coupon_orgs',
+    LIST_PLAN_SUBSCRIBERS: 'billing.list_plan_subscribers',
+    LIST_INVOICES: 'billing.list_invoices',
+    SCHEDULE_DOWNGRADE: 'billing.schedule_downgrade',
+    PURCHASE_ADDON: 'billing.purchase_addon',
+    GET_ANALYTICS: 'billing.get_analytics',
+    INCREMENT_COUPON_REDEMPTION: 'billing.increment_coupon_redemption',
+    /** GDPR export: subscription and usage snapshot. */
+    EXPORT_ORG_DATA: 'billing.export_org_data',
+    /** GDPR delete: cancel subscription (soft). */
+    DELETE_ORG_DATA: 'billing.delete_org_data',
+  },
+  PLATFORM: {
+    AUTH_LOGIN: 'platform.auth.login',
+    AUTH_REFRESH: 'platform.auth.refresh',
+    AUTH_LOGOUT: 'platform.auth.logout',
+    GET_OPERATOR: 'platform.get_operator',
+    LIST_OPERATORS: 'platform.list_operators',
+    CREATE_OPERATOR: 'platform.create_operator',
+    UPDATE_OPERATOR_STATUS: 'platform.update_operator_status',
+    AUDIT_LOG: 'platform.audit.log',
+    LIST_AUDIT_EVENTS: 'platform.audit.list',
+    PROVISION_TENANT: 'platform.provision_tenant',
+  },
+  AUTH_PROVISION: {
+    PROVISION_TENANT_ADMIN: 'auth.provision_tenant_admin',
+    ROLLBACK_TENANT_ADMIN: 'auth.provision_rollback_tenant_admin',
+    CREATE_TENANT_INVITE: 'auth.provision_create_tenant_invite',
+  },
+  SUPPORT: {
+    CREATE_TICKET: 'support.create_ticket',
+    LIST_TICKETS: 'support.list_tickets',
+    GET_TICKET: 'support.get_ticket',
+    ADD_MESSAGE: 'support.add_message',
+    UPDATE_STATUS: 'support.update_status',
+    ASSIGN_OPERATOR: 'support.assign_operator',
+    /** GDPR export: support-svc contribution. */
+    EXPORT_ORG_DATA: 'support.export_org_data',
+    /** GDPR delete: support-svc hard delete by org. */
+    DELETE_ORG_DATA: 'support.delete_org_data',
+  },
+  COMPLIANCE: {
+    REQUEST_EXPORT: 'compliance.request_export',
+    REQUEST_DELETE: 'compliance.request_delete',
+    GET_JOB: 'compliance.get_job',
+    LIST_DELETION_REQUESTS: 'compliance.list_deletion_requests',
+    APPROVE_DELETE: 'compliance.approve_delete',
+    RUN_EXPORT: 'compliance.run_export',
+    RUN_DELETE: 'compliance.run_delete',
+  },
+  ENTERPRISE: {
+    GET_IDP: 'enterprise.get_idp',
+    UPSERT_IDP: 'enterprise.upsert_idp',
+    SCIM_LIST_USERS: 'enterprise.scim.list_users',
+    SCIM_UPSERT_USER: 'enterprise.scim.upsert_user',
+    SCIM_VALIDATE_TOKEN: 'enterprise.scim.validate_token',
+    SCIM_LIST_GROUPS: 'enterprise.scim.list_groups',
+    SCIM_UPSERT_GROUP: 'enterprise.scim.upsert_group',
+    SCIM_PATCH_GROUP: 'enterprise.scim.patch_group',
+    SSO_INITIATE: 'enterprise.sso.initiate',
+    SSO_CALLBACK: 'enterprise.sso.callback',
+    SSO_SAML_INITIATE: 'enterprise.sso.saml_initiate',
+    SSO_SAML_ACS: 'enterprise.sso.saml_acs',
+    API_KEY_CREATE: 'enterprise.api_key.create',
+    API_KEY_VALIDATE: 'enterprise.api_key.validate',
+    API_KEY_REVOKE: 'enterprise.api_key.revoke',
+    API_KEY_LIST: 'enterprise.api_key.list',
+    OAUTH_REGISTER_CLIENT: 'enterprise.oauth.register_client',
+    OAUTH_AUTHORIZE: 'enterprise.oauth.authorize',
+    OAUTH_TOKEN: 'enterprise.oauth.token',
   },
   MEETING: {
     CREATE: 'meeting.create',
     LIST: 'meeting.list',
     GET: 'meeting.get',
     UPDATE: 'meeting.update',
+    UPDATE_LINKS: 'meeting.update_links',
     CANCEL: 'meeting.cancel',
     ADD_PARTICIPANTS: 'meeting.add_participants',
     REMOVE_PARTICIPANT: 'meeting.remove_participant',
@@ -421,5 +637,9 @@ export const NATS_PATTERNS = {
     END: 'meeting.end',
     PUBLIC_PREVIEW: 'meeting.public_preview',
     GUEST_JOIN: 'meeting.guest_join',
+    /** GDPR export: meeting-svc contribution. */
+    EXPORT_ORG_DATA: 'meeting.export_org_data',
+    /** GDPR delete: meeting-svc hard delete by org. */
+    DELETE_ORG_DATA: 'meeting.delete_org_data',
   },
 } as const;

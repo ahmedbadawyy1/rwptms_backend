@@ -1,7 +1,7 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ClientProxy } from '@nestjs/microservices';
+import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { MonitoringPolicy, PolicyAcknowledgement } from '../entities';
 import { AuditService } from './audit.service';
 
@@ -81,13 +81,13 @@ export class PolicyService {
     const idleMins = dto.idleThresholdMins;
 
     if (intervalMins != null && (intervalMins < 1 || intervalMins > 60)) {
-      throw new Error('screenshotIntervalMins must be 1-60');
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'screenshotIntervalMins must be 1-60' });
     }
     if (retentionDays != null && (retentionDays < 7 || retentionDays > 365)) {
-      throw new Error('screenshotRetentionDays must be 7-365');
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'screenshotRetentionDays must be 7-365' });
     }
     if (idleMins != null && (idleMins < 1 || idleMins > 30)) {
-      throw new Error('idleThresholdMins must be 1-30');
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'idleThresholdMins must be 1-30' });
     }
 
     const current = await this.getPolicy(orgId);
@@ -96,7 +96,7 @@ export class PolicyService {
       current.screenshotsEnabled !== true
     ) {
       if (options?.planSupportsScreenshots === false) {
-        throw new Error('Org plan does not support screenshots');
+        throw new RpcException({ code: 'FEATURE_NOT_AVAILABLE', message: 'Org plan does not support screenshots' });
       }
     }
 
@@ -124,7 +124,7 @@ export class PolicyService {
     const newPolicy = await this.policyRepo.findOne({
       where: { id: current.id },
     });
-    if (!newPolicy) throw new Error('Policy not found after update');
+    if (!newPolicy) throw new RpcException({ code: 'INTERNAL_ERROR', message: 'Policy not found after update' });
     this.eventClient.emit('policy.updated', {
       orgId,
       newPolicy,

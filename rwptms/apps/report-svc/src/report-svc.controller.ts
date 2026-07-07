@@ -19,6 +19,7 @@ import {
   reportPeriodToIsoDateRange,
   resolveS3Config,
   todayIsoDateInTimezone,
+  assertNatsInternalCaller,
 } from '@rwptms/shared';
 import {
   ProductivityReport,
@@ -27,6 +28,7 @@ import {
   KpiThreshold,
   KpiAlert,
   ReportExport,
+  StandupSummary,
 } from './entities';
 import { ReportGeneratorService } from './services/report-generator.service';
 import { KpiEvaluatorService } from './services/kpi-evaluator.service';
@@ -69,6 +71,8 @@ export class ReportSvcController {
     private readonly alertRepo: Repository<KpiAlert>,
     @InjectRepository(ReportExport)
     private readonly exportRepo: Repository<ReportExport>,
+    @InjectRepository(StandupSummary)
+    private readonly standupSummaryRepo: Repository<StandupSummary>,
     private readonly reportGenerator: ReportGeneratorService,
     private readonly kpiEvaluator: KpiEvaluatorService,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
@@ -181,6 +185,95 @@ export class ReportSvcController {
       return { start: startDate, end: endDate };
     }
     return this.parseDateRange(payload.startDate, payload.endDate);
+  }
+
+  private toBoundedPct(value: number | null | undefined): number | null {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    return Math.max(0, Math.min(100, Math.round(value * 100) / 100));
+  }
+
+  private buildRuleBasedStandup(input: {
+    date: string;
+    attendanceStatus: string | null;
+    productivityScore: number | null;
+    tasksCompleted: number;
+    tasksStarted: number;
+    tasksOverdue: number;
+    actualHours: number;
+  }): string {
+    const attendance =
+      input.attendanceStatus && input.attendanceStatus.trim().length > 0
+        ? input.attendanceStatus
+        : 'unknown';
+    const productivityText =
+      input.productivityScore != null
+        ? `${input.productivityScore.toFixed(1)}%`
+        : 'n/a';
+    const blockers =
+      input.tasksOverdue > 0
+        ? `${input.tasksOverdue} overdue task(s) need attention`
+        : 'No active blockers detected';
+
+    return [
+      `Standup summary for ${input.date}:`,
+      '',
+      `Yesterday`,
+      `- Attendance: ${attendance}`,
+      `- Completed tasks: ${input.tasksCompleted}`,
+      `- Focus/productivity score: ${productivityText}`,
+      `- Logged effort: ${input.actualHours.toFixed(2)}h`,
+      '',
+      `Today`,
+      `- Planned task starts: ${Math.max(0, input.tasksStarted)}`,
+      `- Targeted completions: ${Math.max(input.tasksCompleted, 1)}`,
+      '',
+      `Blockers`,
+      `- ${blockers}`,
+    ].join('\n');
+  }
+
+  private async generateStandupWithLlm(
+    prompt: string,
+  ): Promise<{ summary: string; model: string } | null> {
+    const apiKey = this.config.get<string>('OPENAI_API_KEY')?.trim();
+    if (!apiKey) return null;
+
+    const model = this.config.get<string>('OPENAI_STANDUP_MODEL')?.trim() || 'gpt-4o-mini';
+    const ac = new AbortController();
+    const timeoutHandle = setTimeout(() => ac.abort(), 12_000);
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Generate concise engineering standup summaries. Keep exactly sections: Yesterday, Today, Blockers.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        }),
+        signal: ac.signal,
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const summary = data.choices?.[0]?.message?.content?.trim();
+      if (!summary) return null;
+      return { summary, model };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeoutHandle);
+    }
   }
 
   private toComplianceRow(report: ProductivityReport) {
@@ -783,6 +876,234 @@ export class ReportSvcController {
     };
   }
 
+  @MessagePattern(NATS_PATTERNS.REPORT.GET_EXECUTION_SCORE)
+  async getExecutionScore(
+    @Payload()
+    payload: ReportQuery & {
+      targetUserId?: string;
+    },
+  ) {
+    const targetUserId = payload.targetUserId?.trim() || payload.userId;
+    const { start, end } = this.resolveReportRange(payload);
+    const reports = await this.reportRepo.find({
+      where: {
+        userId: targetUserId,
+        organizationId: payload.orgId,
+        reportDate: Between(start, end),
+      },
+      order: { reportDate: 'ASC' },
+    });
+
+    if (reports.length === 0) {
+      return {
+        userId: targetUserId,
+        startDate: start,
+        endDate: end,
+        score: 0,
+        hasData: false,
+        components: {
+          attendanceCompliancePct: null,
+          productivityPct: null,
+          taskCompletionPct: null,
+        },
+        weights: {
+          attendanceCompliancePct: 0.3,
+          productivityPct: 0.4,
+          taskCompletionPct: 0.3,
+        },
+      };
+    }
+
+    let attendancePoints = 0;
+    const productivityValues: number[] = [];
+    let tasksStarted = 0;
+    let tasksCompleted = 0;
+    let tasksOverdue = 0;
+
+    for (const report of reports) {
+      const status = String(report.attendanceStatus ?? '').toLowerCase();
+      const attendanceExempt = ['leave', 'holiday', 'off_day'].includes(status);
+      if (status === 'present' || status === 'late' || attendanceExempt) {
+        attendancePoints += 100;
+      }
+
+      const productivityNum = Number(
+        report.policyAdjustedProductivityScore ?? report.productivityPct ?? null,
+      );
+      if (Number.isFinite(productivityNum)) {
+        productivityValues.push(productivityNum);
+      }
+
+      tasksStarted += report.tasksStarted ?? 0;
+      tasksCompleted += report.tasksCompleted ?? 0;
+      tasksOverdue += report.tasksOverdue ?? 0;
+    }
+
+    const attendanceCompliancePct = this.toBoundedPct(
+      attendancePoints / Math.max(reports.length, 1),
+    );
+    const productivityPct = this.toBoundedPct(
+      productivityValues.length > 0
+        ? productivityValues.reduce((sum, v) => sum + v, 0) /
+            productivityValues.length
+        : null,
+    );
+    const taskCompletionPct = this.toBoundedPct(
+      ((tasksCompleted > 0 ? tasksCompleted : 0) /
+        Math.max(tasksStarted, tasksCompleted + tasksOverdue, 1)) *
+        100,
+    );
+
+    const a = attendanceCompliancePct ?? 0;
+    const p = productivityPct ?? 0;
+    const t = taskCompletionPct ?? 0;
+    const score = this.toBoundedPct(a * 0.3 + p * 0.4 + t * 0.3) ?? 0;
+
+    return {
+      userId: targetUserId,
+      startDate: start,
+      endDate: end,
+      score,
+      hasData: true,
+      components: {
+        attendanceCompliancePct,
+        productivityPct,
+        taskCompletionPct,
+      },
+      weights: {
+        attendanceCompliancePct: 0.3,
+        productivityPct: 0.4,
+        taskCompletionPct: 0.3,
+      },
+      aggregates: {
+        tasksStarted,
+        tasksCompleted,
+        tasksOverdue,
+        daysAnalyzed: reports.length,
+      },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.GENERATE_STANDUP_SUMMARY)
+  async generateStandupSummary(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      targetUserId?: string;
+      date?: string;
+      timezone?: string;
+    },
+  ) {
+    const targetUserId = payload.targetUserId?.trim() || payload.userId;
+    const tz = payload.timezone?.trim() || 'UTC';
+    const date = payload.date?.trim() || todayIsoDateInTimezone(tz);
+    const summaryDate = date || new Date().toISOString().slice(0, 10);
+
+    const report = await this.reportRepo.findOne({
+      where: {
+        userId: targetUserId,
+        organizationId: payload.orgId,
+        reportDate: summaryDate,
+      },
+    });
+
+    const taskStats = (await firstValueFrom(
+      this.taskClient
+        .send(NATS_PATTERNS.TASK.GET_STATS_FOR_USER, {
+          userId: targetUserId,
+          orgId: payload.orgId,
+          startDate: summaryDate,
+          endDate: summaryDate,
+        })
+        .pipe(
+          timeout(12_000),
+          catchError(() =>
+            of({
+              tasksStarted: 0,
+              tasksCompleted: 0,
+              tasksOverdue: 0,
+              actualHours: 0,
+            }),
+          ),
+        ),
+    )) as {
+      tasksStarted?: number;
+      tasksCompleted?: number;
+      tasksOverdue?: number;
+      actualHours?: number;
+    };
+
+    const attendanceStatus = report?.attendanceStatus ?? null;
+    const productivityScore = this.toBoundedPct(
+      Number(report?.policyAdjustedProductivityScore ?? report?.productivityPct ?? null),
+    );
+    const tasksCompleted = Number(taskStats.tasksCompleted ?? report?.tasksCompleted ?? 0);
+    const tasksStarted = Number(taskStats.tasksStarted ?? report?.tasksStarted ?? 0);
+    const tasksOverdue = Number(taskStats.tasksOverdue ?? report?.tasksOverdue ?? 0);
+    const actualHours = Number(taskStats.actualHours ?? report?.actualHours ?? 0);
+
+    const ruleSummary = this.buildRuleBasedStandup({
+      date: summaryDate,
+      attendanceStatus,
+      productivityScore,
+      tasksCompleted,
+      tasksStarted,
+      tasksOverdue,
+      actualHours,
+    });
+
+    const prompt = [
+      `Date: ${summaryDate}`,
+      `Attendance status: ${attendanceStatus ?? 'unknown'}`,
+      `Productivity score: ${
+        productivityScore != null ? `${productivityScore.toFixed(1)}%` : 'n/a'
+      }`,
+      `Tasks started: ${tasksStarted}`,
+      `Tasks completed: ${tasksCompleted}`,
+      `Tasks overdue: ${tasksOverdue}`,
+      `Logged hours: ${actualHours.toFixed(2)}`,
+      '',
+      'Generate a concise standup in exactly three sections: Yesterday, Today, Blockers.',
+      'Use bullet points and keep it under 120 words.',
+    ].join('\n');
+
+    const llm = await this.generateStandupWithLlm(prompt);
+    const summaryText = llm?.summary ?? ruleSummary;
+    const source = llm ? 'llm' : 'rule_based';
+    const model = llm?.model ?? null;
+
+    const saved = await this.standupSummaryRepo.save(
+      this.standupSummaryRepo.create({
+        organizationId: payload.orgId,
+        userId: payload.userId,
+        targetUserId,
+        summaryDate,
+        summaryText,
+        source,
+        model,
+        context: {
+          attendanceStatus,
+          productivityScore,
+          tasksStarted,
+          tasksCompleted,
+          tasksOverdue,
+          actualHours,
+        },
+      }),
+    );
+
+    return {
+      id: saved.id,
+      summaryDate: saved.summaryDate,
+      targetUserId: saved.targetUserId,
+      source: saved.source,
+      model: saved.model,
+      summary: saved.summaryText,
+      createdAt: saved.createdAt,
+    };
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.LIST_TARGETS)
   async listTargets(
     @Payload()
@@ -1163,43 +1484,82 @@ export class ReportSvcController {
           }>;
         }
       ).data ?? [];
-    const today = new Date().toISOString().slice(0, 10);
-    const result = await Promise.all(
-      users.map(async (u) => {
-        const [heartbeatRaw, activeSession, summaryToday, report] =
-          await Promise.all([
-            this.redis.get(`heartbeat:${u.id}`),
-            firstValueFrom(
-              this.timeClient
-                .send(NATS_PATTERNS.TIME.GET_ACTIVE_WORK_SESSION_TODAY, {
-                  userId: u.id,
-                  timezone: tz,
-                })
-                .pipe(
-                  timeout(5000),
-                  catchError(() => of(null)),
-                ),
+    const userIds = users.map((u) => u.id);
+    const today =
+      todayIsoDateInTimezone(tz) ?? new Date().toISOString().slice(0, 10);
+
+    const [heartbeats, activeSessionsBulk, summariesBulk, reports] =
+      await Promise.all([
+        userIds.length > 0
+          ? this.redis.mget(...userIds.map((id) => `heartbeat:${id}`))
+          : Promise.resolve([] as Array<string | null>),
+        firstValueFrom(
+          this.timeClient
+            .send(NATS_PATTERNS.TIME.GET_ACTIVE_SESSIONS_BULK, {
+              orgId,
+              userIds,
+              timezone: tz,
+              date: today,
+            })
+            .pipe(
+              timeout(10000),
+              catchError(() => of({ sessions: {} })),
             ),
-            firstValueFrom(
-              this.timeClient
-                .send(NATS_PATTERNS.TIME.SUMMARY_TODAY, {
-                  userId: u.id,
-                  orgId,
-                  timezone: tz,
-                })
-                .pipe(
-                  timeout(8000),
-                  catchError(() =>
-                    of({
-                      productivityPct: null as number | null,
-                    }),
-                  ),
-                ),
+        ),
+        firstValueFrom(
+          this.timeClient
+            .send(NATS_PATTERNS.TIME.SUMMARY_TODAY_BULK, {
+              orgId,
+              userIds,
+              timezone: tz,
+            })
+            .pipe(
+              timeout(15000),
+              catchError(() => of({ summaries: {} })),
             ),
-            this.reportRepo.findOne({
-              where: { userId: u.id, organizationId: orgId, reportDate: today },
-            }),
-          ]);
+        ),
+        userIds.length > 0
+          ? this.reportRepo.find({
+              where: {
+                organizationId: orgId,
+                reportDate: today,
+                userId: In(userIds),
+              },
+            })
+          : ([] as ProductivityReport[]),
+      ]);
+
+    const sessionsByUser = (
+      activeSessionsBulk as {
+        sessions?: Record<
+          string,
+          {
+            status: string;
+            checkedInAt: Date;
+          } | null
+        >;
+      }
+    ).sessions ?? {};
+    const summariesByUser = (
+      summariesBulk as {
+        summaries?: Record<
+          string,
+          {
+            productivityPct?: number | null;
+            policyAdjustedProductivityPct?: number | null;
+          }
+        >;
+      }
+    ).summaries ?? {};
+    const reportByUser = new Map(
+      reports.map((r): [string, ProductivityReport] => [r.userId, r]),
+    );
+
+    const result = users.map((u, idx) => {
+      const heartbeatRaw = heartbeats[idx];
+      const activeSession = sessionsByUser[u.id] ?? null;
+      const summaryToday = summariesByUser[u.id];
+      const report = reportByUser.get(u.id);
 
         let status = 'offline';
         let currentApp: string | null = null;
@@ -1253,8 +1613,7 @@ export class ReportSvcController {
           overtimeSecsToday: report?.netOvertimeSecs ?? 0,
           isLateToday: report?.isLate ?? false,
         };
-      }),
-    );
+      });
     return { employees: result };
   }
 
@@ -1830,5 +2189,46 @@ export class ReportSvcController {
   ) {
     await this.assertProjectView(payload);
     return this.projectReports.leadTime(payload.projectId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const [reports, targets, thresholds, alerts] = await Promise.all([
+      this.reportRepo.find({ where: { organizationId: orgId } }),
+      this.targetRepo.find({ where: { organizationId: orgId } }),
+      this.thresholdRepo.find({ where: { organizationId: orgId } }),
+      this.alertRepo.find({ where: { organizationId: orgId } }),
+    ]);
+    return {
+      reports,
+      targets,
+      thresholds,
+      alerts,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    await this.alertRepo.delete({ organizationId: orgId });
+    await this.thresholdRepo.delete({ organizationId: orgId });
+    await this.targetRepo.delete({ organizationId: orgId });
+    const result = await this.reportRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      reportsRemoved: result.affected ?? 0,
+    };
   }
 }

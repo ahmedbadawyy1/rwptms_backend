@@ -7,15 +7,16 @@ import {
 } from '@nestjs/microservices';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { UserRole } from '@rwptms/shared';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from './services/audit.service';
 import { PolicyService } from './services/policy.service';
-import { AgentVersion } from './entities';
+import { AgentVersion, AuditLog, MonitoringPolicy, PolicyAcknowledgement } from './entities';
 
 const SUPER_ADMIN = UserRole.SUPER_ADMIN;
+const PLATFORM_ROLES = new Set(['platform_admin', 'platform_support']);
 
 @Controller()
 export class AdminSvcController {
@@ -24,9 +25,16 @@ export class AdminSvcController {
     private readonly policyService: PolicyService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
     @InjectRepository(AgentVersion)
     private readonly agentVersionRepo: Repository<AgentVersion>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
+    @InjectRepository(MonitoringPolicy)
+    private readonly monitoringPolicyRepo: Repository<MonitoringPolicy>,
+    @InjectRepository(PolicyAcknowledgement)
+    private readonly policyAckRepo: Repository<PolicyAcknowledgement>,
   ) {}
 
   @EventPattern('audit.log')
@@ -112,13 +120,13 @@ export class AdminSvcController {
     let planSupportsScreenshots: boolean | undefined;
     if (payload.screenshotsEnabled === true) {
       try {
-        const org = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.GET_ORG, {
-            userId: payload.userId,
+        const result = await firstValueFrom(
+          this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
             orgId: payload.orgId,
+            featureKey: 'monitor.screenshots',
           }),
         );
-        planSupportsScreenshots = !!(org?.plan && org.plan !== 'free');
+        planSupportsScreenshots = result?.allowed === true;
       } catch {
         planSupportsScreenshots = false;
       }
@@ -206,6 +214,22 @@ export class AdminSvcController {
     );
   }
 
+  @MessagePattern(NATS_PATTERNS.ADMIN.EXPORT_AUDIT_LOGS)
+  async exportAuditLogs(
+    @Payload()
+    payload: {
+      orgId: string;
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    return this.auditService.exportLogs(
+      payload.orgId,
+      payload.startDate,
+      payload.endDate,
+    );
+  }
+
   @MessagePattern(NATS_PATTERNS.ADMIN.GET_AUDIT_LOG)
   async getAuditLog(
     @Payload() payload: { userId: string; orgId: string; id: string },
@@ -243,10 +267,11 @@ export class AdminSvcController {
   }
 
   private assertSuperAdmin(role: string | undefined): void {
-    if (role !== SUPER_ADMIN) {
+    // Accept both legacy super_admin (customer plane, deprecated) and new platform roles.
+    if (role !== SUPER_ADMIN && !PLATFORM_ROLES.has(role ?? '')) {
       throw new RpcException({
         code: 'FORBIDDEN',
-        message: 'Super admin role required',
+        message: 'Platform operator role required',
       });
     }
   }
@@ -260,6 +285,8 @@ export class AdminSvcController {
       role?: string;
       page?: number;
       limit?: number;
+      search?: string;
+      isActive?: boolean;
     },
   ) {
     this.assertSuperAdmin(payload.role);
@@ -267,6 +294,65 @@ export class AdminSvcController {
       this.userClient.send(NATS_PATTERNS.USER.LIST_ORGS, {
         page: payload.page,
         limit: payload.limit,
+        search: payload.search,
+        isActive: payload.isActive,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ADMIN.GET_ORG)
+  async getOrg(
+    @Payload()
+    payload: { userId: string; orgId: string; role?: string; targetOrgId: string },
+  ) {
+    this.assertSuperAdmin(payload.role);
+    return firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.GET_ORG_BY_ID, {
+        orgId: payload.targetOrgId,
+        callerService: 'admin-svc',
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ADMIN.UPDATE_ORG_STATUS)
+  async updateOrgStatus(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      role?: string;
+      targetOrgId: string;
+      isActive: boolean;
+    },
+  ) {
+    this.assertSuperAdmin(payload.role);
+    return firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.UPDATE_ORG_STATUS, {
+        targetOrgId: payload.targetOrgId,
+        isActive: payload.isActive,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ADMIN.UPDATE_ORG_TENANT)
+  async updateOrgTenant(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      role?: string;
+      targetOrgId: string;
+      tenantTier?: string;
+      dbConnectionKey?: string | null;
+      customDomain?: string | null;
+    },
+  ) {
+    this.assertSuperAdmin(payload.role);
+    const { userId, orgId, role, targetOrgId, ...rest } = payload;
+    return firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.UPDATE_ORG_TENANT, {
+        targetOrgId,
+        ...rest,
       }),
     );
   }
@@ -300,18 +386,24 @@ export class AdminSvcController {
     this.assertSuperAdmin(payload.role);
     let totalOrgs = 0;
     let totalUsers = 0;
+    let activeOrgs = 0;
+    let inactiveOrgs = 0;
     try {
       const stats = await firstValueFrom(
         this.userClient.send(NATS_PATTERNS.USER.PLATFORM_STATS, {}),
       );
       totalOrgs = stats?.totalOrgs ?? 0;
       totalUsers = stats?.totalUsers ?? 0;
+      activeOrgs = stats?.activeOrgs ?? 0;
+      inactiveOrgs = stats?.inactiveOrgs ?? 0;
     } catch {
       // ignore
     }
     return {
       totalOrgs,
       totalUsers,
+      activeOrgs,
+      inactiveOrgs,
       activeSessionsNow: 0,
       uptime: process.uptime(),
     };
@@ -350,5 +442,47 @@ export class AdminSvcController {
     });
     await this.agentVersionRepo.save(record);
     return record;
+  }
+
+  @MessagePattern(NATS_PATTERNS.ADMIN.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const [auditExport, policy, acknowledgements] = await Promise.all([
+      this.auditService.exportLogs(orgId),
+      this.policyService.getPolicy(orgId),
+      this.policyService.listAcknowledgements(orgId, { page: 1, limit: 1000 }),
+    ]);
+    return {
+      auditLogs: auditExport.items,
+      policy,
+      acknowledgements: acknowledgements.data,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.ADMIN.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const [audit, policy, acks] = await Promise.all([
+      this.auditRepo.delete({ organizationId: orgId }),
+      this.monitoringPolicyRepo.delete({ organizationId: orgId }),
+      this.policyAckRepo.delete({ organizationId: orgId }),
+    ]);
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      auditLogsRemoved: audit.affected ?? 0,
+      policiesRemoved: policy.affected ?? 0,
+      acknowledgementsRemoved: acks.affected ?? 0,
+    };
   }
 }

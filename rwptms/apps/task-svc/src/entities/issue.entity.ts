@@ -84,6 +84,15 @@ export class Issue {
   @Column({ name: 'due_date', type: 'date', nullable: true })
   dueDate!: string | null;
 
+  @Column({ name: 'start_date', type: 'date', nullable: true })
+  startDate!: string | null;
+
+  @Column({ name: 'recurrence_rule', type: 'jsonb', nullable: true })
+  recurrenceRule!: Record<string, unknown> | null;
+
+  @Column({ name: 'recurrence_parent_id', type: 'uuid', nullable: true })
+  recurrenceParentId!: string | null;
+
   @Column({ type: 'text', array: true, default: '{}' })
   labels!: string[];
 

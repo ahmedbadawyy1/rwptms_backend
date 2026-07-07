@@ -5,15 +5,18 @@ import { RpcException } from '@nestjs/microservices';
 import { Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { AuthUser, AuthUserStatus } from './entities/auth-user.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { InvitationToken } from './entities/invitation-token.entity';
 import { PasswordService } from './services/password.service';
-import { SessionManagementError, TokenService } from './services/token.service';
+import { SessionManagementError, TokenService, type AccessPayload } from './services/token.service';
 import { MfaService } from './services/mfa.service';
 import { MailService } from './services/mail.service';
 import { RedisService } from './services/redis.service';
+import { EnterpriseAuthService } from './services/enterprise-auth.service';
+import { ApiKeyService } from './services/api-key.service';
+import { OAuthService } from './services/oauth.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { createHash } from 'crypto';
@@ -50,6 +53,8 @@ export interface RegisterPayload {
 export interface LoginPayload {
   email: string;
   password: string;
+  orgId?: string;
+  workspaceSlug?: string;
   ipAddress?: string;
   userAgent?: string;
 }
@@ -78,11 +83,21 @@ export interface MfaVerifyPayload {
 export interface MfaChallengePayload {
   mfaToken: string;
   code: string;
-  /** Optional; server resolves org from user-svc when omitted (same as password login). */
   orgId?: string;
+  workspaceSlug?: string;
   role?: UserRole;
   ipAddress?: string;
   userAgent?: string;
+}
+
+interface MembershipSessionView {
+  orgId: string;
+  orgName: string;
+  slug: string;
+  role: UserRole;
+  userId: string;
+  workspaceUrl: string;
+  status?: string;
 }
 
 export interface ForgotPasswordPayload {
@@ -117,8 +132,12 @@ export class AuthSvcController {
     private readonly mailService: MailService,
     private readonly redis: RedisService,
     private readonly config: ConfigService,
+    private readonly enterpriseAuth: EnterpriseAuthService,
+    private readonly apiKeyService: ApiKeyService,
+    private readonly oauthService: OAuthService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {}
 
   @MessagePattern(NATS_PATTERNS.AUTH.REGISTER)
@@ -157,7 +176,9 @@ export class AuthSvcController {
             lastName: lastName?.trim(),
             timezone: timezone?.trim() || undefined,
           }),
-        )) as { orgId: string; organization?: { plan?: string } };
+        )) as { orgId: string; slug?: string; organization?: { plan?: string; slug?: string } };
+        const orgSlug = created.slug ?? created.organization?.slug ?? '';
+        const rootDomain = this.config.get<string>('ROOT_DOMAIN') ?? 'taskio.digital';
         const pair = await this.tokenService.generateTokenPair(
           user.id,
           created.orgId,
@@ -170,6 +191,9 @@ export class AuthSvcController {
           userId: user.id,
           email: user.email,
           status: user.status,
+          orgId: created.orgId,
+          slug: orgSlug,
+          workspaceUrl: orgSlug ? `https://${orgSlug}.${rootDomain}` : undefined,
           accessToken: pair.accessToken,
           refreshToken: pair.refreshToken,
           expiresIn: pair.expiresIn,
@@ -210,7 +234,7 @@ export class AuthSvcController {
   @MessagePattern(NATS_PATTERNS.AUTH.LOGIN)
   async login(@Payload() payload: LoginPayload) {
     try {
-      const { email, password, ipAddress, userAgent } = payload;
+      const { email, password, ipAddress, userAgent, workspaceSlug } = payload;
       const user = await this.authUserRepo.findOne({
         where: { email: email.toLowerCase() },
       });
@@ -285,20 +309,25 @@ export class AuthSvcController {
         };
       }
 
-      const { orgId, role, orgPlan } = await this.resolveOrgIdAndRoleForSession(
+      const loginPayload = payload as LoginPayload & { orgId?: string };
+      const resolution = await this.resolveMembershipForLogin(user, {
+        orgId: loginPayload.orgId,
+        workspaceSlug: workspaceSlug?.trim() || undefined,
+      });
+
+      if (resolution.kind === 'org_selection_required') {
+        return {
+          status: 'org_selection_required',
+          login_session: resolution.loginSession,
+          memberships: resolution.memberships,
+        };
+      }
+
+      const tokens = await this.issueTokensForMembership(
         user,
-        {
-          orgIdHint: (payload as unknown as { orgId?: string }).orgId,
-          roleHint: (payload as unknown as { role?: UserRole }).role,
-        },
-      );
-      const pair = await this.tokenService.generateTokenPair(
-        user.id,
-        orgId,
-        role,
+        resolution.membership,
         ipAddress,
         userAgent,
-        orgPlan,
       );
       this.eventClient.emit('audit.log', {
         action: 'login',
@@ -306,11 +335,7 @@ export class AuthSvcController {
         ipAddress,
         userAgent,
       });
-      return {
-        accessToken: pair.accessToken,
-        refreshToken: pair.refreshToken,
-        expiresIn: pair.expiresIn,
-      };
+      return tokens;
     } catch (e) {
       if (e instanceof RpcException) throw e;
       const message = e instanceof Error ? e.message : 'Login failed';
@@ -334,6 +359,7 @@ export class AuthSvcController {
         refreshToken,
         payload.ipAddress,
         payload.userAgent,
+        (orgId) => this.fetchBillingClaims(orgId),
       );
       if (!pair) {
         throw new RpcException({
@@ -556,20 +582,137 @@ export class AuthSvcController {
     });
     if (!user)
       throw new RpcException({ code: 'NOT_FOUND', message: 'User not found' });
-    const { orgId, role, orgPlan } = await this.resolveOrgIdAndRoleForSession(
+
+    const resolution = await this.resolveMembershipForLogin(user, {
+      orgId: payload.orgId,
+      workspaceSlug: payload.workspaceSlug?.trim() || undefined,
+    });
+
+    if (resolution.kind === 'org_selection_required') {
+      return {
+        status: 'org_selection_required',
+        login_session: resolution.loginSession,
+        memberships: resolution.memberships,
+      };
+    }
+
+    return this.issueTokensForMembership(
       user,
-      {
-        orgIdHint: payload.orgId,
-        roleHint: payload.role,
-      },
-    );
-    return this.tokenService.generateTokenPair(
-      user.id,
-      orgId,
-      role,
+      resolution.membership,
       payload.ipAddress,
       payload.userAgent,
-      orgPlan,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.LOGIN_SELECT_ORG)
+  async loginSelectOrg(
+    @Payload()
+    payload: {
+      loginSession: string;
+      orgId: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+  ) {
+    let authUserId: string;
+    try {
+      authUserId = this.tokenService.verifyLoginSessionToken(
+        payload.loginSession,
+      ).authUserId;
+    } catch {
+      throw new RpcException({
+        code: 'TOKEN_EXPIRED',
+        message: 'Login session expired — sign in again',
+      });
+    }
+    const authUser = await this.authUserRepo.findOne({
+      where: { id: authUserId },
+    });
+    if (!authUser || authUser.status !== AuthUserStatus.ACTIVE) {
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid login session',
+      });
+    }
+    const resolution = await this.resolveMembershipForLogin(authUser, {
+      orgId: payload.orgId,
+    });
+    if (resolution.kind !== 'selected') {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Not a member of this organization',
+      });
+    }
+    return this.issueTokensForMembership(
+      authUser,
+      resolution.membership,
+      payload.ipAddress,
+      payload.userAgent,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.LIST_MEMBERSHIPS)
+  async listMemberships(@Payload() payload: { membershipUserId: string }) {
+    const resolved = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.RESOLVE_AUTH_USER_ID, {
+        membershipUserId: payload.membershipUserId,
+      }),
+    ).catch(() => ({ authUserId: payload.membershipUserId }));
+    const authUserId = resolved?.authUserId ?? payload.membershipUserId;
+    return firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_MEMBERSHIPS_FOR_AUTH_USER, {
+        authUserId,
+        loginEligible: true,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.SWITCH_ORG)
+  async switchOrg(
+    @Payload()
+    payload: {
+      membershipUserId: string;
+      orgId: string;
+      refreshToken?: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+  ) {
+    const resolved = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.RESOLVE_AUTH_USER_ID, {
+        membershipUserId: payload.membershipUserId,
+      }),
+    ).catch(() => ({ authUserId: payload.membershipUserId }));
+    const authUserId = resolved?.authUserId ?? payload.membershipUserId;
+    const authUser = await this.authUserRepo.findOne({
+      where: { id: authUserId },
+    });
+    if (!authUser || authUser.status !== AuthUserStatus.ACTIVE) {
+      throw new RpcException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid session',
+      });
+    }
+    if (payload.refreshToken) {
+      await this.tokenService.revokeRefreshTokenAndBlacklistAccess(
+        payload.refreshToken,
+        uuidv4(),
+      );
+    }
+    const resolution = await this.resolveMembershipForLogin(authUser, {
+      orgId: payload.orgId,
+    });
+    if (resolution.kind !== 'selected') {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Not a member of this organization',
+      });
+    }
+    return this.issueTokensForMembership(
+      authUser,
+      resolution.membership,
+      payload.ipAddress,
+      payload.userAgent,
     );
   }
 
@@ -578,47 +721,176 @@ export class AuthSvcController {
    * via user-svc (GET_ORG_ID_FOR_USER, then CREATE_ORG_AND_USER) so MFA never
    * issues tokens with org: "" when the user can be linked to an org.
    */
-  private async resolveOrgIdAndRoleForSession(
-    user: AuthUser,
-    options: { orgIdHint?: string; roleHint?: UserRole },
-  ): Promise<{ orgId: string; role: UserRole; orgPlan: string | null }> {
-    let orgId = options.orgIdHint?.trim() ?? '';
-    let role = (options.roleHint ?? 'employee') as UserRole;
-    let orgPlan: string | null = null;
-    if (!orgId) {
-      const res = await firstValueFrom(
+  private async fetchBillingClaims(orgId: string): Promise<{
+    subscriptionStatus: string | null;
+    entitlements: string[] | null;
+    orgPlan: string | null;
+    trialEndsAt: string | null;
+    quotas: AccessPayload['quotas'] | null;
+  }> {
+    try {
+      const [entResult, usageResult] = await Promise.all([
+        firstValueFrom(
+          this.billingClient.send(NATS_PATTERNS.BILLING.GET_ENTITLEMENTS, { orgId }),
+        ).catch(() => null),
+        firstValueFrom(
+          this.billingClient.send(NATS_PATTERNS.BILLING.GET_USAGE, { orgId }),
+        ).catch(() => null),
+      ]);
+      const quotas = usageResult
+        ? {
+            seats: {
+              used: usageResult.seats?.used ?? 0,
+              limit: usageResult.seats?.limit ?? null,
+            },
+            projects: {
+              used: usageResult.projects?.used ?? 0,
+              limit: usageResult.projects?.limit ?? null,
+            },
+            storageGb: {
+              used: Math.round((usageResult.storage?.usedBytes ?? 0) / (1024 * 1024 * 1024)),
+              limit: usageResult.storage?.limitGb ?? null,
+            },
+          }
+        : null;
+      return {
+        subscriptionStatus: entResult?.status ?? null,
+        entitlements: (entResult?.features ?? [])
+          .filter((f: { enabled: boolean }) => f.enabled)
+          .map((f: { key: string }) => f.key),
+        orgPlan: entResult?.planSlug ?? null,
+        trialEndsAt: entResult?.trialEndsAt
+          ? new Date(entResult.trialEndsAt).toISOString()
+          : null,
+        quotas,
+      };
+    } catch {
+      return {
+        subscriptionStatus: null,
+        entitlements: null,
+        orgPlan: null,
+        trialEndsAt: null,
+        quotas: null,
+      };
+    }
+  }
+
+  private async loadEligibleMemberships(
+    authUserId: string,
+  ): Promise<MembershipSessionView[]> {
+    const list = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_MEMBERSHIPS_FOR_AUTH_USER, {
+        authUserId,
+        loginEligible: true,
+      }),
+    ).catch(() => ({ memberships: [] as MembershipSessionView[] }));
+    let memberships = (list?.memberships ?? []) as MembershipSessionView[];
+
+    if (memberships.length === 0) {
+      const legacy = await firstValueFrom(
         this.userClient.send(NATS_PATTERNS.USER.GET_ORG_ID_FOR_USER, {
-          userId: user.id,
+          userId: authUserId,
         }),
       ).catch(() => ({ orgId: null }));
-      if (res?.orgId) {
-        orgId = res.orgId;
-        // IMPORTANT: role must come from user-svc (DB), never hardcode org_admin.
-        // Otherwise all users become org_admin as soon as they belong to an org.
-        role = (res as { role?: UserRole | null }).role ?? role;
-        orgPlan =
-          (res as { orgPlan?: string | null }).orgPlan != null
-            ? String((res as { orgPlan?: string | null }).orgPlan)
-            : null;
-      } else {
-        const created = await firstValueFrom(
-          this.userClient.send(NATS_PATTERNS.USER.CREATE_ORG_AND_USER, {
-            orgName: defaultOrgNameFromEmail(user.email),
-            userId: user.id,
-            email: user.email,
+      if (legacy?.orgId) {
+        const full = await firstValueFrom(
+          this.userClient.send(NATS_PATTERNS.USER.GET_MEMBERSHIP, {
+            authUserId,
+            orgId: legacy.orgId,
           }),
-        ).catch(() => null);
-        if (created?.orgId) {
-          orgId = created.orgId;
-          // First user of a brand new org is org_admin by definition.
-          role = 'org_admin' as UserRole;
-          orgPlan =
-            (created as { organization?: { plan?: string } }).organization
-              ?.plan ?? null;
+        ).catch(() => ({ membership: null }));
+        if (full?.membership) {
+          memberships = [full.membership as MembershipSessionView];
         }
       }
     }
-    return { orgId, role, orgPlan };
+    return memberships;
+  }
+
+  private async resolveMembershipForLogin(
+    authUser: AuthUser,
+    options: { orgId?: string; workspaceSlug?: string },
+  ): Promise<
+    | { kind: 'selected'; membership: MembershipSessionView }
+    | {
+        kind: 'org_selection_required';
+        memberships: MembershipSessionView[];
+        loginSession: string;
+      }
+  > {
+    const memberships = await this.loadEligibleMemberships(authUser.id);
+
+    if (memberships.length === 0) {
+      throw new RpcException({
+        code: 'NO_ORG_ACCESS',
+        message: 'No active organization access for this account',
+      });
+    }
+
+    const slug = options.workspaceSlug?.trim().toLowerCase();
+    if (slug) {
+      const match = memberships.find((m) => m.slug === slug);
+      if (!match) {
+        throw new RpcException({
+          code: 'UNAUTHORIZED',
+          message: 'Invalid credentials',
+        });
+      }
+      return { kind: 'selected', membership: match };
+    }
+
+    const orgId = options.orgId?.trim();
+    if (orgId) {
+      const match = memberships.find((m) => m.orgId === orgId);
+      if (!match) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'You are not a member of this organization',
+        });
+      }
+      return { kind: 'selected', membership: match };
+    }
+
+    if (memberships.length === 1) {
+      return { kind: 'selected', membership: memberships[0]! };
+    }
+
+    return {
+      kind: 'org_selection_required',
+      memberships,
+      loginSession: this.tokenService.generateLoginSessionToken(authUser.id),
+    };
+  }
+
+  private async issueTokensForMembership(
+    authUser: AuthUser,
+    membership: MembershipSessionView,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const billing = await this.fetchBillingClaims(membership.orgId);
+    const pair = await this.tokenService.generateTokenPair(
+      membership.userId,
+      membership.orgId,
+      membership.role as UserRole,
+      ipAddress,
+      userAgent,
+      billing.orgPlan,
+      billing.subscriptionStatus,
+      billing.entitlements,
+      authUser.id,
+      billing.trialEndsAt,
+      billing.quotas,
+    );
+    return {
+      accessToken: pair.accessToken,
+      refreshToken: pair.refreshToken,
+      expiresIn: pair.expiresIn,
+      orgId: membership.orgId,
+      slug: membership.slug,
+      role: membership.role,
+      workspaceUrl: membership.workspaceUrl,
+    };
   }
 
   private static readonly MFA_OTP_TTL_SEC = 5 * 60; // 5 minutes
@@ -808,10 +1080,36 @@ export class AuthSvcController {
     });
 
     if (existingAuthUser && existingAuthUser.id !== invitedUser.id) {
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'Email already belongs to another account',
-      });
+      await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.ACTIVATE_INVITED_USER, {
+          userId: invitedUser.id,
+          orgId: inv.orgId,
+          email: inv.email,
+          role: inv.role,
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          authUserId: existingAuthUser.id,
+        }),
+      );
+      if (payload.password) {
+        await this.authUserRepo.update(
+          { id: existingAuthUser.id },
+          {
+            passwordHash,
+            status: AuthUserStatus.ACTIVE,
+            failedLoginAttempts: 0,
+            lockedUntil: null,
+          },
+        );
+      }
+      await this.invitationRepo.delete({ id: inv.id });
+      return {
+        valid: true,
+        orgId: inv.orgId,
+        email: inv.email,
+        role: inv.role,
+        linkedExistingAccount: true,
+      };
     }
 
     if (existingAuthUser) {
@@ -861,5 +1159,382 @@ export class AuthSvcController {
       email: payload.email.toLowerCase(),
     });
     return { success: true };
+  }
+
+  /**
+   * Platform-only: resolve or create auth identity for a tenant admin.
+   * Does not create invitation rows — org must exist first (CREATE_TENANT_INVITE).
+   */
+  @MessagePattern(NATS_PATTERNS.AUTH_PROVISION.PROVISION_TENANT_ADMIN)
+  async provisionTenantAdmin(
+    @Payload()
+    payload: {
+      email: string;
+      firstName?: string;
+      lastName?: string;
+    },
+  ) {
+    const email = payload.email.toLowerCase().trim();
+
+    const existing = await this.authUserRepo.findOne({ where: { email } });
+    if (existing) {
+      return this.formatProvisionAuthResult(existing);
+    }
+
+    const tempPassword = uuidv4().replace(/-/g, '') + 'Aa1!';
+    const passwordHash = await this.passwordService.hashPassword(tempPassword);
+    try {
+      const authUser = await this.authUserRepo.save(
+        this.authUserRepo.create({
+          email,
+          passwordHash,
+          status: AuthUserStatus.INVITED,
+        }),
+      );
+      return {
+        userId: authUser.id,
+        email: authUser.email,
+        linkedExistingAccount: false,
+        tempPassword,
+      };
+    } catch (e) {
+      if (e instanceof QueryFailedError) {
+        const pgCode = (e.driverError as { code?: string })?.code;
+        if (pgCode === '23505') {
+          const raced = await this.authUserRepo.findOne({ where: { email } });
+          if (raced) {
+            return this.formatProvisionAuthResult(raced);
+          }
+        }
+      }
+      throw new RpcException({
+        code: 'PROVISION_FAILED',
+        message: 'Could not create the tenant admin account',
+      });
+    }
+  }
+
+  private formatProvisionAuthResult(user: AuthUser) {
+    if (user.status === AuthUserStatus.SUSPENDED) {
+      throw new RpcException({
+        code: 'ACCOUNT_SUSPENDED',
+        message:
+          'This email belongs to a suspended account. Reactivate the account or use a different admin email.',
+      });
+    }
+    return {
+      userId: user.id,
+      email: user.email,
+      linkedExistingAccount: true,
+    };
+  }
+
+  /** Remove a provisional auth user when org provisioning fails (INVITED only). */
+  @MessagePattern(NATS_PATTERNS.AUTH_PROVISION.ROLLBACK_TENANT_ADMIN)
+  async rollbackTenantAdmin(@Payload() payload: { userId: string }) {
+    const user = await this.authUserRepo.findOne({
+      where: { id: payload.userId },
+    });
+    if (!user || user.status !== AuthUserStatus.INVITED) {
+      return { rolledBack: false };
+    }
+    await this.invitationRepo.delete({ email: user.email });
+    await this.authUserRepo.delete({ id: user.id });
+    return { rolledBack: true };
+  }
+
+  /** Create org-scoped invite for a new tenant admin after the org row exists. */
+  @MessagePattern(NATS_PATTERNS.AUTH_PROVISION.CREATE_TENANT_INVITE)
+  async createTenantInvite(
+    @Payload()
+    payload: {
+      orgId: string;
+      email: string;
+      sendInviteEmail?: boolean;
+    },
+  ) {
+    const email = payload.email.toLowerCase().trim();
+    const rawToken = uuidv4() + uuidv4().replace(/-/g, '');
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await this.invitationRepo.delete({ email, orgId: payload.orgId });
+    await this.invitationRepo.save(
+      this.invitationRepo.create({
+        email,
+        orgId: payload.orgId,
+        role: 'org_admin' as UserRole,
+        tokenHash,
+        expiresAt,
+      }),
+    );
+
+    if (payload.sendInviteEmail !== false && this.mailService.isConfigured()) {
+      try {
+        const appUrl = getPublicAppUrl(this.config) ?? 'https://app.taskio.digital';
+        const inviteLink = joinUrl(appUrl, `/accept-invite?token=${rawToken}`);
+        await this.mailService.sendForgotPasswordEmail(email, inviteLink);
+      } catch {
+        // Best-effort — provisioning still succeeds
+      }
+    }
+
+    return { inviteToken: rawToken };
+  }
+
+  /**
+   * When a subscription changes, invalidate all active sessions for the org
+   * so the next token refresh picks up new entitlements and subscriptionStatus.
+   */
+  @MessagePattern('subscription.activated')
+  @MessagePattern('subscription.updated')
+  @MessagePattern('subscription.canceled')
+  @MessagePattern('subscription.payment_failed')
+  async handleSubscriptionEvent(@Payload() payload: { orgId?: string }) {
+    if (!payload.orgId) return;
+    this.eventClient.emit('entitlements.invalidate', { orgId: payload.orgId });
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.GET_IDP)
+  async enterpriseGetIdp(@Payload() payload: { orgId: string }) {
+    return this.enterpriseAuth.getIdp(payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.UPSERT_IDP)
+  async enterpriseUpsertIdp(
+    @Payload() payload: { orgId: string } & Record<string, unknown>,
+  ) {
+    const { orgId, ...rest } = payload;
+    return this.enterpriseAuth.upsertIdp(orgId, rest);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SSO_INITIATE)
+  async enterpriseSsoInitiate(@Payload() payload: { orgSlug: string }) {
+    return this.enterpriseAuth.initiateSso(payload.orgSlug);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SSO_CALLBACK)
+  async enterpriseSsoCallback(
+    @Payload()
+    payload: {
+      code: string;
+      state: string;
+      orgId: string;
+    },
+  ) {
+    return this.enterpriseAuth.handleSsoCallback(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SSO_SAML_ACS)
+  async enterpriseSamlAcs(
+    @Payload()
+    payload: {
+      orgId: string;
+      samlResponse: string;
+      relayState?: string;
+    },
+  ) {
+    return this.enterpriseAuth.handleSamlAcs(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const { authUserIds } = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_AUTH_USER_IDS, {
+        orgId: payload.orgId,
+      }),
+    );
+    const sessions = await Promise.all(
+      (authUserIds as string[]).map(async (authUserId) => ({
+        authUserId,
+        activeSessions: (await this.tokenService.listActiveSessions(authUserId)).length,
+      })),
+    );
+    return { sessions, exportedAt: new Date().toISOString() };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const { authUserIds } = await firstValueFrom(
+      this.userClient.send(NATS_PATTERNS.USER.LIST_AUTH_USER_IDS, {
+        orgId: payload.orgId,
+        callerService: 'auth-svc',
+      }),
+    );
+    let revokedUsers = 0;
+    let anonymizedUsers = 0;
+    for (const authUserId of authUserIds as string[]) {
+      await this.tokenService.revokeAllUserTokens(authUserId);
+      revokedUsers += 1;
+      const authUser = await this.authUserRepo.findOne({ where: { id: authUserId } });
+      if (authUser) {
+        authUser.email = `deleted-${authUserId}@anonymized.local`;
+        authUser.status = AuthUserStatus.INACTIVE;
+        await this.authUserRepo.save(authUser);
+        anonymizedUsers += 1;
+      }
+    }
+    return {
+      deleted: true,
+      orgId: payload.orgId,
+      mode: 'anonymized',
+      revokedUsers,
+      anonymizedUsers,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_VALIDATE_TOKEN)
+  async scimValidateToken(@Payload() payload: { token: string }) {
+    return this.enterpriseAuth.validateScimToken(payload.token);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_LIST_USERS)
+  async scimListUsers(
+    @Payload() payload: { orgId: string; startIndex?: number; count?: number },
+  ) {
+    return this.enterpriseAuth.listScimUsers(
+      payload.orgId,
+      payload.startIndex ?? 1,
+      payload.count ?? 100,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_UPSERT_USER)
+  async scimUpsertUser(
+    @Payload()
+    payload: {
+      orgId: string;
+      scimUser: Record<string, unknown>;
+      mode: 'create' | 'update';
+    },
+  ) {
+    return this.enterpriseAuth.upsertScimUser(
+      payload.orgId,
+      payload.scimUser,
+      payload.mode,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_LIST_GROUPS)
+  async scimListGroups(
+    @Payload() payload: { orgId: string; startIndex?: number; count?: number },
+  ) {
+    return this.enterpriseAuth.listScimGroups(
+      payload.orgId,
+      payload.startIndex ?? 1,
+      payload.count ?? 100,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_UPSERT_GROUP)
+  async scimUpsertGroup(
+    @Payload()
+    payload: {
+      orgId: string;
+      scimGroup: Record<string, unknown>;
+      mode: 'create' | 'update';
+    },
+  ) {
+    return this.enterpriseAuth.upsertScimGroup(
+      payload.orgId,
+      payload.scimGroup,
+      payload.mode,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.SCIM_PATCH_GROUP)
+  async scimPatchGroup(
+    @Payload()
+    payload: {
+      orgId: string;
+      groupId: string;
+      operations: Array<{ op: string; path?: string; value?: unknown }>;
+    },
+  ) {
+    return this.enterpriseAuth.patchScimGroup(
+      payload.orgId,
+      payload.groupId,
+      payload.operations,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.API_KEY_CREATE)
+  async apiKeyCreate(
+    @Payload()
+    payload: {
+      orgId: string;
+      name: string;
+      scopes: string[];
+      expiresAt?: string;
+      createdBy?: string;
+    },
+  ) {
+    return this.apiKeyService.createKey(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.API_KEY_VALIDATE)
+  async apiKeyValidate(@Payload() payload: { token: string }) {
+    return this.apiKeyService.validateKey(payload.token);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.API_KEY_LIST)
+  async apiKeyList(@Payload() payload: { orgId: string }) {
+    return this.apiKeyService.listKeys(payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.API_KEY_REVOKE)
+  async apiKeyRevoke(@Payload() payload: { orgId: string; keyId: string }) {
+    return this.apiKeyService.revokeKey(payload.orgId, payload.keyId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.OAUTH_REGISTER_CLIENT)
+  async oauthRegisterClient(
+    @Payload()
+    payload: {
+      orgId: string;
+      name: string;
+      redirectUris: string[];
+      scopes?: string[];
+    },
+  ) {
+    return this.oauthService.registerClient(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.OAUTH_AUTHORIZE)
+  async oauthAuthorize(
+    @Payload()
+    payload: {
+      clientId: string;
+      userId: string;
+      orgId: string;
+      redirectUri: string;
+      codeChallenge: string;
+      codeChallengeMethod?: string;
+      scopes?: string[];
+    },
+  ) {
+    return this.oauthService.authorize(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.ENTERPRISE.OAUTH_TOKEN)
+  async oauthToken(
+    @Payload()
+    payload: {
+      grantType: 'authorization_code';
+      code: string;
+      clientId: string;
+      redirectUri: string;
+      codeVerifier: string;
+    },
+  ) {
+    return this.oauthService.exchangeToken(payload);
   }
 }

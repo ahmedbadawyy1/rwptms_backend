@@ -24,7 +24,6 @@ import {
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiExtraModels,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiQuery,
   ApiUnauthorizedResponse,
@@ -46,10 +45,13 @@ import { v4 as uuidv4 } from 'uuid';
 import { TaskAttachmentStorageService } from './task-attachment-storage.service';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import type { IPaginationMeta } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole, RequiresFeature, EntitlementGuard, FeatureKey, AuditAction, AllowsApiKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { WorkspaceOrApiKeyGuard } from '../../auth/workspace-or-api-key.guard';
+import { OAuthScopeGuard } from '../../auth/oauth-scope.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import {
   CreateTaskDto,
   UpdateTaskDto,
@@ -82,13 +84,11 @@ import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
   description: 'Missing/invalid access token.',
   type: ApiErrorEnvelopeDto,
 })
-@ApiForbiddenResponse({
-  description:
-    'Insufficient permissions for the requested task operation.',
-  type: ApiErrorEnvelopeDto,
-})
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
 @Controller({ path: 'tasks', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(WorkspaceOrApiKeyGuard, OAuthScopeGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.CORE_PM)
 export class TaskController {
   constructor(
     @Inject('TASK_SERVICE') private readonly taskClient: ClientProxy,
@@ -186,10 +186,7 @@ export class TaskController {
     description: 'Validation error (missing/invalid dates, timezone, or scope).',
     type: ApiErrorEnvelopeDto,
   })
-  @ApiForbiddenResponse({
-    description: 'Requesting another user without manager/org_admin/super_admin role.',
-    type: ApiErrorEnvelopeDto,
-  })
+  @ApiEntitlementForbiddenResponse()
   async getTaskStats(
     @CurrentUser() user: IAuthUser,
     @Query('startDate') startDate: string,
@@ -213,7 +210,7 @@ export class TaskController {
       targetUserId?.trim() && targetUserId.trim() !== user.userId
         ? targetUserId.trim()
         : user.userId;
-    const elevated = [UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN].includes(
+    const elevated = [UserRole.MANAGER, UserRole.ORG_ADMIN].includes(
       user.role as UserRole,
     );
     if (requested !== user.userId && !elevated) {
@@ -245,6 +242,7 @@ export class TaskController {
   }
 
   @Get('sprint-stats')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @ApiOperation({
     summary: 'Sprint progress (story points, completed counts)',
   })
@@ -270,6 +268,7 @@ export class TaskController {
   }
 
   @Get()
+  @AllowsApiKey('tasks:read')
   @ApiOperation({
     summary:
       'List tasks (filter: project, assignee, status, priority, sprint, backlog, label)',
@@ -391,6 +390,32 @@ export class TaskController {
     return wrapResponse(result.data, meta, req ? this.reqId(req) : undefined);
   }
 
+  @Get('schedule')
+  @AllowsApiKey('tasks:read')
+  @ApiOperation({ summary: 'Gantt/calendar schedule data for issues in date range' })
+  @ApiQuery({ name: 'projectId', required: false })
+  @ApiQuery({ name: 'from', required: false, example: '2026-07-01' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-07-31' })
+  async getSchedule(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId') projectId: string | undefined,
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_SCHEDULE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId,
+        from,
+        to,
+      }),
+    );
+    return wrapResponse(data, undefined, req ? this.reqId(req) : undefined);
+  }
+
   @Get('search')
   @ApiOperation({ summary: 'Search issues by RWQL / filters' })
   @ApiResponse({
@@ -428,7 +453,9 @@ export class TaskController {
   }
 
   @Post()
+  @AllowsApiKey('tasks:write')
   @HttpCode(HttpStatus.CREATED)
+  @AuditAction('task.created', 'task')
   @ApiOperation({ summary: 'Create task' })
   @ApiResponse({
     status: 201,
@@ -483,6 +510,7 @@ export class TaskController {
    * Use one `@Patch()` per handler — duplicate decorators on one method can fail to register all paths.
    */
   @Patch(':id/rank')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
   @ApiOperation({ summary: 'Set rank and optionally sprint (backlog ↔ sprint)' })
   @ApiResponse({ status: 200, description: 'Task rank updated', type: TaskSuccessResponseDto })
   async rankTask(
@@ -622,6 +650,7 @@ export class TaskController {
    * Do not combine `@Put` + `@Patch` on one method — some Nest versions only bind one verb.
    */
   @Patch(':id')
+  @AuditAction('task.updated', 'task')
   @ApiOperation({ summary: 'Update task fields (PATCH)' })
   @ApiResponse({
     status: 200,
@@ -749,7 +778,7 @@ export class TaskController {
 
   @Delete(':id')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Archive task (Manager)' })
   @ApiResponse({
     status: 200,
@@ -774,7 +803,7 @@ export class TaskController {
 
   @Post(':id/archive')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Archive task (Manager) — alias POST' })
   @ApiResponse({
     status: 200,
@@ -797,9 +826,31 @@ export class TaskController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post(':id/recurrence')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Set or clear recurrence rule on a task' })
+  async setRecurrence(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body() body: { rule: Record<string, unknown> | null },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.SET_RECURRENCE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        rule: body.rule ?? null,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post(':id/unarchive')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Unarchive task (restore soft-deleted issue)' })
   @ApiResponse({
     status: 200,

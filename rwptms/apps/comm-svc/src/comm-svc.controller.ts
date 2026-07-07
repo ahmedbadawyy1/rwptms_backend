@@ -1,7 +1,10 @@
 import { Controller, Headers, Logger, Post, Req } from '@nestjs/common';
-import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { EventPattern, MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import * as express from 'express';
+import { Channel, ChannelMember, Message, MessageAttachment, VoiceRoom, VoiceParticipant } from './entities';
 import { ChannelService } from './services/channel.service';
 import { MessageService } from './services/message.service';
 import { VoiceService } from './services/voice.service';
@@ -17,6 +20,12 @@ export class CommSvcController {
     private readonly channelService: ChannelService,
     private readonly messageService: MessageService,
     private readonly voiceService: VoiceService,
+    @InjectRepository(Channel) private readonly channelRepo: Repository<Channel>,
+    @InjectRepository(ChannelMember) private readonly channelMemberRepo: Repository<ChannelMember>,
+    @InjectRepository(Message) private readonly messageRepo: Repository<Message>,
+    @InjectRepository(MessageAttachment) private readonly attachmentRepo: Repository<MessageAttachment>,
+    @InjectRepository(VoiceRoom) private readonly voiceRoomRepo: Repository<VoiceRoom>,
+    @InjectRepository(VoiceParticipant) private readonly voiceParticipantRepo: Repository<VoiceParticipant>,
   ) {}
 
   // ─── NATS auto-channel event listeners ──────────────────────────────────────
@@ -326,8 +335,10 @@ export class CommSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.COMM.CHANNEL_GET)
-  async channelGet(@Payload() payload: { userId: string; id: string }) {
-    return this.channelService.getChannel(payload.id, payload.userId);
+  async channelGet(
+    @Payload() payload: { userId: string; orgId: string; id: string },
+  ) {
+    return this.channelService.getChannel(payload.id, payload.userId, payload.orgId);
   }
 
   @MessagePattern(NATS_PATTERNS.COMM.CHANNEL_UPDATE)
@@ -455,13 +466,27 @@ export class CommSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_PIN)
-  async messagePin(@Payload() payload: { userId: string; id: string; channelId: string }) {
-    return this.messageService.pinMessage(payload.id, payload.channelId);
+  async messagePin(
+    @Payload() payload: { userId: string; orgId: string; id: string; channelId: string },
+  ) {
+    return this.messageService.pinMessage(
+      payload.id,
+      payload.channelId,
+      payload.userId,
+      payload.orgId,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_UNPIN)
-  async messageUnpin(@Payload() payload: { userId: string; id: string; channelId: string }) {
-    return this.messageService.unpinMessage(payload.id, payload.channelId);
+  async messageUnpin(
+    @Payload() payload: { userId: string; orgId: string; id: string; channelId: string },
+  ) {
+    return this.messageService.unpinMessage(
+      payload.id,
+      payload.channelId,
+      payload.userId,
+      payload.orgId,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.COMM.MESSAGE_SEARCH)
@@ -652,6 +677,71 @@ export class CommSvcController {
       payload.userId,
     );
     return this.voiceService.joinRoom(roomId, payload.userId, payload.userName, payload.authRole);
+  }
+
+  @MessagePattern(NATS_PATTERNS.COMM.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const channels = await this.channelRepo.find({ where: { organizationId: orgId } });
+    const channelIds = channels.map((c) => c.id);
+    const [members, messages, voiceRooms] = await Promise.all([
+      channelIds.length
+        ? this.channelMemberRepo.find({ where: { channelId: In(channelIds) } })
+        : [],
+      channelIds.length
+        ? this.messageRepo.find({ where: { channelId: In(channelIds) }, take: 5000 })
+        : [],
+      this.voiceRoomRepo.find({ where: { organizationId: orgId } }),
+    ]);
+    return {
+      channels,
+      members,
+      messages,
+      voiceRooms,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.COMM.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const channels = await this.channelRepo.find({
+      where: { organizationId: orgId },
+      select: ['id'],
+    });
+    const channelIds = channels.map((c) => c.id);
+    const roomIds = (
+      await this.voiceRoomRepo.find({ where: { organizationId: orgId }, select: ['id'] })
+    ).map((r) => r.id);
+    if (roomIds.length > 0) {
+      await this.voiceParticipantRepo.delete({ roomId: In(roomIds) });
+    }
+    await this.voiceRoomRepo.delete({ organizationId: orgId });
+    if (channelIds.length > 0) {
+      const messageIds = (
+        await this.messageRepo.find({ where: { channelId: In(channelIds) }, select: ['id'] })
+      ).map((m) => m.id);
+      if (messageIds.length > 0) {
+        await this.attachmentRepo.delete({ messageId: In(messageIds) });
+      }
+      await this.messageRepo.delete({ channelId: In(channelIds) });
+      await this.channelMemberRepo.delete({ channelId: In(channelIds) });
+    }
+    const result = await this.channelRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      channelsRemoved: result.affected ?? 0,
+    };
   }
 }
 

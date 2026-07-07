@@ -20,15 +20,18 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser, Roles, RolesGuard, UserRole } from '@rwptms/shared';
+import { CurrentUser, Roles, RolesGuard, UserRole, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiGatedControllerErrors } from '../../common/swagger/api-error.decorators';
 
 @ApiTags('App Classifications')
 @ApiBearerAuth('access-token')
+@ApiGatedControllerErrors()
 @Controller({ path: 'app-classifications', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.MONITOR_AGENT)
 export class AppClassificationsController {
   constructor(
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
@@ -65,7 +68,7 @@ export class AppClassificationsController {
 
   @Get()
   @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'List app classification rules' })
   @ApiResponse({ status: 200, description: 'Classification rules' })
   async list(
@@ -83,7 +86,7 @@ export class AppClassificationsController {
 
   @Post('bulk')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({
     summary: 'Bulk create / update rules (use exact app names as reported by the agent/OS)',
   })
@@ -116,7 +119,7 @@ export class AppClassificationsController {
 
   @Post()
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Create / override app category rule' })
   @ApiResponse({ status: 200, description: 'Created' })
   async create(
@@ -147,7 +150,7 @@ export class AppClassificationsController {
 
   @Put(':id')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Update classification rule' })
   @ApiResponse({ status: 200, description: 'Updated' })
   async update(
@@ -180,7 +183,7 @@ export class AppClassificationsController {
 
   @Delete(':id')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Remove classification rule' })
   @ApiResponse({ status: 200, description: 'Deleted' })
   async delete(

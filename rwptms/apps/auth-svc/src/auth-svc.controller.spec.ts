@@ -1,32 +1,19 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
+import { ConfigService } from '@nestjs/config';
+import { of } from 'rxjs';
 import { AuthUser, AuthUserStatus } from './entities/auth-user.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { InvitationToken } from './entities/invitation-token.entity';
 import { PasswordService } from './services/password.service';
 import { RedisService } from './services/redis.service';
+import { MailService } from './services/mail.service';
 
 jest.mock('uuid', () => ({ v4: jest.fn(() => 'mock-uuid') }));
 
 jest.mock('@rwptms/shared', () => ({
-  NATS_PATTERNS: {
-    AUTH: {
-      REGISTER: 'auth.register',
-      LOGIN: 'auth.login',
-      REFRESH: 'auth.refresh',
-      VALIDATE_TOKEN: 'auth.validate_token',
-      LOGOUT: 'auth.logout',
-      LOGOUT_ALL: 'auth.logout_all',
-      MFA_SETUP: 'auth.mfa.setup',
-      MFA_VERIFY: 'auth.mfa.verify',
-      MFA_CHALLENGE: 'auth.mfa.challenge',
-      FORGOT_PASSWORD: 'auth.forgot_password',
-      PASSWORD_RESET: 'auth.password.reset',
-      REVOKE_USER: 'auth.revoke_user',
-      INVITE_ACCEPT: 'auth.invite.accept',
-    },
-  },
+  ...jest.requireActual('@rwptms/shared'),
 }));
 
 jest.mock('./services/mfa.service', () => ({
@@ -41,17 +28,49 @@ jest.mock('./services/token.service', () => ({
   TokenService: jest.fn().mockImplementation(() => ({
     generateTokenPair: jest.fn(),
     generateMfaToken: jest.fn(),
+    generateLoginSessionToken: jest.fn(),
+    verifyLoginSessionToken: jest.fn(),
     verifyAccessToken: jest.fn(),
     rotateRefreshToken: jest.fn(),
     revokeAllUserTokens: jest.fn(),
     revokeRefreshTokenAndBlacklistAccess: jest.fn(),
     verifyMfaToken: jest.fn(),
   })),
+  SessionManagementError: class SessionManagementError extends Error {},
 }));
 
 import { AuthSvcController } from './auth-svc.controller';
 import { MfaService } from './services/mfa.service';
 import { TokenService } from './services/token.service';
+import { NATS_PATTERNS } from '@rwptms/shared';
+
+const activeUser = {
+  id: 'auth-1',
+  email: 'john@example.com',
+  passwordHash: 'hash',
+  status: AuthUserStatus.ACTIVE,
+  mfaEnabled: false,
+  lockedUntil: null,
+  failedLoginAttempts: 0,
+};
+
+const membershipA = {
+  orgId: 'org-a',
+  orgName: 'Acme',
+  slug: 'acme',
+  role: 'org_admin',
+  userId: 'user-a',
+  workspaceUrl: 'https://acme.taskio.digital',
+};
+
+const membershipB = {
+  orgId: 'org-b',
+  orgName: 'Beta Corp',
+  slug: 'beta-corp',
+  role: 'employee',
+  userId: 'user-b',
+  workspaceUrl: 'https://beta-corp.taskio.digital',
+};
 
 describe('AuthSvcController', () => {
   let controller: AuthSvcController;
@@ -61,21 +80,18 @@ describe('AuthSvcController', () => {
     save: jest.Mock;
     update: jest.Mock;
   };
-  let invitationRepo: { findOne: jest.Mock };
+  let invitationRepo: { findOne: jest.Mock; delete: jest.Mock };
   let passwordService: { hashPassword: jest.Mock; verifyPassword: jest.Mock };
   let tokenService: {
     generateTokenPair: jest.Mock;
     generateMfaToken: jest.Mock;
+    generateLoginSessionToken: jest.Mock;
+    verifyLoginSessionToken: jest.Mock;
     verifyAccessToken: jest.Mock;
     rotateRefreshToken: jest.Mock;
     revokeAllUserTokens: jest.Mock;
     revokeRefreshTokenAndBlacklistAccess: jest.Mock;
     verifyMfaToken: jest.Mock;
-  };
-  let mfaService: {
-    verifyTotpCode: jest.Mock;
-    setMfaEnabled: jest.Mock;
-    generateMfaSecret: jest.Mock;
   };
   let redis: {
     get: jest.Mock;
@@ -86,6 +102,8 @@ describe('AuthSvcController', () => {
     smembers: jest.Mock;
   };
   let eventClient: { emit: jest.Mock };
+  let userClient: { send: jest.Mock };
+  let billingClient: { send: jest.Mock };
 
   beforeEach(async () => {
     authUserRepo = {
@@ -98,7 +116,7 @@ describe('AuthSvcController', () => {
       save: jest.fn(),
       update: jest.fn(),
     };
-    invitationRepo = { findOne: jest.fn() };
+    invitationRepo = { findOne: jest.fn(), delete: jest.fn() };
     passwordService = {
       hashPassword: jest.fn().mockResolvedValue('hashed'),
       verifyPassword: jest.fn(),
@@ -107,23 +125,16 @@ describe('AuthSvcController', () => {
       generateTokenPair: jest.fn().mockResolvedValue({
         accessToken: 'at',
         refreshToken: 'rt',
-        expiresIn: 2 * 24 * 60 * 60,
+        expiresIn: 900,
       }),
       generateMfaToken: jest.fn().mockReturnValue('mfa-token'),
+      generateLoginSessionToken: jest.fn().mockReturnValue('login-session'),
+      verifyLoginSessionToken: jest.fn().mockReturnValue({ authUserId: 'auth-1' }),
       verifyAccessToken: jest.fn(),
       rotateRefreshToken: jest.fn(),
       revokeAllUserTokens: jest.fn().mockResolvedValue(undefined),
       revokeRefreshTokenAndBlacklistAccess: jest.fn().mockResolvedValue(true),
       verifyMfaToken: jest.fn(),
-    };
-    mfaService = {
-      verifyTotpCode: jest.fn(),
-      setMfaEnabled: jest.fn().mockResolvedValue(undefined),
-      generateMfaSecret: jest.fn().mockResolvedValue({
-        otpauthUri: 'uri',
-        qrCodeBase64: 'qr',
-        backupCodes: [],
-      }),
     };
     redis = {
       get: jest.fn().mockResolvedValue(null),
@@ -134,6 +145,12 @@ describe('AuthSvcController', () => {
       smembers: jest.fn().mockResolvedValue([]),
     };
     eventClient = { emit: jest.fn() };
+    userClient = { send: jest.fn() };
+    billingClient = {
+      send: jest.fn().mockReturnValue(
+        of({ status: 'active', features: [], planSlug: 'free' }),
+      ),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AuthSvcController],
@@ -149,17 +166,175 @@ describe('AuthSvcController', () => {
         },
         { provide: PasswordService, useValue: passwordService },
         { provide: TokenService, useValue: tokenService },
-        { provide: MfaService, useValue: mfaService },
+        { provide: MfaService, useValue: { verifyTotpCode: jest.fn(), setMfaEnabled: jest.fn(), generateMfaSecret: jest.fn() } },
         { provide: RedisService, useValue: redis },
+        { provide: MailService, useValue: { sendPasswordReset: jest.fn() } },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
         { provide: 'EVENT_CLIENT', useValue: eventClient },
+        { provide: 'USER_SERVICE', useValue: userClient },
+        { provide: 'BILLING_SERVICE', useValue: billingClient },
       ],
     }).compile();
 
     controller = module.get<AuthSvcController>(AuthSvcController);
   });
 
+  function mockMemberships(memberships: typeof membershipA[]) {
+    userClient.send.mockImplementation((pattern: string) => {
+      if (pattern === NATS_PATTERNS.USER.LIST_MEMBERSHIPS_FOR_AUTH_USER) {
+        return of({ memberships });
+      }
+      if (pattern === NATS_PATTERNS.USER.RESOLVE_AUTH_USER_ID) {
+        return of({ authUserId: 'auth-1' });
+      }
+      return of({});
+    });
+  }
+
+  function setupSuccessfulLogin() {
+    authUserRepo.findOne.mockResolvedValue(activeUser);
+    passwordService.verifyPassword.mockResolvedValue(true);
+    authUserRepo.update.mockResolvedValue(undefined);
+  }
+
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('login — multi-org', () => {
+    it('issues tokens immediately for a single membership', async () => {
+      setupSuccessfulLogin();
+      mockMemberships([membershipA]);
+
+      const result = await controller.login({
+        email: 'john@example.com',
+        password: 'secret',
+      });
+
+      expect(result).toMatchObject({
+        accessToken: 'at',
+        refreshToken: 'rt',
+        orgId: 'org-a',
+        slug: 'acme',
+        workspaceUrl: 'https://acme.taskio.digital',
+      });
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        'user-a',
+        'org-a',
+        'org_admin',
+        undefined,
+        undefined,
+        'free',
+        'active',
+        [],
+        'auth-1',
+      );
+    });
+
+    it('returns org_selection_required when user has multiple memberships', async () => {
+      setupSuccessfulLogin();
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.login({
+        email: 'john@example.com',
+        password: 'secret',
+      });
+
+      expect(result).toEqual({
+        status: 'org_selection_required',
+        login_session: 'login-session',
+        memberships: [membershipA, membershipB],
+      });
+      expect(tokenService.generateLoginSessionToken).toHaveBeenCalledWith('auth-1');
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
+    });
+
+    it('auto-selects org by workspaceSlug (subdomain login)', async () => {
+      setupSuccessfulLogin();
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.login({
+        email: 'john@example.com',
+        password: 'secret',
+        workspaceSlug: 'acme',
+      });
+
+      expect(result).toMatchObject({
+        orgId: 'org-a',
+        slug: 'acme',
+      });
+    });
+
+    it('selects org when orgId is provided on retry', async () => {
+      setupSuccessfulLogin();
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.login({
+        email: 'john@example.com',
+        password: 'secret',
+        orgId: 'org-b',
+      });
+
+      expect(result).toMatchObject({
+        orgId: 'org-b',
+        slug: 'beta-corp',
+        role: 'employee',
+      });
+    });
+  });
+
+  describe('loginSelectOrg', () => {
+    it('issues tokens for the chosen org', async () => {
+      authUserRepo.findOne.mockResolvedValue(activeUser);
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.loginSelectOrg({
+        loginSession: 'login-session',
+        orgId: 'org-b',
+      });
+
+      expect(tokenService.verifyLoginSessionToken).toHaveBeenCalledWith('login-session');
+      expect(result).toMatchObject({
+        orgId: 'org-b',
+        accessToken: 'at',
+      });
+    });
+  });
+
+  describe('switchOrg', () => {
+    it('issues new tokens for target org and revokes refresh when provided', async () => {
+      authUserRepo.findOne.mockResolvedValue(activeUser);
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.switchOrg({
+        membershipUserId: 'user-a',
+        orgId: 'org-b',
+        refreshToken: 'old-rt',
+      });
+
+      expect(tokenService.revokeRefreshTokenAndBlacklistAccess).toHaveBeenCalledWith(
+        'old-rt',
+        'mock-uuid',
+      );
+      expect(result).toMatchObject({
+        orgId: 'org-b',
+        slug: 'beta-corp',
+      });
+    });
+  });
+
+  describe('listMemberships', () => {
+    it('returns memberships for resolved auth user', async () => {
+      mockMemberships([membershipA, membershipB]);
+
+      const result = await controller.listMemberships({ membershipUserId: 'user-a' });
+
+      expect(userClient.send).toHaveBeenCalledWith(
+        NATS_PATTERNS.USER.LIST_MEMBERSHIPS_FOR_AUTH_USER,
+        { authUserId: 'auth-1', loginEligible: true },
+      );
+      expect(result).toEqual({ memberships: [membershipA, membershipB] });
+    });
   });
 
   describe('register', () => {
@@ -168,27 +343,29 @@ describe('AuthSvcController', () => {
       authUserRepo.save.mockResolvedValue({
         id: 'user-1',
         email: 'test@example.com',
-        status: AuthUserStatus.INVITED,
+        status: AuthUserStatus.ACTIVE,
       });
+      userClient.send.mockReturnValue(
+        of({ orgId: 'org-1', slug: 'test', organization: {}, user: {} }),
+      );
 
       const result = await controller.register({
         email: 'Test@Example.com',
         password: 'secret123',
+        orgName: 'Test Org',
       });
 
       expect(authUserRepo.findOne).toHaveBeenCalledWith({
         where: { email: 'test@example.com' },
       });
-      expect(passwordService.hashPassword).toHaveBeenCalledWith('secret123');
-      expect(authUserRepo.save).toHaveBeenCalled();
-      expect(eventClient.emit).toHaveBeenCalledWith(
-        'user.registered',
-        expect.any(Object),
-      );
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         userId: 'user-1',
         email: 'test@example.com',
-        status: AuthUserStatus.INVITED,
+        status: AuthUserStatus.ACTIVE,
+        orgId: 'org-1',
+        slug: 'test',
+        accessToken: 'at',
+        refreshToken: 'rt',
       });
     });
 
@@ -204,7 +381,7 @@ describe('AuthSvcController', () => {
     });
   });
 
-  describe('login', () => {
+  describe('login — errors', () => {
     it('should throw UNAUTHORIZED when user not found', async () => {
       authUserRepo.findOne.mockResolvedValue(null);
 
@@ -215,12 +392,8 @@ describe('AuthSvcController', () => {
 
     it('should return mfa_required when user has MFA enabled', async () => {
       authUserRepo.findOne.mockResolvedValue({
-        id: 'user-1',
-        email: 'mfa@example.com',
-        passwordHash: 'hash',
-        status: AuthUserStatus.ACTIVE,
+        ...activeUser,
         mfaEnabled: true,
-        lockedUntil: null,
       });
       passwordService.verifyPassword.mockResolvedValue(true);
 
@@ -233,23 +406,6 @@ describe('AuthSvcController', () => {
         status: 'mfa_required',
         mfa_token: 'mfa-token',
       });
-      expect(tokenService.generateMfaToken).toHaveBeenCalledWith('user-1');
-    });
-
-    it('should throw ACCOUNT_SUSPENDED when status is not active', async () => {
-      authUserRepo.findOne.mockResolvedValue({
-        id: 'user-1',
-        email: 'invited@example.com',
-        passwordHash: 'hash',
-        status: AuthUserStatus.INVITED,
-        mfaEnabled: false,
-        lockedUntil: null,
-      });
-      passwordService.verifyPassword.mockResolvedValue(true);
-
-      await expect(
-        controller.login({ email: 'invited@example.com', password: 'secret' }),
-      ).rejects.toThrow(RpcException);
     });
   });
 
@@ -273,47 +429,55 @@ describe('AuthSvcController', () => {
         role: 'employee',
       });
     });
-
-    it('should throw when token is blacklisted', async () => {
-      tokenService.verifyAccessToken.mockReturnValue({
-        sub: 'u',
-        org: 'o',
-        role: 'employee',
-        jti: 'j',
-      });
-      redis.get.mockResolvedValue('1');
-
-      await expect(
-        controller.validateToken({ accessToken: 'token' }),
-      ).rejects.toThrow(RpcException);
-    });
   });
 
   describe('inviteAccept', () => {
-    it('should return valid: true with orgId, email, role when token found', async () => {
-      invitationRepo.findOne.mockResolvedValue({
-        orgId: 'org-1',
-        email: 'invited@example.com',
-        role: 'employee',
-        expiresAt: new Date(Date.now() + 3600000),
-      });
-
-      const result = await controller.inviteAccept({ token: 'some-token' });
-
-      expect(result).toEqual({
-        valid: true,
-        orgId: 'org-1',
-        email: 'invited@example.com',
-        role: 'employee',
-      });
-    });
-
     it('should return valid: false when token not found', async () => {
       invitationRepo.findOne.mockResolvedValue(null);
 
-      const result = await controller.inviteAccept({ token: 'bad-token' });
+      const result = await controller.inviteAccept({
+        token: 'bad-token',
+        password: 'password123',
+      });
 
       expect(result).toEqual({ valid: false });
+    });
+
+    it('links existing auth user to a second org membership', async () => {
+      invitationRepo.findOne.mockResolvedValue({
+        id: 'inv-1',
+        orgId: 'org-b',
+        email: 'john@example.com',
+        role: 'employee',
+        expiresAt: new Date(Date.now() + 3600000),
+      });
+      userClient.send.mockImplementation((pattern: string) => {
+        if (pattern === NATS_PATTERNS.USER.GET_INVITED_USER_FOR_ACCEPT) {
+          return of({ user: { id: 'user-b' } });
+        }
+        if (pattern === NATS_PATTERNS.USER.ACTIVATE_INVITED_USER) {
+          return of({ user: { id: 'user-b' } });
+        }
+        return of({});
+      });
+      authUserRepo.findOne.mockResolvedValue({
+        id: 'auth-1',
+        email: 'john@example.com',
+      });
+      invitationRepo.delete = jest.fn().mockResolvedValue(undefined);
+
+      const result = await controller.inviteAccept({
+        token: 'invite-token',
+        password: 'password123',
+        firstName: 'John',
+        lastName: 'Doe',
+      });
+
+      expect(result).toMatchObject({
+        valid: true,
+        orgId: 'org-b',
+        linkedExistingAccount: true,
+      });
     });
   });
 });

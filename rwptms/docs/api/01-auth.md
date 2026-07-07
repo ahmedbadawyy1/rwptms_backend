@@ -31,15 +31,78 @@ Base path: **`/v1/auth`**. No auth header for login/register/refresh; use **Bear
 {
   email: string;
   password: string;
+  orgId?: string;           // pick org when user has multiple memberships
+  workspaceSlug?: string;   // optional; gateway injects from subdomain when omitted
   device_info?: Record<string, unknown>;
 }
 ```
 
-**Response (200):**  
-- Normal: `IApiResponse<LoginResponse>` → `{ access_token, refresh_token, expires_in? }`  
-- MFA required: `IApiResponse<LoginResponseMfaRequired>` → `{ status: 'mfa_required', mfa_token }`
+**Response (200):**
 
-**Error:** 401 UNAUTHORIZED, 403 ACCOUNT_SUSPENDED, 429 too many attempts
+| Outcome | `data` shape |
+|---------|----------------|
+| Success (single org or org selected) | `{ access_token, refresh_token, expires_in?, orgId, slug, role, workspaceUrl }` |
+| MFA required | `{ status: 'mfa_required', mfa_token }` |
+| Multi-org picker | `{ status: 'org_selection_required', login_session, memberships[] }` |
+
+`memberships[]`: `{ orgId, orgName, slug, role, workspaceUrl }`.
+
+See [36-multi-org-login.md](./36-multi-org-login.md) for the full Jira-style flow.
+
+**Error:** 401 UNAUTHORIZED, 403 ACCOUNT_SUSPENDED / NO_ORG_ACCESS / FORBIDDEN, 429 too many attempts
+
+---
+
+## POST /v1/auth/login/select-org
+
+**Request body:**
+
+```ts
+{
+  login_session: string;  // from org_selection_required (5 min TTL)
+  orgId: string;
+}
+```
+
+**Response:** Same as successful login — `{ access_token, refresh_token, orgId, slug, role, workspaceUrl }`.
+
+---
+
+## GET /v1/auth/memberships
+
+**Auth:** Bearer required.
+
+**Response:**
+
+```ts
+{
+  memberships: Array<{
+    orgId: string;
+    orgName: string;
+    slug: string;
+    role: string;
+    userId: string;
+    workspaceUrl: string;
+  }>;
+}
+```
+
+---
+
+## POST /v1/auth/switch-org
+
+**Auth:** Bearer required.
+
+**Request body:**
+
+```ts
+{
+  orgId: string;
+  refresh_token?: string;  // when sent, current refresh session is revoked
+}
+```
+
+**Response:** Same token pair as login success for the target org.
 
 ---
 
@@ -240,10 +303,15 @@ The invitation email links to your **SPA** at:
 **Request body:** `MfaChallengeRequest`
 
 ```ts
-{ mfa_token: string; code: string }  // 6 digits
+{
+  mfa_token: string;
+  code: string;              // 6 digits
+  orgId?: string;            // multi-org: select org after MFA
+  workspaceSlug?: string;    // multi-org: auto-select from subdomain
+}
 ```
 
-**Response:** `IApiResponse<LoginResponse>`
+**Response:** `IApiResponse<LoginResponse>` (may include `org_selection_required` — see [36-multi-org-login.md](./36-multi-org-login.md))
 
 ---
 

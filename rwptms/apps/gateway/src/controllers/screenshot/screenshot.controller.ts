@@ -20,7 +20,6 @@ import {
   ApiBearerAuth,
   ApiBadRequestResponse,
   ApiBody,
-  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiConsumes,
@@ -39,6 +38,10 @@ import {
   getScreenshotSigningKey,
   NATS_PATTERNS,
   UserRole,
+  RequiresFeature,
+  EntitlementGuard,
+  FeatureKey,
+  AuditAction,
 } from '@rwptms/shared';
 import { CurrentUser, Roles, RolesGuard } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
@@ -50,15 +53,16 @@ import {
   ScreenshotPaginatedResponseDto,
   ScreenshotSuccessResponseDto,
 } from './dto/responses.dto';
+import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.decorators';
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 
 @ApiTags('Screenshots')
 @ApiBearerAuth('access-token')
 @ApiOkResponse({ type: ScreenshotSuccessResponseDto })
-@ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
-@ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
-@ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
-@ApiNotFoundResponse({ type: ApiErrorEnvelopeDto })
+@ApiBadRequestResponse()
+@ApiUnauthorizedResponse()
+@ApiEntitlementForbiddenResponse()
+@ApiNotFoundResponse()
 @Controller({ path: 'screenshots', version: '1' })
 export class ScreenshotController {
   private signingKey: string;
@@ -76,7 +80,8 @@ export class ScreenshotController {
     return req?.requestId;
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
   @Post('upload')
   @UseInterceptors(FileInterceptor('screenshot'))
   @ApiConsumes('multipart/form-data')
@@ -121,7 +126,8 @@ export class ScreenshotController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
   @SkipThrottle()
   @ApiOperation({ summary: 'List screenshots' })
   @ApiResponse({ status: 200, description: 'Paginated list', type: ScreenshotPaginatedResponseDto })
@@ -142,7 +148,6 @@ export class ScreenshotController {
     const privilegedRoles = [
       UserRole.MANAGER,
       UserRole.ORG_ADMIN,
-      UserRole.SUPER_ADMIN,
     ].map((r) => String(r).toLowerCase());
     const canViewAllInOrg = privilegedRoles.includes(
       String(user.role ?? '').toLowerCase(),
@@ -248,8 +253,9 @@ export class ScreenshotController {
   }
 
   @Post('reconcile-minio')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({
     summary:
       'Backfill PostgreSQL from MinIO (orphan objects). List API only returns DB rows; run this if files exist in storage without metadata.',
@@ -282,7 +288,8 @@ export class ScreenshotController {
   }
 
   @Get(':id/thumbnail')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
   @SkipThrottle()
   @ApiOperation({ summary: 'Get thumbnail URL' })
   @ApiResponse({ status: 200, description: 'Thumbnail signed URL', type: ScreenshotSuccessResponseDto })
@@ -304,7 +311,9 @@ export class ScreenshotController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
+  @AuditAction('screenshot.viewed', 'screenshot')
   @SkipThrottle()
   @ApiOperation({ summary: 'Get screenshot' })
   @ApiResponse({ status: 200, description: 'Screenshot metadata or URL', type: ScreenshotSuccessResponseDto })
@@ -327,7 +336,8 @@ export class ScreenshotController {
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, EntitlementGuard)
+  @RequiresFeature(FeatureKey.MONITOR_SCREENSHOTS)
   @ApiOperation({ summary: 'Delete screenshot' })
   @ApiResponse({ status: 200, description: 'Deleted', type: ScreenshotSuccessResponseDto })
   async delete(

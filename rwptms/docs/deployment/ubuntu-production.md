@@ -545,6 +545,38 @@ LiveKit also exposes Prometheus metrics on **TCP 6789** (bound to `127.0.0.1` by
 curl -sS http://127.0.0.1:6789/metrics | head -40
 ```
 
+## 9.3 NATS network isolation (required)
+
+NATS is the internal RPC bus. Handlers now require `orgId` in payloads where applicable, and `user.get_org_by_id` requires an allowlisted `callerService`. **Defense in depth still requires network isolation + NATS auth.**
+
+**Production rules:**
+
+| Rule | Why |
+|------|-----|
+| **Never expose TCP 4222 or 8222 to the public internet** | NATS must not be reachable outside the VPC |
+| **Enable NATS user/password auth** (`nats.conf` + `NATS_URL=nats://user:pass@nats:4222`) | See repo root `nats.conf` for local dev template |
+| Bind NATS only on the Docker `rwptms_network` / private VPC | Gateway + microservices are the only clients |
+| Block `4222`/`8222` in cloud security groups and host firewall | `ufw deny 4222`, `ufw deny 8222` on the host if ports are mapped |
+| **Sign off in writing** that security groups block 4222 from `0.0.0.0/0` | Ambiguity is the risk — verify in AWS/Azure/GCP console, not assumptions |
+
+**Verify (production host):**
+
+```bash
+# From outside the server — must fail / timeout
+nc -zv YOUR_PUBLIC_IP 4222
+
+# From gateway container — must succeed
+docker compose --env-file .env.production -f docker-compose.prod.yml exec gateway sh -c 'nc -zv nats 4222'
+```
+
+**High-risk internal subjects** (safe only behind network isolation):
+
+- `task.list_for_kanban`
+- `user.get_org_by_id`
+- `project.*` count/list handlers without org guard
+
+**Follow-up hardening:** enable NATS NKeys / account auth per service (optional Phase 2).
+
 ## 10. Backups and updates
 
 Back up these things regularly:
@@ -561,7 +593,130 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 ```
 
-## 11. Troubleshooting
+## 11. Billing & SaaS Setup
+
+After the initial deployment, complete these steps to enable the billing system.
+
+### 11.1 Stripe configuration
+
+1. Create a [Stripe account](https://dashboard.stripe.com/register) if you don't have one.
+2. Go to **Developers → API keys** and copy the secret key (starts with `sk_live_...` for production).
+3. In **Developers → Webhooks**, add an endpoint: `https://api.taskio.digital/stripe/webhook` (or your domain).
+   Enable these events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_succeeded`, `invoice.payment_failed`.
+4. Copy the webhook signing secret (`whsec_...`).
+5. Add to `.env.production`:
+
+```bash
+BILLING_DB_URL=postgresql://rwptms_billing:PASSWORD@postgres-billing:5432/rwptms_billing
+STRIPE_SECRET_KEY=sk_live_...
+STRIPE_PUBLISHABLE_KEY=pk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+BILLING_HTTP_PORT=3020
+DEPLOYMENT_MODE=cloud_saas
+PUBLIC_APP_URL=https://taskio.digital
+```
+
+### 11.2 SaaS schema deploy order (first-time or upgrade)
+
+Run these steps in order before restarting application containers:
+
+**Step 1 — user-svc migration** (adds `tenant_tier`, `db_connection_key`, `custom_domain` to `organizations`):
+
+```bash
+pnpm migration:run:user-svc
+# or inside the ops migrations container:
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml \
+  run --rm migrations pnpm migration:run:user-svc
+```
+
+**Step 2 — billing-svc migration** (creates all 9 billing tables):
+
+```bash
+pnpm migration:run:billing-svc
+```
+
+**Step 3 — restart billing-svc** (runs SeedService on start to populate Free/Team/Business/Enterprise plan matrix):
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml restart billing-svc
+```
+
+**Step 4 — backfill existing orgs** (assigns free subscriptions to all orgs without one):
+
+```bash
+# Dry run first — review the output
+pnpm backfill:billing-orgs -- --dry-run
+# Apply: use --grandfather-business to auto-upgrade orgs with agent activity
+pnpm backfill:billing-orgs -- --plan=free --grandfather-business
+```
+
+For paying customers, super-admin-override their plans after backfill:
+
+```bash
+curl -X PATCH https://api.taskio.digital/v1/super-admin/orgs/{orgId}/subscription \
+  -H "Authorization: Bearer $SUPER_ADMIN_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"planSlug":"business","seats":20,"status":"active"}'
+```
+
+**Step 5 — restart gateway** (connects to new NATS event subscriptions for entitlement cache invalidation):
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml restart gateway
+```
+
+**Step 6 — run smoke test** to verify the end-to-end flow:
+
+```bash
+GATEWAY_URL=https://api.taskio.digital \
+  SMOKE_SUPER_ADMIN_TOKEN=$SUPER_ADMIN_JWT \
+  pnpm smoke:test -- --skip-stripe
+```
+
+**Step 7 — notify users** to re-login so their JWT picks up the new `entitlements` and `orgPlan` claims.
+
+### 11.3 Run all remaining migrations
+
+```bash
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
+```
+
+This also creates the `billing` database tables and seeds the Free/Team/Business/Enterprise plan matrix.
+
+### 11.4 Publish plans to Stripe
+
+After migrations, use the super-admin Plan Builder API to sync plans to Stripe:
+
+```bash
+# Get a super-admin JWT, then for each plan slug:
+curl -X POST https://api.taskio.digital/v1/super-admin/plans/{planId}/publish \
+  -H "Authorization: Bearer $SUPER_ADMIN_JWT"
+```
+
+This creates Stripe Products and Prices for each plan and stores the Stripe IDs.
+
+### 11.5 Provision an Enterprise dedicated database
+
+When closing an Enterprise deal, run the provisioning script on the host:
+
+```bash
+ORG_ID=<uuid> ORG_SLUG=<slug> POSTGRES_PASS=<superuser_password> \
+  bash rwptms/scripts/provision-enterprise-db.sh
+```
+
+Follow the printed instructions to set the org's `tenant_tier` and add the connection key to `.env.production`.
+
+### 11.6 Wildcard DNS for workspace subdomains
+
+See `docs/deployment/wildcard-dns-setup.md` for the full guide. The short version:
+
+1. Add `A *.taskio.digital → YOUR_SERVER_IP` in GoDaddy DNS.
+2. Obtain a wildcard TLS certificate with Certbot + Cloudflare DNS plugin.
+3. Update the Nginx config to extract the subdomain and proxy to the gateway.
+
+All new workspaces get a subdomain automatically on signup — no manual DNS changes needed.
+
+## 12. Troubleshooting
 
 - **Login works but many `/v1/...` routes return 500:** Often the service databases have no entity tables (only `migrations`). Confirm with `psql ... \dt` on `postgres-auth`, `postgres-users`, etc. If tables are missing, run **`pnpm schema:sync:all`** once inside the ops migrations container (see “First deploy: create tables when there are no migration files”), then retry the app.
 - **All app containers `Restarting` / `curl` to port 3000 fails:** Inspect logs first: `sudo docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=80 gateway` (and `auth-svc`, `ws-gateway-1`, `ws-gateway-2`). Typical causes:

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { GatewayController } from './gateway.controller';
 import { GatewayService } from './gateway.service';
 import { NatsClientsModule } from './nats-clients.module';
@@ -36,6 +37,43 @@ import { MeetingController } from './controllers/meeting/meeting.controller';
 import { PublicMeetingController } from './controllers/meeting/public-meeting.controller';
 import { NotionOrgResolver } from './controllers/notion/notion-org.resolver';
 import { NotionImageStorageService } from './controllers/notion/notion-image-storage.service';
+import { BillingController } from './controllers/billing/billing.controller';
+import { InsightsController } from './controllers/insights/insights.controller';
+import { SearchController } from './controllers/search/search.controller';
+import { ViewsController, DashboardsController } from './controllers/views/views.controller';
+import { SearchIndexService } from './services/search-index.service';
+import { PlanBuilderController } from './controllers/admin/plan-builder.controller';
+import { GatewayEventsController } from './events/gateway-events.controller';
+import {
+  EntitlementGuard,
+  TenantActiveGuard,
+  PlatformRolesGuard,
+  AuditInterceptor,
+} from '@rwptms/shared';
+import { PlatformAuthController } from './controllers/platform/platform-auth.controller';
+import { PlatformTenantsController } from './controllers/platform/platform-tenants.controller';
+import { PlatformPlanBuilderController } from './controllers/platform/platform-plan-builder.controller';
+import { PlatformAdminController } from './controllers/platform/platform-admin.controller';
+import { PlatformSupportController } from './controllers/platform/platform-support.controller';
+import {
+  PlatformAnalyticsController,
+  PlatformCouponsController,
+} from './controllers/platform/platform-coupons.controller';
+import { SupportController } from './controllers/support/support.controller';
+import { ComplianceController, EnterpriseController } from './controllers/compliance/compliance.controller';
+import { ScimController } from './controllers/compliance/scim.controller';
+import { PlatformComplianceController } from './controllers/platform/platform-compliance.controller';
+import {
+  IntegrationsController,
+  OAuthController,
+} from './controllers/integrations/integrations.controller';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { ApiKeyAuthGuard } from './auth/api-key-auth.guard';
+import { WorkspaceOrApiKeyGuard } from './auth/workspace-or-api-key.guard';
+import { OAuthScopeGuard } from './auth/oauth-scope.guard';
+import { PlatformAuditInterceptor } from './common/interceptors/platform-audit.interceptor';
+import { Reflector } from '@nestjs/core';
+import { QuotaGuard } from '@rwptms/shared';
 
 @Module({
   imports: [NatsClientsModule],
@@ -68,14 +106,54 @@ import { NotionImageStorageService } from './controllers/notion/notion-image-sto
     NotionPublicPageController,
     MeetingController,
     PublicMeetingController,
+    BillingController,
+    InsightsController,
+    SearchController,
+    ViewsController,
+    DashboardsController,
+    PlanBuilderController,
+    GatewayEventsController,
+    // Platform plane (new)
+    PlatformAuthController,
+    PlatformTenantsController,
+    PlatformPlanBuilderController,
+    PlatformAdminController,
+    PlatformSupportController,
+    PlatformCouponsController,
+    PlatformAnalyticsController,
+    SupportController,
+    ComplianceController,
+    EnterpriseController,
+    ScimController,
+    PlatformComplianceController,
+    IntegrationsController,
+    OAuthController,
   ],
   providers: [
     GatewayService,
+    SearchIndexService,
+    EntitlementGuard,
+    QuotaGuard,
+    TenantActiveGuard,
     ScreenshotUploadService,
     TaskAttachmentStorageService,
     AvatarStorageService,
     NotionOrgResolver,
     NotionImageStorageService,
+    PlatformRolesGuard,
+    JwtAuthGuard,
+    ApiKeyAuthGuard,
+    WorkspaceOrApiKeyGuard,
+    OAuthScopeGuard,
+    Reflector,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: PlatformAuditInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AuditInterceptor,
+    },
   ],
 })
 export class GatewayModule {}

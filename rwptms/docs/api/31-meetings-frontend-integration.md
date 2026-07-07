@@ -2,122 +2,467 @@
 
 Base URL: **`/v1`**. Authenticated routes require **`Authorization: Bearer <access_token>`**.
 
-API reference: [30-meetings.md](./30-meetings.md)  
-Voice/LiveKit client: [26-communication-frontend-integration.md](./26-communication-frontend-integration.md)
+| Doc | Purpose |
+|-----|---------|
+| [30-meetings.md](./30-meetings.md) | HTTP API reference |
+| [26-communication-frontend-integration.md](./26-communication-frontend-integration.md) | LiveKit / Socket.IO patterns (shared with comm voice) |
+| Swagger | `GET /api/docs` → tags **Meetings**, **Meetings — Public** |
 
 ---
 
-## Routes to add
+## 1) What you are building
 
-| Route | Purpose |
-|-------|---------|
-| `/meetings` | List upcoming/past meetings |
-| `/meetings/new` | Create meeting form |
-| `/meetings/:id` | Meeting detail / lobby |
-| `/meet/join/:joinToken` | Public guest join (no login) |
+A **Zoom-style meeting experience** inside RWPTMS:
 
-`joinUrl` from API uses `PUBLIC_APP_URL` + `/meet/join/{joinToken}` — match this route.
+| Capability | Backend support |
+|------------|-----------------|
+| Schedule meetings | `POST /v1/meetings` |
+| Invite org members + external emails | `participantUserIds`, `externalEmails`, `POST …/participants` |
+| Email invite + `.ics` calendar file | `meeting.invited` → notif-svc |
+| Optional 15-min reminder email | `reminderEmail15MinBefore` on create |
+| Share link + optional passcode | `joinUrl`, `passcodeEnabled` |
+| Anyone with link can join | Public `POST /v1/public/meetings/:joinToken/join` |
+| HD audio/video | LiveKit (same stack as Communication voice) |
+| Add people during live meeting | `POST …/participants` while `status === live` |
+
+**Design goal:** lobby → in-room in **one user action**, with media connected in **&lt; 2 seconds** on a healthy network. Delays usually come from the **frontend** (late permission prompts, serial API calls, cold LiveKit load) — not from scheduling APIs.
 
 ---
 
-## Create meeting form
+## 2) Frontend routes (required)
 
-Fields:
+| Route | Auth | Purpose |
+|-------|------|---------|
+| `/meetings` | Yes | Upcoming / past list |
+| `/meetings/new` | Yes | Create meeting wizard |
+| `/meetings/:id` | Yes | Detail, lobby, **in-meeting room** (same route — use UI state) |
+| `/meet/join/:joinToken` | **No** | Guest join (must match backend `joinUrl`) |
 
-- Title, description, start/end datetime, timezone
-- **Passcode enabled** toggle (`passcodeEnabled`, default `true`)
-- **Send reminder 15 min before** checkbox (`reminderEmail15MinBefore`, default `false`)
-- Invite org members (`participantUserIds`) — use `GET /v1/users/org-peers`
-- External emails (`externalEmails`)
+Backend builds share links as:
 
-```http
-POST /v1/meetings
+`{PUBLIC_APP_URL}/meet/join/{joinToken}`
+
+Your guest route **must** be `/meet/join/:joinToken` (not `/meetings/join/...`).
+
+**Notification deep links**
+
+| `reference_type` | `type` | Navigate to |
+|------------------|--------|-------------|
+| `meeting` | `meeting_invited` | `/meetings/{meetingId}` or `joinUrl` from payload |
+| `meeting` | `meeting_reminder` | `/meetings/{meetingId}` (lobby → Join) |
+
+---
+
+## 3) Who can do what (UI rules)
+
+| Action | Who |
+|--------|-----|
+| Create meeting | Any logged-in org member |
+| View meeting in list | Host or invited participant (`GET /v1/meetings`) |
+| Update / cancel / end / regenerate passcode | **Host only** (`hostUserId === currentUser.id`) |
+| Invite participants (before or during call) | **Host only** |
+| Join meeting | Anyone with link (+ passcode if enabled) |
+| Remove invitee | Host only |
+
+Show host controls (End meeting, Invite, Copy link, Passcode) only when `meeting.hostUserId === user.id`.
+
+---
+
+## 4) Recommended screen map
+
+### 4.1 Meetings home (`/meetings`)
+
+```
+┌─────────────────────────────────────────┐
+│  Meetings              [ + New meeting ] │
+├─────────────────────────────────────────┤
+│  [ Upcoming ] [ Past ]                   │
+│  ┌─────────────────────────────────────┐ │
+│  │ Q2 Sprint Planning    Today 10:00   │ │
+│  │ Host: You · scheduled    [ Join ]   │ │
+│  └─────────────────────────────────────┘ │
+└─────────────────────────────────────────┘
 ```
 
-Save `joinUrl`, `passcode` (shown once), and `id` from the response.
+- `GET /v1/meetings?filter=upcoming` / `?filter=past`
+- **Join** navigates to `/meetings/:id` (lobby), not straight into LiveKit unless user already in call.
+
+### 4.2 Create meeting (`/meetings/new`)
+
+| Field | API field | Notes |
+|-------|-----------|-------|
+| Title | `title` | Required |
+| Description | `description` | Optional |
+| Start / end | `startsAt`, `endsAt` | ISO 8601 UTC |
+| Timezone | `timezone` | IANA, e.g. `Africa/Cairo` |
+| Require passcode | `passcodeEnabled` | Default `true` |
+| Email reminder 15 min before | `reminderEmail15MinBefore` | Default `false` |
+| Invite teammates | `participantUserIds[]` | From `GET /v1/users/org-peers` |
+| Invite external | `externalEmails[]` | Valid emails |
+
+After `POST /v1/meetings`:
+
+1. Show **one-time** passcode banner if `passcodeEnabled` (user will not see it again except regenerate).
+2. Show **Copy join link** (`joinUrl`).
+3. Redirect to `/meetings/:id`.
+
+### 4.3 Lobby (`/meetings/:id` — before LiveKit)
+
+Purpose: **prepare devices** so “Join now” is instant.
+
+```
+┌─────────────────────────────────────────┐
+│  Q2 Sprint Planning                      │
+│  Starts 10:00 · Host: Ahmed              │
+│  ┌──────────────┐  Camera preview        │
+│  │ Mic [▼]      │  (getUserMedia early)  │
+│  │ Camera [▼]   │                        │
+│  └──────────────┘                        │
+│  [ Passcode field if passcodeEnabled ]   │
+│         [ Join meeting ]                 │
+└─────────────────────────────────────────┘
+```
+
+**On lobby mount (parallel, do not block UI):**
+
+1. `GET /v1/meetings/:id` — meeting + participants.
+2. **Preload** `@livekit/components-react` / `livekit-client` (dynamic import when route loads).
+3. **`navigator.mediaDevices.getUserMedia({ audio: true, video: true })`** — ask permission **here**, not after Join.
+4. If `status === live`, show badge **“Meeting in progress”**.
+
+**Join window:** backend allows join from **15 minutes before** `startsAt` until `endsAt` (or host ends). If too early, show countdown + disable Join.
+
+### 4.4 In-meeting room (same route, `inCall === true`)
+
+```
+┌─────────────────────────────────────────┐
+│  Q2 Sprint Planning · 00:12:34          │
+│  ┌─────────────────────────────────────┐│
+│  │     Video grid (LiveKitRoom)        ││
+│  └─────────────────────────────────────┘│
+│  [ Mute ] [ Cam ] [ Share ] [ Invite ]   │
+│  [ Leave ]          [ End ] (host only)  │
+└─────────────────────────────────────────┘
+```
+
+### 4.5 Guest join (`/meet/join/:joinToken`)
+
+No JWT.
+
+1. `GET /v1/public/meetings/:joinToken` → title, host, times, `passcodeEnabled`.
+2. Form: `displayName` (required), `email` (optional), `passcode` (if `passcodeEnabled`).
+3. `POST /v1/public/meetings/:joinToken/join` → `livekitToken`, `livekitWsUrl`.
+4. Connect LiveKit immediately (same room component as members).
 
 ---
 
-## Join flows
+## 5) Low-latency join — critical implementation
 
-### Authenticated org member
+This is what makes the product feel **professional**. Follow this sequence exactly.
 
-```http
-POST /v1/meetings/:id/join
-{ "passcode": "482913" }
+### 5.1 One-click join flow (authenticated)
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant Lobby
+  participant API
+  participant LiveKit
+
+  Note over Lobby: On lobby mount (already done)
+  Lobby->>Lobby: preload livekit-client
+  Lobby->>Lobby: getUserMedia preview
+
+  User->>Lobby: Click Join
+  Lobby->>API: POST /v1/meetings/:id/join
+  API-->>Lobby: livekitToken + livekitWsUrl
+  Lobby->>LiveKit: connect(token) — no extra HTTP
+  LiveKit-->>Lobby: connected
+  Lobby->>User: Show video grid
 ```
 
-Omit `passcode` when `passcodeEnabled` is false.
+**Do**
 
-Response:
+| Step | Why |
+|------|-----|
+| Preload LiveKit SDK on lobby route | Avoid 500ms–2s parse load on Join |
+| Request mic/camera on lobby | Browser permission dialog before Join |
+| Single `POST …/join` then connect | Token is the only gate |
+| Show spinner on button only | Not full-page blocking |
+| `video={true} audio={true}` defaults | User toggles mute/cam in-room |
+| Use `wss://` in production | `LIVEKIT_WS_URL` from join response |
 
-```json
-{
-  "livekitToken": "...",
-  "livekitWsUrl": "ws://...",
-  "meeting": { ... }
+**Do not**
+
+| Anti-pattern | Problem |
+|--------------|---------|
+| Join → then `GET meeting` again | Extra round-trip |
+| Join → fetch participant list → then LiveKit | Adds delay |
+| Load LiveKit only after Join click | Cold start lag |
+| Ask media permission after Join | Second modal; feels broken |
+| Chain guest preview + join + second confirm | One form submit → connect |
+
+### 5.2 React example (minimal)
+
+```tsx
+import { LiveKitRoom, VideoConference } from '@livekit/components-react';
+import '@livekit/components-styles';
+
+function MeetingRoom({ token, serverUrl, onLeave }: {
+  token: string;
+  serverUrl: string;
+  onLeave: () => void;
+}) {
+  return (
+    <LiveKitRoom
+      token={token}
+      serverUrl={serverUrl}
+      connect={true}
+      audio={true}
+      video={true}
+      onDisconnected={onLeave}
+    >
+      <VideoConference />
+    </LiveKitRoom>
+  );
+}
+
+async function joinMeeting(meetingId: string, passcode?: string) {
+  const res = await api.post(`/v1/meetings/${meetingId}/join`, { passcode });
+  const { livekitToken, livekitWsUrl } = res.data.data;
+  return { token: livekitToken, serverUrl: livekitWsUrl };
 }
 ```
 
-Connect with `@livekit/components-react` (same as comm voice).
+### 5.3 Disconnect comm voice before meetings
 
-### Guest (no login)
+If the user was in a **Communication voice room**, disconnect that LiveKit session before connecting to a meeting (same as comm doc: leave voice when entering a different LiveKit room). Only one LiveKit room per tab.
 
-1. `GET /v1/public/meetings/:joinToken` → read `passcodeEnabled`
-2. If `passcodeEnabled`: show name + passcode form
-3. Else: show name-only form
-4. `POST /v1/public/meetings/:joinToken/join`
+### 5.4 Leave and end
+
+| User action | API | LiveKit |
+|-------------|-----|---------|
+| Leave | `POST /v1/meetings/:id/leave` | `room.disconnect()` |
+| End (host) | `POST /v1/meetings/:id/end` | disconnect all + navigate to list |
+
+Call **leave** API when user clicks Leave (best-effort; still disconnect LiveKit if API fails).
+
+---
+
+## 6) API quick reference
+
+### Authenticated
+
+| Method | Path | Body | Response `data` |
+|--------|------|------|-----------------|
+| `POST` | `/v1/meetings` | [Create body](#create-meeting-body) | `Meeting` + `passcode` once |
+| `GET` | `/v1/meetings?filter=upcoming\|past` | — | `Meeting[]` |
+| `GET` | `/v1/meetings/:id` | — | `Meeting` + `participants[]` |
+| `PATCH` | `/v1/meetings/:id` | partial fields | `Meeting` |
+| `DELETE` | `/v1/meetings/:id` | — | `{ success: true }` |
+| `POST` | `/v1/meetings/:id/participants` | `{ userIds?, emails? }` | `Meeting` |
+| `DELETE` | `/v1/meetings/:id/participants/:participantId` | — | `{ success: true }` |
+| `POST` | `/v1/meetings/:id/regenerate-passcode` | — | `{ passcode }` |
+| `POST` | `/v1/meetings/:id/join` | `{ passcode? }` | `{ livekitToken, livekitWsUrl, meeting }` |
+| `POST` | `/v1/meetings/:id/leave` | — | `{ success: true }` |
+| `POST` | `/v1/meetings/:id/end` | — | `{ success: true }` |
+
+### Public (no auth)
+
+| Method | Path | Body | Response `data` |
+|--------|------|------|-----------------|
+| `GET` | `/v1/public/meetings/:joinToken` | — | preview (no passcode value) |
+| `POST` | `/v1/public/meetings/:joinToken/join` | `{ displayName, email?, passcode? }` | `{ livekitToken, livekitWsUrl }` |
+
+All successful HTTP responses use the standard envelope: `{ success: true, data, request_id? }`.
+
+### Create meeting body
 
 ```json
 {
-  "displayName": "Guest Name",
-  "email": "optional@example.com",
-  "passcode": "only-if-required"
+  "title": "Q2 Sprint Planning",
+  "description": "Backlog review",
+  "startsAt": "2026-06-20T10:00:00.000Z",
+  "endsAt": "2026-06-20T11:00:00.000Z",
+  "timezone": "Africa/Cairo",
+  "passcodeEnabled": true,
+  "reminderEmail15MinBefore": true,
+  "participantUserIds": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
+  "externalEmails": ["client@acme.com"]
+}
+```
+
+### Meeting object (shape)
+
+```ts
+interface Meeting {
+  id: string;
+  organizationId: string;
+  hostUserId: string;
+  title: string;
+  description: string | null;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  status: 'scheduled' | 'live' | 'ended' | 'cancelled';
+  livekitRoom: string;
+  joinToken: string;
+  joinUrl: string;
+  passcode: string | null;       // only at create / regenerate / toggle-on
+  passcodeEnabled: boolean;
+  reminderEmail15MinBefore: boolean;
+  settings: { muteOnEntry?: boolean; maxParticipants?: number };
+  participants?: MeetingParticipant[];
+}
+
+interface MeetingParticipant {
+  id: string;
+  participantType: 'internal' | 'external';
+  userId: string | null;
+  email: string | null;
+  displayName: string | null;
+  role: 'host' | 'attendee';
+  joinSource: 'invited' | 'link';
+  joinedAt: string | null;
+  leftAt: string | null;
 }
 ```
 
 ---
 
-## During a live meeting
+## 7) Passcode UX
 
-Host panel **Invite people**:
+| `passcodeEnabled` | Lobby (member) | Guest form |
+|-------------------|----------------|------------|
+| `true` | Show passcode input before Join | Require `passcode` |
+| `false` | Hide passcode field | Name only (+ optional email) |
+
+- Store passcode in **sessionStorage** for the meeting id after first successful join (optional) so re-entering lobby does not ask again.
+- **Copy link** UI for host: always show `joinUrl`; show passcode in host settings with “Regenerate” → `POST …/regenerate-passcode`.
+
+---
+
+## 8) During a live meeting — invite panel
+
+Host opens **Invite people** sidebar:
 
 ```http
 POST /v1/meetings/:id/participants
 {
-  "userIds": ["internal-uuid"],
-  "emails": ["external@example.com"]
+  "userIds": ["uuid-from-org-peers"],
+  "emails": ["guest@external.com"]
 }
 ```
 
-Works while `status` is `scheduled` or `live`. New invitees receive email immediately.
+- Works when `status` is `scheduled` or `live`.
+- New invitees get email immediately; if already `live`, subject/body say **join now**.
+- Link joiners without invite still work (passcode gate only).
 
-Anyone with the link can still join without being invited (passcode gate if enabled).
+Member picker: `GET /v1/users/org-peers`.
 
 ---
 
-## End meeting
+## 9) Meeting lifecycle (frontend state)
 
-Host only:
-
-```http
-POST /v1/meetings/:id/end
+```mermaid
+stateDiagram-v2
+  [*] --> scheduled: created
+  scheduled --> live: first participant joins
+  live --> ended: host ends OR past endsAt
+  scheduled --> cancelled: host deletes
+  live --> ended: host POST end
+  ended --> [*]
+  cancelled --> [*]
 ```
 
+| `status` | UI |
+|----------|-----|
+| `scheduled` | Lobby + countdown if before join window |
+| `live` | “In progress” badge; Join enabled |
+| `ended` | Read-only summary; Join disabled |
+| `cancelled` | “Cancelled” banner; Join disabled |
+
+Poll `GET /v1/meetings/:id` every **30s** on lobby only if you need live status without websockets (meetings do not emit Socket events today).
+
 ---
 
-## Notifications
+## 10) Error handling
 
-In-app types: `meeting_invited`, `meeting_reminder`  
-Deep-link: `reference_type: meeting` → `/meetings/{meetingId}` or use `joinUrl` from payload.
+| `error.code` | HTTP | Show user |
+|--------------|------|-----------|
+| `INVALID_PASSCODE` | 403 | Wrong passcode — try again |
+| `TOO_EARLY` | 4xx | Meeting opens 15 minutes before start |
+| `MEETING_ENDED` | 4xx | Meeting has ended |
+| `ROOM_FULL` | 4xx | Room is full |
+| `FORBIDDEN` | 403 | Not allowed (non-host action) |
+| `NOT_FOUND` | 404 | Invalid meeting or link |
+
+Always read `error.message` from the envelope for toast text.
 
 ---
 
-## Local dev
+## 11) Professional UI checklist
+
+- [ ] **Device preview** in lobby (camera mirror)
+- [ ] **Mic/cam toggles** before and during call
+- [ ] **Participant grid** with active speaker highlight (LiveKit `VideoConference` or custom)
+- [ ] **Copy link** + **copy passcode** for host
+- [ ] **Timer** in header (elapsed since join — client-side)
+- [ ] **Invite modal** (internal multi-select + external emails)
+- [ ] **Leave** vs **End for all** (host only on End)
+- [ ] **Guest page** branded, no login required
+- [ ] **Loading states** on Join button only — never blank screen &gt; 300ms without feedback
+- [ ] **Mobile**: request audio-first if video fails (`getUserMedia` fallback)
+
+---
+
+## 12) Environment variables (frontend)
+
+| Variable | Example | Used for |
+|----------|---------|----------|
+| `VITE_API_BASE_URL` | `https://api.example.com` | REST `/v1/meetings/*` |
+| — | (from join response) | `livekitWsUrl` — **do not hardcode** LiveKit URL |
+
+`livekitWsUrl` comes from **`POST …/join`** response — same value as backend `LIVEKIT_WS_URL` (must be reachable from the user’s browser, typically `wss://rtc.example.com`).
+
+---
+
+## 13) Local development
 
 ```bash
+# Backend
 docker compose up -d postgres-meeting nats livekit mailhog
 pnpm start:dev:meeting-svc
+pnpm start:dev   # gateway
+
+# Emails
+open http://localhost:8025   # MailHog
+
+# Swagger
+open http://localhost:3000/api/docs
 ```
 
-Emails: MailHog UI `http://localhost:8025`
+Frontend: point API to `http://localhost:3000`, guest route `/meet/join/:token`, LiveKit from join response (`ws://localhost:7880` in dev).
+
+---
+
+## 14) Production checklist
+
+- [ ] `PUBLIC_APP_URL` matches frontend origin (join links in emails)
+- [ ] `LIVEKIT_WS_URL` is **WSS** and reachable from clients (firewall UDP 50000–50200)
+- [ ] `meeting-svc`, `gateway`, `notif-svc`, `postgres-meeting` running
+- [ ] Migration applied: `meetings`, `meeting_participants` tables exist
+- [ ] SMTP configured (invites + reminders)
+- [ ] Frontend routes `/meetings/*` and `/meet/join/:joinToken` deployed
+
+---
+
+## 15) Suggested implementation order
+
+1. List + create meeting (authenticated APIs only)
+2. Lobby with device preview + passcode
+3. LiveKit join (authenticated) — optimize latency per §5
+4. Guest join page (public APIs)
+5. In-meeting invite panel + host end/leave
+6. Notifications deep links (`meeting_invited`, `meeting_reminder`)
+7. Polish: timers, copy link, error toasts, mobile layout

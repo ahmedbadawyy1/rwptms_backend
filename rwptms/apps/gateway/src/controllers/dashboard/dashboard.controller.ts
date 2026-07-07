@@ -15,15 +15,18 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { CurrentUser } from '@rwptms/shared';
+import { CurrentUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import type { IAuthUser } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { wrapResponse } from '../../common/helpers/response.helper';
+import { ApiGatedControllerErrors } from '../../common/swagger/api-error.decorators';
 
 @ApiTags('Dashboard')
 @ApiBearerAuth('access-token')
+@ApiGatedControllerErrors()
 @Controller({ path: 'dashboard', version: '1' })
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, EntitlementGuard)
+@RequiresFeature(FeatureKey.REPORTS_PRODUCTIVITY)
 export class DashboardController {
   constructor(
     @Inject('REPORT_SERVICE') private readonly reportClient: ClientProxy,

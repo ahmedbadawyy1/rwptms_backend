@@ -3,6 +3,7 @@ import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
+  In,
   IsNull,
   QueryFailedError,
   QueryDeepPartialEntity,
@@ -10,7 +11,7 @@ import {
 } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { getIsoDateRangeUtcBounds, NATS_PATTERNS } from '@rwptms/shared';
+import { getIsoDateRangeUtcBounds, NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { DateTime } from 'luxon';
 import {
   Issue,
@@ -30,6 +31,7 @@ import {
   normalizeIssueLink,
 } from './services/issue-link.utils';
 import { rankBetween } from './services/rank.utils';
+import { TaskRecurrenceCron } from './task-recurrence.cron';
 
 type CreatePayload = {
   userId: string;
@@ -136,6 +138,7 @@ export class TaskSvcController {
     private readonly taskService: TaskService,
     private readonly issueService: IssueService,
     private readonly issueActivityService: IssueActivityService,
+    private readonly recurrenceCron: TaskRecurrenceCron,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
@@ -293,7 +296,7 @@ export class TaskSvcController {
       authRole?: string;
     },
   ) {
-    const issue = await this.taskService.findOneOrThrow(payload.issueId);
+    const issue = await this.taskService.findOneOrThrow(payload.issueId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -353,7 +356,7 @@ export class TaskSvcController {
       authRole?: string;
     },
   ) {
-    const issue = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -416,7 +419,7 @@ export class TaskSvcController {
 
   @MessagePattern(NATS_PATTERNS.TASK.UPDATE)
   async update(@Payload() payload: UpdatePayload) {
-    const existing = await this.taskService.findOneOrThrow(payload.id);
+    const existing = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     const issue = await this.issueService.updateIssue({
       ...payload,
       projectId: existing.projectId,
@@ -434,7 +437,7 @@ export class TaskSvcController {
   @MessagePattern(NATS_PATTERNS.TASK.CHANGE_STATUS)
   async changeStatus(@Payload() payload: ChangeStatusPayload) {
     const authRole = payload.authRole ?? payload.role;
-    const before = await this.taskService.findOneOrThrow(payload.id);
+    const before = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     await this.issueService.transitionIssue(
       payload.id,
       payload.status,
@@ -462,7 +465,7 @@ export class TaskSvcController {
       authRole,
     );
     return this.issueService.toTaskLike(
-      await this.taskService.findOneOrThrow(payload.id),
+      await this.taskService.findOneOrThrow(payload.id, payload.orgId),
       columns,
     );
   }
@@ -470,7 +473,7 @@ export class TaskSvcController {
   // Subject literal matches NATS_PATTERNS.TASK.REORDER (avoids BAD_SUBJECT if dist/libs/shared is stale).
   @MessagePattern('task.reorder')
   async reorder(@Payload() payload: ReorderPayload) {
-    const issue = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     if (payload.expectedUpdatedAt) {
       const actual = issue.updatedAt?.toISOString?.();
       if (actual && actual !== payload.expectedUpdatedAt) {
@@ -525,7 +528,9 @@ export class TaskSvcController {
 
     await this.dataSource.transaction(async (manager) => {
       const issueRepo = manager.getRepository(Issue);
-      const current = await issueRepo.findOne({ where: { id: payload.id } });
+      const current = await issueRepo.findOne({
+        where: { id: payload.id, organizationId: payload.orgId },
+      });
       if (!current) return;
 
       const all = await issueRepo.find({
@@ -735,7 +740,7 @@ export class TaskSvcController {
     }
 
     return this.issueService.toTaskLike(
-      await this.taskService.findOneOrThrow(payload.id),
+      await this.taskService.findOneOrThrow(payload.id, payload.orgId),
       columns,
     );
   }
@@ -748,7 +753,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -779,7 +784,7 @@ export class TaskSvcController {
       payload.authRole,
     );
     return this.issueService.toTaskLike(
-      await this.taskService.findOneOrThrow(id),
+      await this.taskService.findOneOrThrow(id, payload.orgId),
       columns,
     );
   }
@@ -792,7 +797,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -821,7 +826,7 @@ export class TaskSvcController {
       payload.authRole,
     );
     return this.issueService.toTaskLike(
-      await this.taskService.findOneOrThrow(id),
+      await this.taskService.findOneOrThrow(id, payload.orgId),
       columns,
     );
   }
@@ -834,7 +839,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -909,7 +914,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Content required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -949,7 +954,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and comment id required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -988,7 +993,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1027,7 +1032,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and attachId required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1061,7 +1066,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and attachId required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1089,7 +1094,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1119,7 +1124,7 @@ export class TaskSvcController {
       });
 
     try {
-      const issue = await this.taskService.findOneOrThrow(taskId);
+      const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
       await this.taskService.assertProjectMembership(
         payload.userId,
         payload.orgId,
@@ -1208,7 +1213,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'Task id and depId required',
       });
-    const issue = await this.taskService.findOneOrThrow(taskId);
+    const issue = await this.taskService.findOneOrThrow(taskId, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1232,7 +1237,9 @@ export class TaskSvcController {
   async listForKanban(
     @Payload()
     payload: {
+      orgId: string;
       projectId: string;
+      callerService?: string;
       columns?: Array<{
         id: string;
         name: string;
@@ -1241,8 +1248,19 @@ export class TaskSvcController {
       }>;
     },
   ) {
+    assertNatsInternalCaller(payload.callerService);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
     const issues = await this.issueRepo.find({
-      where: { projectId: payload.projectId, deletedAt: IsNull() },
+      where: {
+        projectId: payload.projectId,
+        organizationId: payload.orgId,
+        deletedAt: IsNull(),
+      },
       order: { rank: 'ASC' },
     });
     const cols = payload.columns;
@@ -1277,12 +1295,21 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.PROJECT_STATUS_COUNTS)
-  async projectStatusCounts(@Payload() payload: { projectId: string }) {
+  async projectStatusCounts(
+    @Payload() payload: { orgId: string; projectId: string },
+  ) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
     const rows = await this.issueRepo
       .createQueryBuilder('i')
       .select('i.status', 'status')
       .addSelect('COUNT(*)', 'cnt')
       .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.organization_id = :orgId', { orgId: payload.orgId })
       .andWhere('i.deleted_at IS NULL')
       .groupBy('i.status')
       .getRawMany<{ status: string; cnt: string }>();
@@ -1304,7 +1331,15 @@ export class TaskSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.PROJECT_PROGRESS_STATS)
-  async projectProgressStats(@Payload() payload: { projectId: string }) {
+  async projectProgressStats(
+    @Payload() payload: { orgId: string; projectId: string },
+  ) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
     const rows = await this.issueRepo
       .createQueryBuilder('i')
       .select('COUNT(*)', 'total')
@@ -1341,6 +1376,7 @@ export class TaskSvcController {
         'overdue',
       )
       .where('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.organization_id = :orgId', { orgId: payload.orgId })
       .andWhere('i.deleted_at IS NULL')
       .getRawOne<{
         total: string;
@@ -1401,9 +1437,16 @@ export class TaskSvcController {
   async countOverdueByProjectIds(
     @Payload()
     payload: {
+      orgId: string;
       projectIds: string[];
     },
   ) {
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
     const projectIds = Array.isArray(payload.projectIds)
       ? payload.projectIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
       : [];
@@ -1413,6 +1456,7 @@ export class TaskSvcController {
     const overdueCount = await this.issueRepo
       .createQueryBuilder('i')
       .where('i.project_id IN (:...projectIds)', { projectIds })
+      .andWhere('i.organization_id = :orgId', { orgId: payload.orgId })
       .andWhere('i.deleted_at IS NULL')
       .andWhere('i.due_date IS NOT NULL')
       .andWhere('i.due_date < CURRENT_DATE')
@@ -1920,7 +1964,7 @@ export class TaskSvcController {
       authRole?: string;
     },
   ) {
-    const issue = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -1963,7 +2007,7 @@ export class TaskSvcController {
       payload.authRole,
     );
     return this.issueService.toTaskLike(
-      await this.taskService.findOneOrThrow(payload.id),
+      await this.taskService.findOneOrThrow(payload.id, payload.orgId),
       columns,
     );
   }
@@ -2012,7 +2056,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'issue id required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -2034,7 +2078,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'issue id required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -2056,7 +2100,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'issue id required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -2086,7 +2130,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'issueId, targetIssueId, linkType required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -2094,8 +2138,8 @@ export class TaskSvcController {
       payload.authRole,
     );
     const norm = normalizeIssueLink(id, payload.targetIssueId, payload.linkType);
-    const srcIssue = await this.taskService.findOneOrThrow(norm.sourceId);
-    const tgtIssue = await this.taskService.findOneOrThrow(norm.targetId);
+    const srcIssue = await this.taskService.findOneOrThrow(norm.sourceId, payload.orgId);
+    const tgtIssue = await this.taskService.findOneOrThrow(norm.targetId, payload.orgId);
     if (
       srcIssue.projectId !== issue.projectId ||
       tgtIssue.projectId !== issue.projectId
@@ -2144,7 +2188,7 @@ export class TaskSvcController {
         code: 'VALIDATION_ERROR',
         message: 'issueId and linkId required',
       });
-    const issue = await this.taskService.findOneOrThrow(id);
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
     await this.taskService.assertProjectMembership(
       payload.userId,
       payload.orgId,
@@ -2192,7 +2236,7 @@ export class TaskSvcController {
       return { updated: 0 };
     let n = 0;
     for (const id of payload.issueIds) {
-      const issue = await this.taskService.findOneOrThrow(id);
+      const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
       await this.taskService.assertProjectMembership(
         payload.userId,
         payload.orgId,
@@ -2255,7 +2299,7 @@ export class TaskSvcController {
       payload.expectedUpdatedAt,
       payload.authRole,
     );
-    const issue = await this.taskService.findOneOrThrow(payload.id);
+    const issue = await this.taskService.findOneOrThrow(payload.id, payload.orgId);
     this.emit('issue.ranked', {
       issueId: issue.id,
       projectId: issue.projectId,
@@ -2381,5 +2425,129 @@ export class TaskSvcController {
       data: issues.map((i) => this.issueService.toTaskLike(i, columns)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.EXPORT_ORG_DATA)
+  async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const issues = await this.issueRepo.find({ where: { organizationId: orgId } });
+    const issueIds = issues.map((i) => i.id);
+    const [comments, worklogs] = await Promise.all([
+      issueIds.length
+        ? this.commentRepo.find({ where: { issueId: In(issueIds) } })
+        : [],
+      issueIds.length
+        ? this.worklogRepo.find({ where: { issueId: In(issueIds) } })
+        : [],
+    ]);
+    return { issues, comments, worklogs, exportedAt: new Date().toISOString() };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.DELETE_ORG_DATA)
+  async deleteOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
+    assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
+    if (!payload.orgId?.trim()) {
+      throw new RpcException({ code: 'VALIDATION_ERROR', message: 'orgId is required' });
+    }
+    const orgId = payload.orgId;
+    const issueIds = (
+      await this.issueRepo.find({ where: { organizationId: orgId }, select: ['id'] })
+    ).map((i) => i.id);
+    if (issueIds.length > 0) {
+      await this.watcherRepo.delete({ issueId: In(issueIds) });
+      await this.attachmentRepo.delete({ issueId: In(issueIds) });
+      await this.linkRepo
+        .createQueryBuilder()
+        .delete()
+        .where('source_id IN (:...issueIds) OR target_id IN (:...issueIds)', {
+          issueIds,
+        })
+        .execute();
+      await this.statusHistoryRepo.delete({ issueId: In(issueIds) });
+      await this.commentRepo.delete({ issueId: In(issueIds) });
+      await this.worklogRepo.delete({ issueId: In(issueIds) });
+    }
+    const result = await this.issueRepo.delete({ organizationId: orgId });
+    return {
+      deleted: true,
+      orgId,
+      mode: 'hard_delete',
+      issuesRemoved: result.affected ?? 0,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_SCHEDULE)
+  async getSchedule(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      projectId?: string;
+      from?: string;
+      to?: string;
+      authRole?: string;
+    },
+  ) {
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('i.deleted_at IS NULL')
+      .andWhere('(i.start_date IS NOT NULL OR i.due_date IS NOT NULL)');
+    if (payload.projectId) {
+      qb.andWhere('i.project_id = :projectId', { projectId: payload.projectId });
+    }
+    if (payload.from) {
+      qb.andWhere('COALESCE(i.due_date, i.start_date) >= :from', { from: payload.from });
+    }
+    if (payload.to) {
+      qb.andWhere('COALESCE(i.start_date, i.due_date) <= :to', { to: payload.to });
+    }
+    const issues = await qb.orderBy('i.start_date', 'ASC', 'NULLS LAST').getMany();
+    return {
+      data: issues.map((i) => ({
+        id: i.id,
+        key: i.key,
+        title: i.title,
+        projectId: i.projectId,
+        startDate: i.startDate,
+        dueDate: i.dueDate,
+        status: i.status,
+        assigneeId: i.assigneeId,
+        priority: i.priority,
+      })),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.SET_RECURRENCE)
+  async setRecurrence(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      issueId: string;
+      rule: Record<string, unknown> | null;
+      authRole?: string;
+    },
+  ) {
+    const issue = await this.taskService.findOneOrThrow(payload.issueId, payload.orgId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    issue.recurrenceRule = payload.rule;
+    await this.issueRepo.save(issue);
+    return { id: issue.id, recurrenceRule: issue.recurrenceRule };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.SPAWN_RECURRING_ISSUES)
+  async spawnRecurringIssuesManual(): Promise<{ spawned: boolean }> {
+    await this.recurrenceCron.spawnRecurringIssues();
+    return { spawned: true };
   }
 }

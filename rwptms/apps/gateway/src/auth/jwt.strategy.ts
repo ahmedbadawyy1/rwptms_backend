@@ -59,7 +59,14 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     return this.redisClient;
   }
 
-  async validate(payload: IJwtPayload): Promise<IAuthUser> {
+  async validate(payload: IJwtPayload & { aud?: string }): Promise<IAuthUser> {
+    if (payload.aud === 'platform') {
+      throw new UnauthorizedException('Platform tokens are not valid on customer routes');
+    }
+    if (!payload.aud || payload.aud !== 'workspace') {
+      throw new UnauthorizedException('Workspace token required');
+    }
+
     const key = `blacklist:${payload.jti}`;
     try {
       const blacklisted = await this.getRedis().get(key);
@@ -74,6 +81,8 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       orgId: payload.org,
       role: payload.role,
       jti: payload.jti,
+      authType: payload.authType ?? 'jwt',
+      scopes: payload.scopes,
     };
   }
 }

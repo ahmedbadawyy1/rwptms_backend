@@ -365,7 +365,13 @@ export class MessageService {
     return { reactions };
   }
 
-  async pinMessage(messageId: string, channelId: string): Promise<{ pinned: boolean }> {
+  async pinMessage(
+    messageId: string,
+    channelId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<{ pinned: boolean }> {
+    await this.assertPinAccess(messageId, channelId, userId, orgId);
     await this.messageRepo.update(messageId, { isPinned: true });
     return { pinned: true };
   }
@@ -434,9 +440,40 @@ export class MessageService {
     });
   }
 
-  async unpinMessage(messageId: string, channelId: string): Promise<{ pinned: boolean }> {
+  async unpinMessage(
+    messageId: string,
+    channelId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<{ pinned: boolean }> {
+    await this.assertPinAccess(messageId, channelId, userId, orgId);
     await this.messageRepo.update(messageId, { isPinned: false });
     return { pinned: false };
+  }
+
+  private async assertPinAccess(
+    messageId: string,
+    channelId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<Message> {
+    if (!orgId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'organizationId is required',
+      });
+    }
+    const message = await this.messageRepo.findOne({
+      where: { id: messageId, channelId, organizationId: orgId, isDeleted: false },
+    });
+    if (!message) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Message not found' });
+    }
+    const member = await this.memberRepo.findOne({ where: { channelId, userId } });
+    if (!member) {
+      throw new RpcException({ code: 'FORBIDDEN', message: 'Not a member of this channel' });
+    }
+    return message;
   }
 
   async getAttachmentForDownload(

@@ -10,8 +10,12 @@ dist/
 .env.local
 .env.*.local
 rwptms/.env
+rwptms/.env.docker
 rwptms/secrets/
 *.pem
+
+# Cursor / local editor state
+.cursor/
 
 # IDE & OS
 .idea/
