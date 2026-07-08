@@ -294,6 +294,21 @@ services:
     networks:
       - rwptms_network
 
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - rwptms_network
+    depends_on:
+      - gateway
+      - ws-gateway-1
+      - ws-gateway-2
+      - livekit
+
   minio:
     # Pin a real tag from https://hub.docker.com/r/minio/minio/tags (RELEASE.2026-* was invalid).
     image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
