@@ -286,8 +286,9 @@ services:
   meilisearch:
     image: getmeili/meilisearch:v1.11
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
-      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-changeme}
       MEILI_ENV: production
     volumes:
       - meili_data:/meili_data
