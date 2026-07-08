@@ -37,3 +37,5 @@ rwptms/uploads/
 
 # Misc
 *.docx
+
+.env*

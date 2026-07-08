@@ -20,10 +20,10 @@ services:
   postgres-auth:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_auth
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_auth_data:/var/lib/postgresql/data
     healthcheck:
@@ -37,10 +37,10 @@ services:
   postgres-users:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_users
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_users_data:/var/lib/postgresql/data
     healthcheck:
@@ -54,10 +54,10 @@ services:
   postgres-projects:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_projects
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_projects_data:/var/lib/postgresql/data
     healthcheck:
@@ -71,10 +71,10 @@ services:
   postgres-tasks:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_tasks
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_tasks_data:/var/lib/postgresql/data
     healthcheck:
@@ -88,10 +88,10 @@ services:
   postgres-time:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_time
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_time_data:/var/lib/postgresql/data
     healthcheck:
@@ -105,10 +105,10 @@ services:
   postgres-agent:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_agent
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_agent_data:/var/lib/postgresql/data
     healthcheck:
@@ -122,10 +122,10 @@ services:
   postgres-screenshots:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_screenshots
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_screenshots_data:/var/lib/postgresql/data
     healthcheck:
@@ -139,10 +139,10 @@ services:
   postgres-reports:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_reports
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_reports_data:/var/lib/postgresql/data
     healthcheck:
@@ -156,10 +156,10 @@ services:
   postgres-notif:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_notif
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_notif_data:/var/lib/postgresql/data
     healthcheck:
@@ -173,10 +173,10 @@ services:
   postgres-billing:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_billing
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_billing_data:/var/lib/postgresql/data
     healthcheck:
@@ -190,10 +190,10 @@ services:
   postgres-admin:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_admin
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_admin_data:/var/lib/postgresql/data
     healthcheck:
@@ -207,10 +207,10 @@ services:
   postgres-comm:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_comm
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_comm_data:/var/lib/postgresql/data
     healthcheck:
@@ -224,10 +224,10 @@ services:
   postgres-notion:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_notion
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_notion_data:/var/lib/postgresql/data
     healthcheck:
@@ -241,10 +241,10 @@ services:
   postgres-meeting:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_meeting
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_meeting_data:/var/lib/postgresql/data
     healthcheck:
@@ -313,9 +313,11 @@ services:
     # Pin a real tag from https://hub.docker.com/r/minio/minio/tags (RELEASE.2026-* was invalid).
     image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-rwptms}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-rwptms_secret}
     command: server /data --console-address ':9001'
     ports:
       - '127.0.0.1:9000:9000'
@@ -357,6 +359,8 @@ services:
   livekit:
     image: ${LIVEKIT_IMAGE:-livekit/livekit-server:v1.10.1}
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     # Image ENTRYPOINT is `/livekit-server`; without this, Compose `command` is passed as args to that binary and the shell never runs.
     entrypoint: ["/bin/sh", "-c"]
     # Production WebRTC:
@@ -415,9 +419,9 @@ services:
             fi
           fi
           echo "keys:"
-          echo "  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+          echo "  $${LIVEKIT_API_KEY}: $${LIVEKIT_API_SECRET}"
           echo "webhook:"
-          echo "  api_key: ${LIVEKIT_API_KEY}"
+          echo "  api_key: $${LIVEKIT_API_KEY}"
           echo "  urls:"
           echo "    - http://comm-svc:${COMM_HTTP_PORT:-3012}/livekit/webhook"
         } > /tmp/livekit.yaml
@@ -583,7 +587,6 @@ services:
     command: ["node", "dist/apps/billing-svc/src/main"]
     environment:
       BILLING_HTTP_PORT: "3020"
-      BILLING_DB_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-billing:5432/rwptms_billing"
     ports:
       - "3020:3020"
     depends_on:
@@ -606,10 +609,10 @@ services:
   postgres-platform:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_platform
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_platform_data:/var/lib/postgresql/data
     healthcheck:
@@ -623,8 +626,6 @@ services:
   platform-svc:
     <<: *backend-service
     command: ["node", "dist/apps/platform-svc/src/main"]
-    environment:
-      PLATFORM_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-platform:5432/rwptms_platform
     depends_on:
       postgres-platform:
         condition: service_healthy
@@ -634,10 +635,10 @@ services:
   postgres-support:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_support
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_support_data:/var/lib/postgresql/data
     healthcheck:
@@ -651,8 +652,6 @@ services:
   support-svc:
     <<: *backend-service
     command: ["node", "dist/apps/support-svc/src/main"]
-    environment:
-      SUPPORT_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-support:5432/rwptms_support
     depends_on:
       postgres-support:
         condition: service_healthy
@@ -662,10 +661,10 @@ services:
   postgres-compliance:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_compliance
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_compliance_data:/var/lib/postgresql/data
     healthcheck:
@@ -679,8 +678,6 @@ services:
   compliance-svc:
     <<: *backend-service
     command: ["node", "dist/apps/compliance-svc/src/main"]
-    environment:
-      COMPLIANCE_DB_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-compliance:5432/rwptms_compliance
     depends_on:
       postgres-compliance:
         condition: service_healthy
