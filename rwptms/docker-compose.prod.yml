@@ -295,21 +295,6 @@ services:
     networks:
       - rwptms_network
 
-  nginx:
-    image: nginx:1.27-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-    volumes:
-      - ./deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-    networks:
-      - rwptms_network
-    depends_on:
-      - gateway
-      - ws-gateway-1
-      - ws-gateway-2
-      - livekit
-
   minio:
     # Pin a real tag from https://hub.docker.com/r/minio/minio/tags (RELEASE.2026-* was invalid).
     image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
@@ -437,16 +422,16 @@ services:
     volumes:
       - ${LIVEKIT_TURN_CERT_DIR:-./secrets/turn}:/run/turn:ro
     ports:
-      - '${LIVEKIT_BIND_ADDR:-127.0.0.1}:7880:7880'
+      - '127.0.0.1:7880:7880'
       - '7881:7881/tcp'
       - '7882:7882/udp'
-      - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}/udp'
+      - '50000-50200:50000-50200/udp'
       # Prometheus metrics — scrape only inside the docker network or via the loopback bind.
-      - '${LIVEKIT_METRICS_BIND_ADDR:-127.0.0.1}:${LIVEKIT_PROMETHEUS_PORT:-6789}:${LIVEKIT_PROMETHEUS_PORT:-6789}/tcp'
+      - '127.0.0.1:6789:6789/tcp'
       # Embedded TURN (only effective when LIVEKIT_TURN_ENABLED=true; harmless when disabled).
-      - '${LIVEKIT_TURN_TLS_PORT:-5349}:${LIVEKIT_TURN_TLS_PORT:-5349}/tcp'
-      - '${LIVEKIT_TURN_TLS_PORT:-5349}:${LIVEKIT_TURN_TLS_PORT:-5349}/udp'
-      - '${LIVEKIT_TURN_UDP_PORT:-3478}:${LIVEKIT_TURN_UDP_PORT:-3478}/udp'
+      - '5349:5349/tcp'
+      - '5349:5349/udp'
+      - '3478:3478/udp'
     networks:
       - rwptms_network
 
@@ -454,7 +439,7 @@ services:
     <<: *backend-service
     command: ["node", "dist/apps/gateway/src/main"]
     ports:
-      - '${GATEWAY_BIND_ADDR:-127.0.0.1}:${GATEWAY_PORT:-3000}:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       nats:
         condition: service_started
@@ -472,7 +457,7 @@ services:
     <<: *backend-service
     command: ["node", "dist/apps/ws-gateway/src/main"]
     ports:
-      - '${WS_BIND_ADDR:-127.0.0.1}:${WS_PORT_1:-3011}:3011'
+      - '127.0.0.1:3011:3011'
     depends_on:
       nats:
         condition: service_started
@@ -482,8 +467,10 @@ services:
   ws-gateway-2:
     <<: *backend-service
     command: ["node", "dist/apps/ws-gateway/src/main"]
+    environment:
+      WS_PORT: "3013"
     ports:
-      - '${WS_BIND_ADDR:-127.0.0.1}:${WS_PORT_2:-3013}:3011'
+      - '127.0.0.1:3013:3013'
     depends_on:
       nats:
         condition: service_started
