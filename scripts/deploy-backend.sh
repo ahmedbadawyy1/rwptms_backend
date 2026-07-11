@@ -8,6 +8,7 @@
 #   EC2_USER              — SSH user (e.g. root)
 #   SERVICES              — space-separated compose service names
 #   BRANCH                — git branch to deploy
+#   GITHUB_TOKEN          — GitHub token for authenticated git pull
 
 set -euo pipefail
 
@@ -22,8 +23,10 @@ ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${EC2_USER}@${EC2_HOST}" <
 set -e
 SERVICES="${SERVICES}"
 BRANCH="${BRANCH}"
+GITHUB_TOKEN="${GITHUB_TOKEN}"
 REPO_DIR=\$HOME/rwptms_backend
 APP_DIR="\$REPO_DIR/rwptms"
+REPO_URL="https://x-access-token:\${GITHUB_TOKEN}@github.com/ahmedbadawyy1/rwptms_backend.git"
 
 echo "──────────────────────────────────────────"
 echo "Branch  : \$BRANCH"
@@ -32,6 +35,7 @@ echo "────────────────────────�
 
 # 1. Pull latest code
 cd "\$REPO_DIR"
+git remote set-url origin "\$REPO_URL"
 git fetch origin "\$BRANCH"
 git reset --hard "origin/\$BRANCH"
 
