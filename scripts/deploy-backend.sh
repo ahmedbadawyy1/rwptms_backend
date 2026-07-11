@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# deploy-backend.sh
+# Called by GitHub Actions: backend-deploy.yml
+#
+# Required env vars (injected by the workflow):
+#   EC2_SSH_PRIVATE_KEY   — PEM private key content
+#   EC2_HOST              — server IP or hostname
+#   EC2_USER              — SSH user (e.g. root)
+#   SERVICES              — space-separated compose service names
+#   BRANCH                — git branch to deploy
+
+set -euo pipefail
+
+# ── SSH setup ──────────────────────────────────────────────────────────────────
+mkdir -p ~/.ssh
+echo "${EC2_SSH_PRIVATE_KEY}" > ~/.ssh/deploy_key
+chmod 600 ~/.ssh/deploy_key
+ssh-keyscan -H "${EC2_HOST}" >> ~/.ssh/known_hosts
+
+# ── Remote deploy ──────────────────────────────────────────────────────────────
+ssh -i ~/.ssh/deploy_key "${EC2_USER}@${EC2_HOST}" \
+  SERVICES="${SERVICES}" BRANCH="${BRANCH}" bash << 'ENDSSH'
+set -e
+REPO_DIR=~/rwptms_backend
+APP_DIR="$REPO_DIR/rwptms"
+
+echo "──────────────────────────────────────────"
+echo "Branch  : $BRANCH"
+echo "Services: $SERVICES"
+echo "──────────────────────────────────────────"
+
+# 1. Pull latest code
+cd "$REPO_DIR"
+git fetch origin "$BRANCH"
+git reset --hard "origin/$BRANCH"
+
+# 2. Rebuild the single shared image once
+echo "==> Building image..."
+docker compose --env-file .env.production -f docker-compose.prod.yml build
+
+# 3. Recreate only the changed service containers
+#    ws-gateway source maps to two compose services (ws-gateway-1, ws-gateway-2)
+echo "==> Restarting services..."
+for SERVICE in $SERVICES; do
+  if [ "$SERVICE" = "ws-gateway" ]; then
+    echo "  -> ws-gateway-1 + ws-gateway-2"
+    docker compose --env-file .env.production -f docker-compose.prod.yml \
+      up -d --no-deps ws-gateway-1 ws-gateway-2
+  else
+    echo "  -> $SERVICE"
+    docker compose --env-file .env.production -f docker-compose.prod.yml \
+      up -d --no-deps "$SERVICE"
+  fi
+done
+
+# 4. Run any pending migrations (idempotent — already-applied ones are skipped)
+echo "==> Running pending migrations..."
+docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml \
+  run --rm migrations
+
+# 5. Clean up dangling images
+docker image prune -f
+
+echo "==> Deploy complete"
+ENDSSH
