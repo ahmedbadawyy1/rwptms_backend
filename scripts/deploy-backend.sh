@@ -18,9 +18,10 @@ chmod 600 ~/.ssh/deploy_key
 ssh-keyscan -H "${EC2_HOST}" >> ~/.ssh/known_hosts
 
 # ── Remote deploy ──────────────────────────────────────────────────────────────
-ssh -i ~/.ssh/deploy_key "${EC2_USER}@${EC2_HOST}" \
-  SERVICES="${SERVICES}" BRANCH="${BRANCH}" bash << 'ENDSSH'
+ssh -i ~/.ssh/deploy_key "${EC2_USER}@${EC2_HOST}" bash << ENDSSH
 set -e
+SERVICES="${SERVICES}"
+BRANCH="${BRANCH}"
 REPO_DIR=~/rwptms_backend
 APP_DIR="$REPO_DIR/rwptms"
 
