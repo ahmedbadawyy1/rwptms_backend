@@ -48,6 +48,10 @@ jobs:
 
       - name: Compute services list
         id: compute
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SERVICES: ${{ inputs.services }}
+          CHANGED_FILES: ${{ steps.changed.outputs.all_changed_files }}
         run: scripts/compute-services.sh
 
 
