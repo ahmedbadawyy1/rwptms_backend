@@ -1,5 +1,5 @@
 x-backend-service: &backend-service
-  image: rwptms-backend:${RWPTMS_IMAGE_TAG:-local}
+  image: ${RWPTMS_REGISTRY:-ghcr.io/ahmedbadawyy1}/rwptms-backend:${RWPTMS_IMAGE_TAG:-latest}
   build:
     context: .
     dockerfile: Dockerfile
