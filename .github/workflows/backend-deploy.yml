@@ -43,6 +43,9 @@ jobs:
             rwptms/package.json
             rwptms/pnpm-lock.yaml
 
+      - name: Make compute script executable
+        run: chmod +x scripts/compute-services.sh
+
       - name: Compute services list
         id: compute
         run: scripts/compute-services.sh
