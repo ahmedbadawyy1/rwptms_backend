@@ -84,8 +84,8 @@ jobs:
           context: ./rwptms
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/rwptms-backend:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/rwptms-backend:latest
+            ghcr.io/${{ github.actor }}/rwptms-backend:${{ github.sha }}
+            ghcr.io/${{ github.actor }}/rwptms-backend:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -110,7 +110,7 @@ jobs:
           SERVICES: ${{ join(fromJson(needs.detect-changes.outputs.services), ' ') }}
           BRANCH: ${{ github.ref_name }}
           IMAGE_TAG: ${{ github.sha }}
-          REGISTRY: ghcr.io/${{ github.repository_owner }}
+          REGISTRY: ghcr.io/${{ github.actor }}
           EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
