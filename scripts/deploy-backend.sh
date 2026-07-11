@@ -18,49 +18,49 @@ chmod 600 ~/.ssh/deploy_key
 ssh-keyscan -H "${EC2_HOST}" >> ~/.ssh/known_hosts
 
 # ── Remote deploy ──────────────────────────────────────────────────────────────
-ssh -i ~/.ssh/deploy_key "${EC2_USER}@${EC2_HOST}" bash << ENDSSH
+ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${EC2_USER}@${EC2_HOST}" << EOF
 set -e
 SERVICES="${SERVICES}"
 BRANCH="${BRANCH}"
-REPO_DIR=~/rwptms_backend
-APP_DIR="$REPO_DIR/rwptms"
+REPO_DIR=\$HOME/rwptms_backend
+APP_DIR="\$REPO_DIR/rwptms"
 
 echo "──────────────────────────────────────────"
-echo "Branch  : $BRANCH"
-echo "Services: $SERVICES"
+echo "Branch  : \$BRANCH"
+echo "Services: \$SERVICES"
 echo "──────────────────────────────────────────"
 
 # 1. Pull latest code
-cd "$REPO_DIR"
-git fetch origin "$BRANCH"
-git reset --hard "origin/$BRANCH"
+cd "\$REPO_DIR"
+git fetch origin "\$BRANCH"
+git reset --hard "origin/\$BRANCH"
 
 # 2. Rebuild the single shared image once
 echo "==> Building image..."
-docker compose --env-file .env.production -f docker-compose.prod.yml build
+docker compose --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml build
 
 # 3. Recreate only the changed service containers
 #    ws-gateway source maps to two compose services (ws-gateway-1, ws-gateway-2)
 echo "==> Restarting services..."
-for SERVICE in $SERVICES; do
-  if [ "$SERVICE" = "ws-gateway" ]; then
+for SERVICE in \$SERVICES; do
+  if [ "\$SERVICE" = "ws-gateway" ]; then
     echo "  -> ws-gateway-1 + ws-gateway-2"
-    docker compose --env-file .env.production -f docker-compose.prod.yml \
+    docker compose --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml \
       up -d --no-deps ws-gateway-1 ws-gateway-2
   else
-    echo "  -> $SERVICE"
-    docker compose --env-file .env.production -f docker-compose.prod.yml \
-      up -d --no-deps "$SERVICE"
+    echo "  -> \$SERVICE"
+    docker compose --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml \
+      up -d --no-deps "\$SERVICE"
   fi
 done
 
 # 4. Run any pending migrations (idempotent — already-applied ones are skipped)
 echo "==> Running pending migrations..."
-docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml \
+docker compose --profile ops --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml \
   run --rm migrations
 
 # 5. Clean up dangling images
 docker image prune -f
 
 echo "==> Deploy complete"
-ENDSSH
+EOF
