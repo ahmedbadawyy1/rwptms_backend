@@ -58,12 +58,7 @@ for SERVICE in \$SERVICES; do
   fi
 done
 
-# 4. Run any pending migrations (idempotent — already-applied ones are skipped)
-echo "==> Running pending migrations..."
-docker compose --profile ops --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml \
-  run --rm migrations
-
-# 5. Clean up dangling images
+# 4. Clean up dangling images
 docker image prune -f
 
 echo "==> Deploy complete"
