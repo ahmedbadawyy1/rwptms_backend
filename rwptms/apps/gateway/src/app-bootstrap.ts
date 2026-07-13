@@ -5,9 +5,8 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Transport } from '@nestjs/microservices';
 import helmet from 'helmet';
 import {
-  getConfigCsv,
+  createCorsOriginDelegate,
   getConfigValue,
-  isPermissiveCorsList,
   isProductionEnv,
 } from '@rwptms/shared';
 import { AppModule } from './app.module';
@@ -19,47 +18,7 @@ async function bootstrap() {
 
   const port =
     config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;
-  const corsOrigins = getConfigCsv(config, 'CORS_ORIGINS');
-  const rootDomain = config.get<string>('ROOT_DOMAIN')?.trim();
-  if (isProduction && corsOrigins.length === 0 && !rootDomain) {
-    throw new Error('CORS_ORIGINS or ROOT_DOMAIN must be set in production.');
-  }
-
-  // Build a wildcard origin matcher when ROOT_DOMAIN is set.
-  // Allows: https://<any-slug>.<ROOT_DOMAIN>, https://portal.<ROOT_DOMAIN>, etc.
-  const wildcardPattern = rootDomain
-    ? new RegExp(`^https://.+\\.${rootDomain.replace(/\./g, '\\.')}$`)
-    : null;
-
-  const corsOriginOption:
-    | true
-    | string[]
-    | ((
-        origin: string | undefined,
-        cb: (err: Error | null, allow?: boolean) => void,
-      ) => void) = isPermissiveCorsList(corsOrigins)
-    ? true
-    : !isProduction && corsOrigins.length === 0 && !wildcardPattern
-      ? true
-      : (
-          origin: string | undefined,
-          cb: (err: Error | null, allow?: boolean) => void,
-        ) => {
-          if (!origin) return cb(null, true);
-          // Allow localhost in non-production
-          if (!isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
-            return cb(null, true);
-          }
-          // Allow explicit list
-          if (corsOrigins.length > 0 && corsOrigins.includes(origin)) {
-            return cb(null, true);
-          }
-          // Allow any subdomain of ROOT_DOMAIN
-          if (wildcardPattern && wildcardPattern.test(origin)) {
-            return cb(null, true);
-          }
-          cb(null, false);
-        };
+  const corsOriginOption = createCorsOriginDelegate({ config, isProduction });
   const publicGatewayUrl =
     getConfigValue(config, 'GATEWAY_URL') ??
     `http://localhost:${port}`;

@@ -4,9 +4,26 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { MeetingSvcController } from './meeting-svc.controller';
-import { Meeting, MeetingParticipant } from './entities';
+import { MeetingHttpController } from './meeting-http.controller';
+import {
+  Meeting,
+  MeetingParticipant,
+  MeetingChatAudit,
+  MeetingRecordingEvent,
+  MeetingEngagementEvent,
+  MeetingAttachment,
+} from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
+import { RedisService } from './services/redis.service';
+import { MeetingSessionService } from './services/meeting-session.service';
+import { ChatService } from './services/chat.service';
+import { RecordingEventService } from './services/recording-event.service';
+import { EngagementService } from './services/engagement.service';
+import { AttachmentService } from './services/attachment.service';
+import { ExportService } from './services/export.service';
+import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
+import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
 
 @Module({
   imports: [
@@ -19,18 +36,41 @@ import { ReminderCronService } from './services/reminder-cron.service';
         url:
           config.get<string>('MEETING_DB_URL') ??
           'postgresql://rwptms:rwptms_secret@localhost:5445/rwptms_meeting',
-        entities: [Meeting, MeetingParticipant],
+        entities: [
+          Meeting,
+          MeetingParticipant,
+          MeetingChatAudit,
+          MeetingRecordingEvent,
+          MeetingEngagementEvent,
+          MeetingAttachment,
+        ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
       }),
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Meeting, MeetingParticipant]),
+    TypeOrmModule.forFeature([
+      Meeting,
+      MeetingParticipant,
+      MeetingChatAudit,
+      MeetingRecordingEvent,
+      MeetingEngagementEvent,
+      MeetingAttachment,
+    ]),
   ],
-  controllers: [MeetingSvcController],
+  controllers: [MeetingSvcController, MeetingHttpController],
   providers: [
     MeetingService,
     ReminderCronService,
+    RedisService,
+    MeetingSessionService,
+    ChatService,
+    RecordingEventService,
+    EngagementService,
+    AttachmentService,
+    ExportService,
+    WhiteboardBridgeService,
+    MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',
       useFactory: (config: ConfigService) =>
@@ -59,6 +99,19 @@ import { ReminderCronService } from './services/reminder-cron.service';
     },
     {
       provide: 'BILLING_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
+      provide: 'COLLAB_SERVICE',
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({
           transport: Transport.NATS,

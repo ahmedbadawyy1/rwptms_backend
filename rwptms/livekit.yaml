@@ -20,3 +20,7 @@ webhook:
   api_key: devkey
   urls:
     - http://comm-svc:3012/livekit/webhook
+    - http://meeting-svc:3014/livekit/webhook
+    # Local host-run services (docker LiveKit → host):
+    - http://host.docker.internal:3012/livekit/webhook
+    - http://host.docker.internal:3014/livekit/webhook

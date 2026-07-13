@@ -10,10 +10,8 @@ import { Server, Socket } from 'socket.io';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, catchError, of } from 'rxjs';
 import {
-  isPermissiveCorsList,
-  isProductionEnv,
+  createCorsOriginDelegate,
   NATS_PATTERNS,
-  parseCsvList,
   UserRole,
 } from '@rwptms/shared';
 import {
@@ -23,34 +21,7 @@ import {
 import { JwtValidationCacheService } from './jwt-validation-cache.service';
 import { WsMetricsService } from './metrics.service';
 
-const wsCorsOrigins = parseCsvList(
-  process.env.WS_CORS_ORIGINS ?? process.env.CORS_ORIGINS,
-);
-
-if (isProductionEnv() && wsCorsOrigins.length === 0) {
-  throw new Error('WS_CORS_ORIGINS or CORS_ORIGINS must be set in production.');
-}
-
-const wsCorsOrigin:
-  | true
-  | string[]
-  | ((
-      origin: string | undefined,
-      cb: (err: Error | null, allow?: boolean) => void,
-    ) => void) = isPermissiveCorsList(wsCorsOrigins)
-  ? true
-  : wsCorsOrigins.length > 0
-    ? wsCorsOrigins
-    : (
-        origin: string | undefined,
-        cb: (err: Error | null, allow?: boolean) => void,
-      ) => {
-        if (!origin) return cb(null, true);
-        if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
-          return cb(null, true);
-        }
-        cb(null, false);
-      };
+const wsCorsOrigin = createCorsOriginDelegate();
 
 @WebSocketGateway({
   cors: { origin: wsCorsOrigin, credentials: true },

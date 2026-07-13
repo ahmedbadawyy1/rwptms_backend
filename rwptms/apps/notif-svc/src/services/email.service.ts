@@ -360,6 +360,30 @@ export class EmailService {
     );
   }
 
+  async sendMeetingNotesEmail(
+    to: string,
+    context: {
+      title: string;
+      fileName: string;
+      mimeType: string;
+      contentBase64: string;
+    },
+  ): Promise<void> {
+    const html = `<p>Notes from <strong>${this.escapeHtml(context.title)}</strong> are attached.</p>`;
+    await this.send(
+      to,
+      `Notes from ${context.title}`,
+      html,
+      [
+        {
+          filename: context.fileName,
+          content: Buffer.from(context.contentBase64, 'base64'),
+          contentType: context.mimeType,
+        },
+      ],
+    );
+  }
+
   async sendKpiAlertEmail(
     to: string,
     metricName: string,

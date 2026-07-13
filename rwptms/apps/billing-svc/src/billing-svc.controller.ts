@@ -423,7 +423,22 @@ export class BillingSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.BILLING.LIST_INVOICES)
-  async listInvoices(@Payload() payload: { orgId: string; limit?: number }) {
+  async listInvoices(@Payload() payload: { orgId: string; limit?: number }): Promise<{
+    items: Array<{
+      id: string;
+      number: string | null;
+      status: string | null;
+      amountDue: number;
+      amountPaid: number;
+      currency: string;
+      created: Date | null;
+      periodStart: Date | null;
+      periodEnd: Date | null;
+      pdfUrl: string | null;
+      hostedUrl: string | null;
+    }>;
+    total: number;
+  }> {
     if (!this.stripeService.isEnabled) {
       throw new RpcException({ code: 'STRIPE_DISABLED', message: 'Stripe not configured' });
     }

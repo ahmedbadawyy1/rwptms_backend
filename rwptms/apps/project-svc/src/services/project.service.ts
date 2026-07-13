@@ -148,6 +148,7 @@ export class ProjectService {
         taskClient.send(NATS_PATTERNS.TASK.LIST_FOR_KANBAN, {
           orgId,
           projectId,
+          callerService: 'project-svc',
           columns: columns.map((c) => ({
             id: c.id,
             name: c.name,

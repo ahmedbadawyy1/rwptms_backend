@@ -1,6 +1,6 @@
 # How to run RWPTMS / Taskio (all services)
 
-> **Architecture overview:** see [`rwptms/docs/BACKEND_ARCHITECTURE.md`](rwptms/docs/BACKEND_ARCHITECTURE.md) for system design, all 18 microservices, SaaS planes, and infrastructure.
+> **Architecture overview:** see [`rwptms/docs/BACKEND_ARCHITECTURE.md`](rwptms/docs/BACKEND_ARCHITECTURE.md) for system design, all microservices (incl. **collab-svc**), SaaS planes, and infrastructure.
 
 All commands run from the **`rwptms`** folder (where `docker-compose.yml`, `docker-compose.prod.yml`, and `package.json` live).
 
@@ -25,12 +25,15 @@ All commands run from the **`rwptms`** folder (where `docker-compose.yml`, `dock
 | 13 | Comm | `comm-svc` | `pnpm run start:dev:comm-svc` |
 | 14 | Notion | `notion-svc` | `pnpm run start:dev:notion-svc` |
 | 15 | Meeting | `meeting-svc` | `pnpm run start:dev:meeting-svc` |
-| 16 | **Billing** | `billing-svc` | `pnpm run start:dev:billing-svc` |
-| 17 | **Platform** | `platform-svc` | `pnpm run start:dev:platform-svc` |
-| 18 | **Support** | *(hybrid local only — not in prod compose yet)* | `pnpm run start:dev:support-svc` |
-Start compliance-svc: pnpm run start:dev:compliance-svc
+| 16 | **Collab** | `collab-svc` | `pnpm run start:dev:collab-svc` |
+| 17 | **Billing** | `billing-svc` | `pnpm run start:dev:billing-svc` |
+| 18 | **Platform** | `platform-svc` | `pnpm run start:dev:platform-svc` |
+| 19 | **Support** | `support-svc` | `pnpm run start:dev:support-svc` |
+| 20 | **Compliance** | `compliance-svc` | `pnpm run start:dev:compliance-svc` |
 
+```bash
 docker compose up -d postgres-compliance nats redis
+```
 **Taskio admin portal** (React) is not in Docker yet — run separately:
 
 ```bash
@@ -111,7 +114,7 @@ docker compose --env-file .env.docker -f docker-compose.prod.yml build --paralle
 # 4) Start full stack
 docker compose --env-file .env.docker -f docker-compose.prod.yml up -d
 
-# 5) Run migrations (all services incl. billing-svc, meeting-svc, notion-svc)
+# 5) Run migrations (all services incl. billing-svc, meeting-svc, collab-svc, notion-svc)
 docker compose --profile ops --env-file .env.docker -f docker-compose.prod.yml run --rm migrations
 ```
 
@@ -128,7 +131,9 @@ curl http://127.0.0.1:3000/v1/billing/plans
 | http://localhost:3000 | API gateway + Swagger |
 | http://localhost:3011 | WebSocket (ws-gateway-1) |
 | http://localhost:3013 | WebSocket (ws-gateway-2) |
+| http://localhost:3014 | Meeting LiveKit webhook (`meeting-svc`) |
 | http://localhost:3020/webhooks/stripe | Billing Stripe webhooks |
+| http://localhost:3025/collab | Collab WS (`collab-svc` whiteboard / live-doc) |
 | http://localhost:9001 | MinIO console |
 | http://localhost:7880 | LiveKit |
 
@@ -218,6 +223,8 @@ pnpm migrate:all
 pnpm run start:all
 ```
 
+This starts gateway + every Nest app in watch mode, including **`meeting-svc`** and the new **`collab-svc`** (whiteboard / live-doc WS on `:3025`).
+
 **Minimum for login:** gateway + auth-svc + user-svc.
 
 **For billing / SaaS** also run:
@@ -266,6 +273,7 @@ API ready at **http://localhost:3000**.
 | Comm | 5443 | rwptms_comm |
 | Notion | 5444 | rwptms_notion |
 | Meeting | 5445 | rwptms_meeting |
+| **Collab** | **5446** | **rwptms_collab** |
 | **Billing** | **5455** | **rwptms_billing** |
 | **Platform** | **5456** | **rwptms_platform** |
 | **Support** | **5457** | **rwptms_support** |
@@ -305,12 +313,34 @@ docker compose up -d postgres-comm livekit nats
 pnpm run start:dev:comm-svc
 ```
 
-**Meetings:**
+**Meetings** (schedule / join / LiveKit):
 
 ```bash
-docker compose up -d postgres-meeting nats livekit
+docker compose up -d postgres-meeting nats livekit redis
 pnpm migration:run:meeting-svc
 pnpm run start:dev:meeting-svc
+# HTTP webhook (LiveKit): :3014 — MEETING_HTTP_PORT
+```
+
+**Collab** (new — whiteboard + live meeting notes; used with meetings):
+
+```bash
+docker compose up -d postgres-collab nats redis
+pnpm migration:run:collab-svc
+pnpm run start:dev:collab-svc
+# WebSocket / HTTP: :3025 — COLLAB_HTTP_PORT
+# Env (optional): COLLAB_DB_URL, COLLAB_WS_URL, COLLAB_TOKEN_SECRET
+```
+
+Full meetings collaboration stack (meeting + collab together):
+
+```bash
+docker compose up -d postgres-meeting postgres-collab nats livekit redis
+pnpm migration:run:meeting-svc
+pnpm migration:run:collab-svc
+pnpm run start:dev:meeting-svc
+pnpm run start:dev:collab-svc
+# Or start everything (incl. both): pnpm run start:all
 ```
 
 **Billing / SaaS:**
@@ -346,7 +376,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 # 2) rebuild migrations image (important after schema changes)
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml build --no-cache migrations
 
-# 3) run migrations (all services incl. billing-svc, meeting-svc, notion-svc)
+# 3) run migrations (all services incl. billing-svc, meeting-svc, collab-svc, notion-svc)
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml run --rm migrations
 
 # — OR first-time / empty DB only: schema sync —

@@ -23,6 +23,8 @@ import {
   JOIN_WINDOW_MINUTES_BEFORE,
   type MeetingSettings,
 } from '../constants/meeting.enums';
+import { MeetingSessionService } from './meeting-session.service';
+import { AttachmentService } from './attachment.service';
 
 export interface CreateMeetingInput {
   title: string;
@@ -75,6 +77,8 @@ export class MeetingService {
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
+    private readonly sessionService: MeetingSessionService,
+    private readonly attachmentService: AttachmentService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -279,6 +283,7 @@ export class MeetingService {
       linkedTaskIds: meeting.linkedTaskIds ?? [],
       recordingUrl: meeting.recordingUrl ?? null,
       recordingDurationSec: meeting.recordingDurationSec ?? null,
+      whiteboardId: meeting.whiteboardId ?? null,
       createdAt: meeting.createdAt.toISOString(),
       updatedAt: meeting.updatedAt.toISOString(),
       cancelledAt: meeting.cancelledAt?.toISOString() ?? null,
@@ -805,9 +810,21 @@ export class MeetingService {
       userId,
       profile.displayName,
     );
+    await this.sessionService.addParticipant(
+      meeting.id,
+      meeting.organizationId,
+      {
+        participantId: participant.id,
+        userId,
+        displayName: profile.displayName,
+        identity: userId,
+        joinedAt: new Date().toISOString(),
+      },
+    );
     return {
       ...lk,
       meeting: this.serializeMeeting(meeting),
+      participantId: participant.id,
     };
   }
 
@@ -826,6 +843,7 @@ export class MeetingService {
         userId,
       })
       .execute();
+    await this.sessionService.removeParticipant(meetingId, userId);
     return { success: true };
   }
 
@@ -836,6 +854,22 @@ export class MeetingService {
   ): Promise<{ success: boolean }> {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
     this.assertHost(meeting, userId);
+    return this.finalizeEnd(meeting, userId);
+  }
+
+  /** System/webhook-triggered end (no host check). */
+  async endAsSystem(meetingId: string): Promise<{ success: boolean }> {
+    const meeting = await this.meetingRepo.findOne({ where: { id: meetingId } });
+    if (!meeting || meeting.status !== 'live') {
+      return { success: false };
+    }
+    return this.finalizeEnd(meeting, meeting.hostUserId);
+  }
+
+  private async finalizeEnd(
+    meeting: Meeting,
+    actorUserId: string,
+  ): Promise<{ success: boolean }> {
     meeting.status = 'ended';
     meeting.endedAt = new Date();
     await this.meetingRepo.save(meeting);
@@ -848,20 +882,27 @@ export class MeetingService {
     if (durationHours > 0) {
       firstValueFrom(
         this.billingClient.send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
-          orgId,
+          orgId: meeting.organizationId,
           metric: 'collab.meetings.hours',
           delta: durationHours,
         }),
       ).catch(() => undefined);
     }
 
+    const session = await this.sessionService.markEnded(meeting.id);
+    await this.attachmentService.onMeetingEnded(meeting.id).catch(() => undefined);
+
     this.eventClient.emit('meeting.ended', {
       meetingId: meeting.id,
       orgId: meeting.organizationId,
       title: meeting.title,
-      hostUserId: userId,
+      hostUserId: actorUserId,
       endedAt: meeting.endedAt.toISOString(),
       startsAt: meeting.startsAt.toISOString(),
+      hasLiveDoc: session?.hasLiveDoc ?? false,
+      hasChat: (session?.chat.length ?? 0) > 0,
+      hasWhiteboard: session?.hasWhiteboard ?? Boolean(meeting.whiteboardId),
+      exportAvailableUntil: session?.purgeAt ?? null,
     });
 
     return { success: true };
@@ -893,7 +934,7 @@ export class MeetingService {
   async guestJoin(
     joinToken: string,
     body: { displayName: string; email?: string; passcode?: string },
-  ): Promise<{ livekitToken: string; livekitWsUrl: string }> {
+  ): Promise<Record<string, unknown>> {
     const meeting = await this.meetingRepo.findOne({ where: { joinToken } });
     if (!meeting) {
       throw new RpcException({
@@ -939,11 +980,62 @@ export class MeetingService {
       await this.participantRepo.save(participant);
     }
 
-    return this.issueLivekitJoin(
+    const lk = await this.issueLivekitJoin(
       meeting,
       `guest-${participant.id}`,
       displayName,
     );
+    await this.sessionService.addParticipant(
+      meeting.id,
+      meeting.organizationId,
+      {
+        participantId: participant.id,
+        userId: null,
+        displayName,
+        identity: `guest-${participant.id}`,
+        joinedAt: new Date().toISOString(),
+      },
+    );
+    return {
+      ...lk,
+      meetingId: meeting.id,
+      participantId: participant.id,
+      organizationId: meeting.organizationId,
+    };
+  }
+
+  async checkOrgFeature(
+    orgIdOrJoin: { orgId?: string; joinToken?: string; featureKey: string },
+  ): Promise<{ allowed: boolean }> {
+    let orgId = orgIdOrJoin.orgId;
+    if (!orgId && orgIdOrJoin.joinToken) {
+      const meeting = await this.meetingRepo.findOne({
+        where: { joinToken: orgIdOrJoin.joinToken },
+      });
+      orgId = meeting?.organizationId;
+    }
+    if (!orgId) return { allowed: false };
+    try {
+      const result = await firstValueFrom(
+        this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
+          orgId,
+          featureKey: orgIdOrJoin.featureKey,
+        }),
+      );
+      // Parent gate: sub-features also require collab.meetings
+      if (orgIdOrJoin.featureKey.startsWith('collab.meetings.')) {
+        const parent = await firstValueFrom(
+          this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
+            orgId,
+            featureKey: 'collab.meetings',
+          }),
+        );
+        if (!parent?.allowed) return { allowed: false };
+      }
+      return { allowed: Boolean(result?.allowed) };
+    } catch {
+      return { allowed: false };
+    }
   }
 
   async processReminders(): Promise<number> {

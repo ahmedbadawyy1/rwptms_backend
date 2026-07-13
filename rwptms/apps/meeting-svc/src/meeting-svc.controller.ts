@@ -3,17 +3,44 @@ import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
-import { Meeting, MeetingParticipant } from './entities';
+import {
+  Meeting,
+  MeetingAttachment,
+  MeetingChatAudit,
+  MeetingEngagementEvent,
+  MeetingParticipant,
+  MeetingRecordingEvent,
+} from './entities';
 import { MeetingService } from './services/meeting.service';
 import type { CreateMeetingInput, UpdateMeetingInput } from './services/meeting.service';
+import { ChatService } from './services/chat.service';
+import { RecordingEventService } from './services/recording-event.service';
+import { EngagementService } from './services/engagement.service';
+import { AttachmentService } from './services/attachment.service';
+import { ExportService } from './services/export.service';
+import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
 
 @Controller()
 export class MeetingSvcController {
   constructor(
     private readonly meetingService: MeetingService,
+    private readonly chatService: ChatService,
+    private readonly recordingEventService: RecordingEventService,
+    private readonly engagementService: EngagementService,
+    private readonly attachmentService: AttachmentService,
+    private readonly exportService: ExportService,
+    private readonly whiteboardBridge: WhiteboardBridgeService,
     @InjectRepository(Meeting) private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
+    @InjectRepository(MeetingAttachment)
+    private readonly attachmentRepo: Repository<MeetingAttachment>,
+    @InjectRepository(MeetingChatAudit)
+    private readonly chatAuditRepo: Repository<MeetingChatAudit>,
+    @InjectRepository(MeetingRecordingEvent)
+    private readonly recordingRepo: Repository<MeetingRecordingEvent>,
+    @InjectRepository(MeetingEngagementEvent)
+    private readonly engagementRepo: Repository<MeetingEngagementEvent>,
   ) {}
 
   @MessagePattern(NATS_PATTERNS.MEETING.CREATE)
@@ -183,6 +210,215 @@ export class MeetingSvcController {
     });
   }
 
+  @MessagePattern(NATS_PATTERNS.MEETING.CHECK_ORG_FEATURE)
+  checkOrgFeature(
+    @Payload() p: { orgId?: string; joinToken?: string; featureKey: string },
+  ) {
+    return this.meetingService.checkOrgFeature(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.CHAT_SEND)
+  chatSend(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+      displayName?: string | null;
+      body: string;
+      messageType?: 'text' | 'system' | 'attachment';
+      attachmentId?: string | null;
+    },
+  ) {
+    return this.chatService.send(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.CHAT_HISTORY)
+  chatHistory(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      limit?: number;
+    },
+  ) {
+    return this.chatService.history(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.CHAT_EXPORT)
+  chatExport(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      format?: 'md' | 'txt';
+      delivery?: 'download' | 'email';
+      recipients?: string[];
+      extraRecipients?: string[];
+    },
+  ) {
+    return this.exportService.exportChat(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_EVENT)
+  recordingEvent(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId?: string | null;
+      participantId?: string | null;
+      eventType: 'recording_started' | 'recording_stopped';
+    },
+  ) {
+    return this.recordingEventService.record(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_EVENTS_LIST)
+  recordingEventsList(
+    @Payload() p: { meetingId: string; orgId: string },
+  ) {
+    return this.recordingEventService.list(p.meetingId, p.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.ENGAGEMENT_EVENT)
+  engagementEvent(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId?: string | null;
+      participantId?: string | null;
+      eventType: 'reaction' | 'hand_raised' | 'hand_lowered';
+      emoji?: string | null;
+    },
+  ) {
+    return this.engagementService.record(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.ATTACHMENT_PRESIGN)
+  attachmentPresign(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+    },
+  ) {
+    return this.attachmentService.presign(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.ATTACHMENT_COMPLETE)
+  attachmentComplete(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      attachmentId: string;
+    },
+  ) {
+    return this.attachmentService.complete(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.ATTACHMENT_DOWNLOAD)
+  attachmentDownload(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+      attachmentId: string;
+    },
+  ) {
+    return this.attachmentService.download(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_CREATE)
+  whiteboardCreate(
+    @Payload()
+    p: {
+      meetingId?: string;
+      orgId?: string;
+      userId?: string;
+      joinToken?: string;
+      participantId?: string;
+      guest?: boolean;
+    },
+  ) {
+    if (p.joinToken || p.guest) {
+      return this.whiteboardBridge.guestWhiteboardToken(
+        p.joinToken!,
+        p.participantId,
+      );
+    }
+    return this.whiteboardBridge.createOrGetWhiteboard({
+      meetingId: p.meetingId!,
+      orgId: p.orgId!,
+      userId: p.userId!,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_GET)
+  whiteboardGet(
+    @Payload() p: { meetingId: string; orgId: string; userId: string },
+  ) {
+    return this.whiteboardBridge.getWhiteboard(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_TOKEN)
+  liveDocToken(
+    @Payload()
+    p: {
+      meetingId?: string;
+      orgId?: string;
+      userId?: string;
+      joinToken?: string;
+      participantId?: string;
+    },
+  ) {
+    return this.whiteboardBridge.liveDocToken(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_EXPORT)
+  liveDocExport(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      format?: 'md' | 'txt' | 'docx' | 'pdf';
+      delivery?: 'download' | 'email';
+      recipients?: string[];
+      extraRecipients?: string[];
+      joinToken?: string;
+    },
+  ) {
+    if (p.joinToken && !p.userId) {
+      return this.exportService.guestDownloadLiveDoc(p.joinToken);
+    }
+    return this.exportService.exportLiveDoc(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_DISCARD)
+  liveDocDiscard(
+    @Payload() p: { meetingId: string; orgId: string; userId: string },
+  ) {
+    return this.exportService.discardLiveDoc(p.meetingId, p.orgId, p.userId);
+  }
+
   @MessagePattern(NATS_PATTERNS.MEETING.EXPORT_ORG_DATA)
   async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
     assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
@@ -195,7 +431,27 @@ export class MeetingSvcController {
     const participants = meetingIds.length
       ? await this.participantRepo.find({ where: { meetingId: In(meetingIds) } })
       : [];
-    return { meetings, participants, exportedAt: new Date().toISOString() };
+    const attachments = meetingIds.length
+      ? await this.attachmentRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    const chatAudit = meetingIds.length
+      ? await this.chatAuditRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    const recordingEvents = meetingIds.length
+      ? await this.recordingRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    const engagementEvents = meetingIds.length
+      ? await this.engagementRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    return {
+      meetings,
+      participants,
+      attachments,
+      chatAudit,
+      recordingEvents,
+      engagementEvents,
+      exportedAt: new Date().toISOString(),
+    };
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.DELETE_ORG_DATA)
@@ -209,6 +465,10 @@ export class MeetingSvcController {
       await this.meetingRepo.find({ where: { organizationId: orgId }, select: ['id'] })
     ).map((m) => m.id);
     if (meetingIds.length > 0) {
+      await this.attachmentRepo.delete({ meetingId: In(meetingIds) });
+      await this.chatAuditRepo.delete({ meetingId: In(meetingIds) });
+      await this.recordingRepo.delete({ meetingId: In(meetingIds) });
+      await this.engagementRepo.delete({ meetingId: In(meetingIds) });
       await this.participantRepo.delete({ meetingId: In(meetingIds) });
     }
     const result = await this.meetingRepo.delete({ organizationId: orgId });

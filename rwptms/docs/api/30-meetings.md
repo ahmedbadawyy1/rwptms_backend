@@ -2,9 +2,10 @@
 
 Base URL: `/v1`. Authenticated routes require `Authorization: Bearer <access_token>`.
 
-Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)
+Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)  
+Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)
 
-Swagger tags: **Meetings**, **Meetings — Public**
+Swagger tags: **Meetings**, **Meetings — Public**, **Meetings — Collaboration**
 
 ---
 

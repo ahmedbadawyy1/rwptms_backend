@@ -39,6 +39,8 @@ If a service has **no** surface on one portal, that file states **N/A** and expl
 
 **Parent guides:** [../README.md](../README.md) · [../03-PLATFORM-ADMIN-IMPLEMENTATION-PLAN.md](../03-PLATFORM-ADMIN-IMPLEMENTATION-PLAN.md) · [../04-PLATFORM-ADMIN-USER-STORIES.md](../04-PLATFORM-ADMIN-USER-STORIES.md)
 
+**Flutter mobile:** [../../flutter-mobile/README.md](../../flutter-mobile/README.md) — per-service Dart models, APIs, and UI widgets for the mobile app.
+
 ## Build priority (company portal)
 
 | Phase | Services to implement | Doc |

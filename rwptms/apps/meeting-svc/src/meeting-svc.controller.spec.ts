@@ -1,6 +1,21 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import { MeetingSvcController } from './meeting-svc.controller';
 import { MeetingService } from './services/meeting.service';
+import { ChatService } from './services/chat.service';
+import { RecordingEventService } from './services/recording-event.service';
+import { EngagementService } from './services/engagement.service';
+import { AttachmentService } from './services/attachment.service';
+import { ExportService } from './services/export.service';
+import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
+import {
+  Meeting,
+  MeetingParticipant,
+  MeetingAttachment,
+  MeetingChatAudit,
+  MeetingRecordingEvent,
+  MeetingEngagementEvent,
+} from './entities';
 
 const mockMeetingService = () => ({
   create: jest.fn(),
@@ -8,13 +23,13 @@ const mockMeetingService = () => ({
   getById: jest.fn(),
   update: jest.fn(),
   cancel: jest.fn(),
-  join: jest.fn(),
+  joinAuthenticated: jest.fn(),
   leave: jest.fn(),
   end: jest.fn(),
   addParticipants: jest.fn(),
   removeParticipant: jest.fn(),
   regeneratePasscode: jest.fn(),
-  publicPreview: jest.fn(),
+  getPublicPreview: jest.fn(),
   guestJoin: jest.fn(),
 });
 
@@ -29,6 +44,18 @@ describe('MeetingSvcController', () => {
       controllers: [MeetingSvcController],
       providers: [
         { provide: MeetingService, useValue: meetingService },
+        { provide: ChatService, useValue: {} },
+        { provide: RecordingEventService, useValue: {} },
+        { provide: EngagementService, useValue: {} },
+        { provide: AttachmentService, useValue: {} },
+        { provide: ExportService, useValue: {} },
+        { provide: WhiteboardBridgeService, useValue: {} },
+        { provide: getRepositoryToken(Meeting), useValue: {} },
+        { provide: getRepositoryToken(MeetingParticipant), useValue: {} },
+        { provide: getRepositoryToken(MeetingAttachment), useValue: {} },
+        { provide: getRepositoryToken(MeetingChatAudit), useValue: {} },
+        { provide: getRepositoryToken(MeetingRecordingEvent), useValue: {} },
+        { provide: getRepositoryToken(MeetingEngagementEvent), useValue: {} },
       ],
     }).compile();
 
@@ -66,23 +93,31 @@ describe('MeetingSvcController', () => {
         userId: 'u1',
         orgId: 'org-1',
         title: 'Planning',
-        scheduledAt: new Date().toISOString(),
-        durationMins: 60,
+        startsAt: new Date().toISOString(),
+        endsAt: new Date(Date.now() + 3600000).toISOString(),
       });
 
-      expect(meetingService.create).toHaveBeenCalledWith('u1', 'org-1', expect.objectContaining({ title: 'Planning' }));
+      expect(meetingService.create).toHaveBeenCalledWith(
+        'u1',
+        'org-1',
+        expect.objectContaining({ title: 'Planning' }),
+      );
       expect(result).toBe(meeting);
     });
   });
 
   describe('cancel', () => {
     it('delegates to meetingService.cancel', async () => {
-      meetingService.cancel.mockResolvedValue({ id: 'mtg-1', status: 'canceled' });
+      meetingService.cancel.mockResolvedValue({ id: 'mtg-1', status: 'cancelled' });
 
-      const result = await controller.cancel({ userId: 'u1', orgId: 'org-1', meetingId: 'mtg-1' });
+      const result = await controller.cancel({
+        userId: 'u1',
+        orgId: 'org-1',
+        meetingId: 'mtg-1',
+      });
 
       expect(meetingService.cancel).toHaveBeenCalledWith('mtg-1', 'u1', 'org-1');
-      expect(result).toEqual(expect.objectContaining({ status: 'canceled' }));
+      expect(result).toEqual(expect.objectContaining({ status: 'cancelled' }));
     });
   });
 });

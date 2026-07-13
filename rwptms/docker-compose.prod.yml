@@ -255,6 +255,23 @@ services:
     networks:
       - rwptms_network
 
+  postgres-collab:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rwptms_collab
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_collab_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
   nats:
     image: nats:2.10-alpine
     restart: unless-stopped
@@ -338,6 +355,17 @@ services:
     command: ["node", "dist/apps/meeting-svc/src/main"]
     depends_on:
       postgres-meeting:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      redis:
+        condition: service_started
+
+  collab-svc:
+    <<: *backend-service
+    command: ["node", "dist/apps/collab-svc/src/main"]
+    depends_on:
+      postgres-collab:
         condition: service_healthy
       nats:
         condition: service_started
@@ -765,6 +793,7 @@ volumes:
   postgres_comm_data:
   postgres_notion_data:
   postgres_meeting_data:
+  postgres_collab_data:
   postgres_billing_data:
   postgres_platform_data:
   postgres_support_data:

@@ -75,6 +75,9 @@ export class Meeting {
   @Column({ name: 'recording_duration_sec', type: 'int', nullable: true })
   recordingDurationSec!: number | null;
 
+  @Column({ name: 'whiteboard_id', type: 'uuid', nullable: true })
+  whiteboardId!: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

@@ -1016,6 +1016,41 @@ export class NotifSvcController {
     );
   }
 
+  @EventPattern('meeting.notes_exported')
+  async onMeetingNotesExported(
+    @Payload()
+    payload: {
+      meetingId?: string;
+      orgId?: string;
+      title?: string;
+      recipients?: string[];
+      fileName?: string;
+      mimeType?: string;
+      contentBase64?: string;
+    },
+  ) {
+    if (
+      !payload.recipients?.length ||
+      !payload.contentBase64 ||
+      !payload.fileName ||
+      !payload.title
+    ) {
+      return;
+    }
+    for (const to of payload.recipients) {
+      try {
+        await this.emailService.sendMeetingNotesEmail(to, {
+          title: payload.title,
+          fileName: payload.fileName,
+          mimeType: payload.mimeType ?? 'text/markdown',
+          contentBase64: payload.contentBase64,
+        });
+      } catch {
+        /* continue sending to remaining recipients */
+      }
+    }
+  }
+
   @EventPattern('task.comment_added')
   async onTaskCommentAdded(
     @Payload()

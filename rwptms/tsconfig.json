@@ -13,7 +13,6 @@
     "target": "ES2023",
     "sourceMap": true,
     "outDir": "./dist",
-    "baseUrl": "./",
     "incremental": true,
     "skipLibCheck": true,
     "strictNullChecks": true,
@@ -22,9 +21,9 @@
     "strictBindCallApply": false,
     "noFallthroughCasesInSwitch": false,
     "paths": {
-      "@rwptms/shared": ["libs/shared/src"],
-      "@rwptms/shared/*": ["libs/shared/src/*"],
-      "@app/shared": ["libs/shared/src/index.ts"]
+      "@rwptms/shared": ["./libs/shared/src"],
+      "@rwptms/shared/*": ["./libs/shared/src/*"],
+      "@app/shared": ["./libs/shared/src/index.ts"]
     }
   },
   "exclude": ["admin-portal", "node_modules", "dist"]

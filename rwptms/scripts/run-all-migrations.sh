@@ -21,6 +21,7 @@ default_services=(
   comm-svc
   notion-svc
   meeting-svc
+  collab-svc
   billing-svc
   platform-svc
   support-svc

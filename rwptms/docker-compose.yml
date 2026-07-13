@@ -168,6 +168,19 @@ services:
     networks:
       - rwptms_network
 
+  postgres-collab:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rwptms_collab
+      POSTGRES_USER: ${POSTGRES_USER:-rwptms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwptms_secret}
+    ports:
+      - '5446:5432'
+    volumes:
+      - postgres_collab_data:/var/lib/postgresql/data
+    networks:
+      - rwptms_network
+
   postgres-billing:
     image: postgres:16-alpine
     environment:
@@ -283,6 +296,7 @@ volumes:
   postgres_comm_data:
   postgres_notion_data:
   postgres_meeting_data:
+  postgres_collab_data:
   postgres_billing_data:
   postgres_platform_data:
   postgres_support_data:

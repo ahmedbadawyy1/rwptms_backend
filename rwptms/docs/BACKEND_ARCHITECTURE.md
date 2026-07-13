@@ -174,7 +174,8 @@ rwptms/
 │   ├── notif-svc/           # In-app notifications, email hooks
 │   ├── comm-svc/            # Channels, messages, voice rooms
 │   ├── notion-svc/          # Wiki pages, blocks, shares
-│   ├── meeting-svc/         # Scheduled meetings, LiveKit tokens
+│   ├── meeting-svc/         # Scheduled meetings, LiveKit tokens, chat/attachments
+│   ├── collab-svc/          # Whiteboard + live-doc WebSocket sync
 │   ├── billing-svc/         # Plans, Stripe, entitlements, quotas
 │   ├── platform-svc/        # Operator auth, tenant provision, audit
 │   ├── support-svc/         # Support tickets and messages
@@ -209,12 +210,13 @@ rwptms/
 | 11 | **notif-svc** | `rwptms_notif` | 5441 | Notification inbox, read state, delivery |
 | 12 | **comm-svc** | `rwptms_comm` | 5443 | Slack-like channels, messages, reactions, voice |
 | 13 | **notion-svc** | `rwptms_notion` | 5444 | Block editor pages, folders, collaborators |
-| 14 | **meeting-svc** | `rwptms_meeting` | 5445 | Meetings, invites, LiveKit room tokens, guest join |
-| 15 | **billing-svc** | `rwptms_billing` | 5455 | Plans, subscriptions, Stripe, coupons, quotas, invoices |
-| 16 | **platform-svc** | `rwptms_platform` | 5456 | Platform operators, tenant provisioning, platform audit |
-| 17 | **support-svc** | `rwptms_support` | 5457 | Support tickets, threaded messages, operator assignment |
-| 18 | **compliance-svc** | `rwptms_compliance` | 5458 | GDPR export jobs, delete saga, platform approval workflow |
-| 19 | **ws-gateway** | — | 3011/3013 | Socket.IO — realtime events to connected clients |
+| 14 | **meeting-svc** | `rwptms_meeting` | 5445 | Meetings, invites, LiveKit room tokens, guest join, chat/attachments |
+| 15 | **collab-svc** | `rwptms_collab` | 5446 | Whiteboard + live-doc collaborative sessions (WS :3025) |
+| 16 | **billing-svc** | `rwptms_billing` | 5455 | Plans, subscriptions, Stripe, coupons, quotas, invoices |
+| 17 | **platform-svc** | `rwptms_platform` | 5456 | Platform operators, tenant provisioning, platform audit |
+| 18 | **support-svc** | `rwptms_support` | 5457 | Support tickets, threaded messages, operator assignment |
+| 19 | **compliance-svc** | `rwptms_compliance` | 5458 | GDPR export jobs, delete saga, platform approval workflow |
+| 20 | **ws-gateway** | — | 3011/3013 | Socket.IO — realtime events to connected clients |
 
 > **Note:** `support-svc` and `compliance-svc` are included in both local and production Docker compose files.
 
@@ -330,7 +332,7 @@ Plans include features identified by stable keys, e.g.:
 - `hr.attendance`, `hr.leave`, `hr.shifts`
 - `monitor.agent`, `monitor.screenshots`
 - `reports.productivity`, `reports.exports`
-- `collab.voice`, `collab.meetings`, `workspace.notion`
+- `collab.voice`, `collab.meetings`, `collab.meetings.chat|recording|attachments|whiteboard|livedoc|reactions`, `workspace.notion`
 - `security.mfa`, `security.sso`, `security.audit`
 - `integrations.webhooks`
 

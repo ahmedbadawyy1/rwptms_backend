@@ -1,0 +1,73 @@
+import {
+  buildCorsBaseHostPattern,
+  createCorsOriginDelegate,
+} from './cors';
+
+describe('buildCorsBaseHostPattern', () => {
+  const pattern = buildCorsBaseHostPattern('staging.taskio.digital');
+
+  it('allows apex and single-label subdomains', () => {
+    expect(pattern.test('https://staging.taskio.digital')).toBe(true);
+    expect(pattern.test('https://admin.staging.taskio.digital')).toBe(true);
+    expect(pattern.test('https://egypt-portal.staging.taskio.digital')).toBe(
+      true,
+    );
+  });
+
+  it('rejects nested labels, http, and other hosts', () => {
+    expect(pattern.test('https://a.b.staging.taskio.digital')).toBe(false);
+    expect(pattern.test('http://admin.staging.taskio.digital')).toBe(false);
+    expect(pattern.test('https://evil.com')).toBe(false);
+    expect(pattern.test('https://staging.taskio.digital.evil.com')).toBe(
+      false,
+    );
+  });
+});
+
+describe('createCorsOriginDelegate', () => {
+  function check(
+    origin: string | undefined,
+    options?: Parameters<typeof createCorsOriginDelegate>[0],
+  ): Promise<{ err: Error | null; allow?: boolean }> {
+    const delegate = createCorsOriginDelegate(options);
+    if (delegate === true) {
+      return Promise.resolve({ err: null, allow: true });
+    }
+    return new Promise((resolve) => {
+      delegate(origin, (err, allow) => resolve({ err, allow }));
+    });
+  }
+
+  it('allows missing origin and localhost in development', async () => {
+    await expect(
+      check(undefined, { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('http://localhost:5173', { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('allows staging zone origins', async () => {
+    await expect(
+      check('https://portal.staging.taskio.digital', {
+        isProduction: true,
+        baseHost: 'staging.taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('rejects disallowed origins', async () => {
+    const result = await check('https://evil.com', {
+      isProduction: true,
+      baseHost: 'staging.taskio.digital',
+    });
+    expect(result.allow).toBe(false);
+    expect(result.err?.message).toBe('Not allowed by CORS');
+  });
+
+  it('requires a base host in production', () => {
+    expect(() =>
+      createCorsOriginDelegate({ isProduction: true, baseHost: '' }),
+    ).toThrow(/CORS_BASE_HOST or ROOT_DOMAIN/);
+  });
+});

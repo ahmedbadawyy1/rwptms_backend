@@ -20,3 +20,37 @@ export interface MeetingSettings {
 
 export const DEFAULT_MAX_PARTICIPANTS = 50;
 export const JOIN_WINDOW_MINUTES_BEFORE = 15;
+export const MEETING_SESSION_GRACE_MINUTES = 10;
+export const MEETING_CHAT_HISTORY_LIMIT = 200;
+export const MEETING_CHAT_AUDIT_RETENTION_HOURS = 72;
+export const MEETING_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+export const MEETING_ATTACHMENT_RETENTION_DAYS = 30;
+export const MEETING_WHITEBOARD_RETENTION_DAYS = 90;
+export const MEETING_ATTACHMENT_MIME_ALLOWLIST = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip',
+  'image/png',
+  'image/jpeg',
+  'text/plain',
+  'text/markdown',
+] as const;
+
+export const CHAT_MESSAGE_TYPES = ['text', 'system', 'attachment'] as const;
+export type ChatMessageType = (typeof CHAT_MESSAGE_TYPES)[number];
+
+export const SCAN_STATUSES = ['pending', 'clean', 'flagged'] as const;
+export type ScanStatus = (typeof SCAN_STATUSES)[number];
+
+export const RECORDING_EVENT_TYPES = ['recording_started', 'recording_stopped'] as const;
+export type RecordingEventType = (typeof RECORDING_EVENT_TYPES)[number];
+
+export const ENGAGEMENT_EVENT_TYPES = ['reaction', 'hand_raised', 'hand_lowered'] as const;
+export type EngagementEventType = (typeof ENGAGEMENT_EVENT_TYPES)[number];
+
+export const EXPORT_FORMATS = ['md', 'txt', 'docx', 'pdf'] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
+export const EXPORT_DELIVERIES = ['download', 'email'] as const;
+export type ExportDelivery = (typeof EXPORT_DELIVERIES)[number];

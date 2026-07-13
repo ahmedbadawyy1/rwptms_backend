@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
-type ConfigLike = Pick<ConfigService, 'get'> | undefined;
+export type ConfigLike = Pick<ConfigService, 'get'> | undefined;
 
 function normalize(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -57,14 +57,6 @@ export function parseCsvList(raw: string | undefined): string[] {
 
 export function getConfigCsv(config: ConfigLike, key: string): string[] {
   return parseCsvList(getConfigValue(config, key));
-}
-
-/**
- * When the allowlist is exactly `*` (one CSV entry), callers should use CORS `origin: true`
- * so the response reflects the request `Origin` — required when `credentials: true` (wildcard `*` is invalid).
- */
-export function isPermissiveCorsList(origins: string[]): boolean {
-  return origins.length === 1 && origins[0] === '*';
 }
 
 export function getPublicAppUrl(config: ConfigLike): string | undefined {

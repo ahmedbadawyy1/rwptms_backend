@@ -19,6 +19,12 @@ export enum FeatureKey {
   // Collaboration
   COLLAB_VOICE = 'collab.voice',
   COLLAB_MEETINGS = 'collab.meetings',
+  COLLAB_MEETINGS_CHAT = 'collab.meetings.chat',
+  COLLAB_MEETINGS_RECORDING = 'collab.meetings.recording',
+  COLLAB_MEETINGS_ATTACHMENTS = 'collab.meetings.attachments',
+  COLLAB_MEETINGS_WHITEBOARD = 'collab.meetings.whiteboard',
+  COLLAB_MEETINGS_LIVEDOC = 'collab.meetings.livedoc',
+  COLLAB_MEETINGS_REACTIONS = 'collab.meetings.reactions',
   WORKSPACE_NOTION = 'workspace.notion',
   // Security
   SECURITY_MFA = 'security.mfa',

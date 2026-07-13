@@ -152,6 +152,15 @@
         "tsConfigPath": "apps/meeting-svc/tsconfig.app.json"
       }
     },
+    "collab-svc": {
+      "type": "application",
+      "root": "apps/collab-svc",
+      "entryFile": "main",
+      "sourceRoot": "apps/collab-svc/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/collab-svc/tsconfig.app.json"
+      }
+    },
     "billing-svc": {
       "type": "application",
       "root": "apps/billing-svc",

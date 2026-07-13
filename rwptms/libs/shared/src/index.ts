@@ -14,6 +14,7 @@ export { PlatformRolesGuard } from './guards/platform-roles.guard';
 export * from './filters';
 export * from './interceptors';
 export * from './config/env';
+export * from './config/cors';
 export * from './config/s3';
 export * from './project/project-capabilities';
 export * from './project/workflow-config';

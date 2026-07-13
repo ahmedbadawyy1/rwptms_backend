@@ -271,7 +271,25 @@ export class StripeService {
     }
   }
 
-  async listInvoices(orgId: string, limit = 24) {
+  async listInvoices(
+    orgId: string,
+    limit = 24,
+  ): Promise<{
+    items: Array<{
+      id: string;
+      number: string | null;
+      status: string | null;
+      amountDue: number;
+      amountPaid: number;
+      currency: string;
+      created: Date | null;
+      periodStart: Date | null;
+      periodEnd: Date | null;
+      pdfUrl: string | null;
+      hostedUrl: string | null;
+    }>;
+    total: number;
+  }> {
     const sub = await this.subscriptionRepo.findOne({ where: { orgId } });
     if (!sub?.stripeCustomerId) {
       return { items: [], total: 0 };
@@ -284,15 +302,15 @@ export class StripeService {
       items: invoices.data.map((inv) => ({
         id: inv.id,
         number: inv.number,
-        status: inv.status,
+        status: inv.status ?? null,
         amountDue: inv.amount_due,
         amountPaid: inv.amount_paid,
         currency: inv.currency,
         created: inv.created ? new Date(inv.created * 1000) : null,
         periodStart: inv.period_start ? new Date(inv.period_start * 1000) : null,
         periodEnd: inv.period_end ? new Date(inv.period_end * 1000) : null,
-        pdfUrl: inv.invoice_pdf,
-        hostedUrl: inv.hosted_invoice_url,
+        pdfUrl: inv.invoice_pdf ?? null,
+        hostedUrl: inv.hosted_invoice_url ?? null,
       })),
       total: invoices.data.length,
     };
