@@ -12,7 +12,7 @@ set -euo pipefail
 ALL_SERVICES="gateway ws-gateway auth-svc user-svc project-svc task-svc \
   time-svc agent-svc screenshot-svc report-svc notif-svc billing-svc \
   admin-svc comm-svc notion-svc meeting-svc platform-svc support-svc \
-  compliance-svc"
+  compliance-svc collab-svc"
 
 # ── Manual trigger: use the provided list ─────────────────────────────────────
 if [ "${EVENT_NAME:-}" = "workflow_dispatch" ] && [ -n "${INPUT_SERVICES:-}" ]; then
