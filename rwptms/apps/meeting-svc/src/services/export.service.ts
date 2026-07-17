@@ -2,12 +2,13 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { Meeting, MeetingParticipant } from '../entities';
+import { Meeting, MeetingAttachment, MeetingParticipant } from '../entities';
 import type { ExportDelivery, ExportFormat } from '../constants/meeting.enums';
 import { ChatService } from './chat.service';
 import { MeetingSessionService } from './meeting-session.service';
+import { MeetingPdfExportService } from './meeting-pdf-export.service';
 
 @Injectable()
 export class ExportService {
@@ -18,8 +19,11 @@ export class ExportService {
     private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
+    @InjectRepository(MeetingAttachment)
+    private readonly attachmentRepo: Repository<MeetingAttachment>,
     private readonly chatService: ChatService,
     private readonly sessionService: MeetingSessionService,
+    private readonly pdfExport: MeetingPdfExportService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('COLLAB_SERVICE') private readonly collabClient: ClientProxy,
   ) {}
@@ -66,6 +70,104 @@ export class ExportService {
     }
   }
 
+  private normalizeFormat(format?: ExportFormat | 'md' | 'txt' | 'pdf' | 'docx'): ExportFormat {
+    if (format === 'txt' || format === 'md' || format === 'docx' || format === 'pdf') {
+      return format;
+    }
+    return 'pdf';
+  }
+
+  private async buildChatPdf(meeting: Meeting): Promise<{
+    fileName: string;
+    mimeType: string;
+    contentBase64: string;
+  }> {
+    const structured = await this.chatService.exportStructured(meeting.id);
+    const attachmentIds = structured.messages
+      .map((m) => m.attachmentId)
+      .filter((id): id is string => Boolean(id));
+    const attachments = attachmentIds.length
+      ? await this.attachmentRepo.find({ where: { id: In(attachmentIds) } })
+      : [];
+    const byId = new Map(attachments.map((a) => [a.id, a]));
+
+    const pdf = await this.pdfExport.render({
+      title: 'Meeting Chat Export',
+      subtitle: 'Conversation transcript',
+      meetingTitle: meeting.title,
+      kind: 'chat',
+      chatMessages: structured.messages.map((m) => {
+        const attachment = m.attachmentId ? byId.get(m.attachmentId) : null;
+        return {
+          senderLabel: m.senderLabel,
+          sentAt: m.sentAt,
+          body: m.body,
+          messageType: m.messageType,
+          attachmentFileName: attachment?.fileName ?? null,
+          attachmentMimeType: attachment?.mimeType ?? null,
+        };
+      }),
+    });
+
+    return {
+      fileName: `meeting-${meeting.id}-chat.pdf`,
+      mimeType: 'application/pdf',
+      contentBase64: pdf.toString('base64'),
+    };
+  }
+
+  private async buildLiveDocPdf(
+    meeting: Meeting,
+    rawMarkdown: string,
+  ): Promise<{
+    fileName: string;
+    mimeType: string;
+    contentBase64: string;
+  }> {
+    const pdf = await this.pdfExport.render({
+      title: 'Meeting Live Notes',
+      subtitle: 'Collaborative notes export',
+      meetingTitle: meeting.title,
+      kind: 'live_doc',
+      liveDocMarkdown: this.renderMarkdownDoc(meeting.title, rawMarkdown),
+    });
+    return {
+      fileName: `meeting-${meeting.id}-notes.pdf`,
+      mimeType: 'application/pdf',
+      contentBase64: pdf.toString('base64'),
+    };
+  }
+
+  private async buildTextExport(
+    format: 'md' | 'txt',
+    title: string,
+    meetingId: string,
+    raw: string,
+    kind: 'notes' | 'chat',
+  ): Promise<{
+    fileName: string;
+    mimeType: string;
+    contentBase64: string;
+  }> {
+    if (kind === 'chat') {
+      const exported = await this.chatService.exportText(meetingId, format);
+      return {
+        fileName: exported.fileName,
+        mimeType: exported.mimeType,
+        contentBase64: Buffer.from(exported.content, 'utf8').toString('base64'),
+      };
+    }
+    const content = this.renderMarkdownDoc(title, raw);
+    const payloadContent =
+      format === 'txt' ? content.replace(/^# /gm, '').replace(/\*\*/g, '') : content;
+    return {
+      fileName: `meeting-${meetingId}-notes.${format}`,
+      mimeType:
+        format === 'txt' ? 'text/plain' : 'text/markdown; charset=utf-8',
+      contentBase64: Buffer.from(payloadContent, 'utf8').toString('base64'),
+    };
+  }
+
   async exportLiveDoc(input: {
     meetingId: string;
     orgId: string;
@@ -94,27 +196,30 @@ export class ExportService {
       }
     }
 
-    const format: ExportFormat = input.format ?? 'md';
+    const format = this.normalizeFormat(input.format);
     const delivery: ExportDelivery = input.delivery ?? 'download';
     const raw = await this.fetchLiveDocMarkdown(
       meeting.id,
       meeting.organizationId,
     );
-    const content = this.renderMarkdownDoc(meeting.title, raw);
 
-    // v1: md/txt only; docx/pdf fall back to markdown with appropriate extension hint
-    const fileName = `meeting-${meeting.id}-notes.${format === 'txt' ? 'txt' : 'md'}`;
-    const mimeType =
-      format === 'txt' ? 'text/plain' : 'text/markdown; charset=utf-8';
-    const payloadContent =
-      format === 'txt' ? content.replace(/^# /gm, '').replace(/\*\*/g, '') : content;
+    const file =
+      format === 'pdf'
+        ? await this.buildLiveDocPdf(meeting, raw)
+        : await this.buildTextExport(
+            format === 'txt' ? 'txt' : 'md',
+            meeting.title,
+            meeting.id,
+            raw,
+            'notes',
+          );
 
     if (delivery === 'download') {
       return {
         delivery: 'download',
-        fileName,
-        mimeType,
-        contentBase64: Buffer.from(payloadContent, 'utf8').toString('base64'),
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        contentBase64: file.contentBase64,
       };
     }
 
@@ -154,9 +259,9 @@ export class ExportService {
       title: meeting.title,
       hostUserId: input.userId,
       recipients: all,
-      fileName,
-      mimeType,
-      contentBase64: Buffer.from(payloadContent, 'utf8').toString('base64'),
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      contentBase64: file.contentBase64,
       exportedAt: new Date().toISOString(),
     });
 
@@ -164,7 +269,7 @@ export class ExportService {
       delivery: 'email',
       recipientCount: all.length,
       recipients: all,
-      fileName,
+      fileName: file.fileName,
     };
   }
 
@@ -172,7 +277,7 @@ export class ExportService {
     meetingId: string;
     orgId: string;
     userId: string;
-    format?: 'md' | 'txt';
+    format?: ExportFormat | 'md' | 'txt' | 'pdf';
     delivery?: ExportDelivery;
     recipients?: string[];
     extraRecipients?: string[];
@@ -185,16 +290,26 @@ export class ExportService {
     }
     this.assertHostOrParticipant(meeting, input.userId);
 
-    const format = input.format ?? 'md';
+    const format = this.normalizeFormat(input.format);
     const delivery: ExportDelivery = input.delivery ?? 'download';
-    const exported = await this.chatService.exportText(meeting.id, format);
+
+    const file =
+      format === 'pdf'
+        ? await this.buildChatPdf(meeting)
+        : await this.buildTextExport(
+            format === 'txt' ? 'txt' : 'md',
+            meeting.title,
+            meeting.id,
+            '',
+            'chat',
+          );
 
     if (delivery === 'download') {
       return {
         delivery: 'download',
-        fileName: exported.fileName,
-        mimeType: exported.mimeType,
-        contentBase64: Buffer.from(exported.content, 'utf8').toString('base64'),
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        contentBase64: file.contentBase64,
       };
     }
 
@@ -220,9 +335,9 @@ export class ExportService {
       title: `${meeting.title} — Chat`,
       hostUserId: input.userId,
       recipients: all,
-      fileName: exported.fileName,
-      mimeType: exported.mimeType,
-      contentBase64: Buffer.from(exported.content, 'utf8').toString('base64'),
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      contentBase64: file.contentBase64,
       exportedAt: new Date().toISOString(),
     });
 
@@ -230,7 +345,7 @@ export class ExportService {
       delivery: 'email',
       recipientCount: all.length,
       recipients: all,
-      fileName: exported.fileName,
+      fileName: file.fileName,
     };
   }
 
@@ -280,12 +395,12 @@ export class ExportService {
       meeting.id,
       meeting.organizationId,
     );
-    const content = this.renderMarkdownDoc(meeting.title, raw);
+    const file = await this.buildLiveDocPdf(meeting, raw);
     return {
       delivery: 'download',
-      fileName: `meeting-${meeting.id}-notes.md`,
-      mimeType: 'text/markdown; charset=utf-8',
-      contentBase64: Buffer.from(content, 'utf8').toString('base64'),
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      contentBase64: file.contentBase64,
     };
   }
 }

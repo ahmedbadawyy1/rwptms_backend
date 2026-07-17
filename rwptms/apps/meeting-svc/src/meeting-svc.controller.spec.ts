@@ -8,11 +8,16 @@ import { EngagementService } from './services/engagement.service';
 import { AttachmentService } from './services/attachment.service';
 import { ExportService } from './services/export.service';
 import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
+import { LiveDocPermissionService } from './services/live-doc-permission.service';
+import { MeetingRecordingService } from './services/meeting-recording.service';
+import { MeetingModerationService } from './services/meeting-moderation.service';
 import {
   Meeting,
   MeetingParticipant,
   MeetingAttachment,
   MeetingChatAudit,
+  MeetingModerationEvent,
+  MeetingRecording,
   MeetingRecordingEvent,
   MeetingEngagementEvent,
 } from './entities';
@@ -50,12 +55,17 @@ describe('MeetingSvcController', () => {
         { provide: AttachmentService, useValue: {} },
         { provide: ExportService, useValue: {} },
         { provide: WhiteboardBridgeService, useValue: {} },
+        { provide: LiveDocPermissionService, useValue: {} },
+        { provide: MeetingRecordingService, useValue: {} },
+        { provide: MeetingModerationService, useValue: {} },
         { provide: getRepositoryToken(Meeting), useValue: {} },
         { provide: getRepositoryToken(MeetingParticipant), useValue: {} },
         { provide: getRepositoryToken(MeetingAttachment), useValue: {} },
         { provide: getRepositoryToken(MeetingChatAudit), useValue: {} },
         { provide: getRepositoryToken(MeetingRecordingEvent), useValue: {} },
+        { provide: getRepositoryToken(MeetingRecording), useValue: {} },
         { provide: getRepositoryToken(MeetingEngagementEvent), useValue: {} },
+        { provide: getRepositoryToken(MeetingModerationEvent), useValue: {} },
       ],
     }).compile();
 

@@ -438,6 +438,7 @@ services:
           echo "  api_key: $${LIVEKIT_API_KEY}"
           echo "  urls:"
           echo "    - http://comm-svc:${COMM_HTTP_PORT:-3012}/livekit/webhook"
+          echo "    - http://meeting-svc:${MEETING_HTTP_PORT:-3014}/livekit/webhook"
         } > /tmp/livekit.yaml
         exec /livekit-server --config /tmp/livekit.yaml
     depends_on:
@@ -460,6 +461,30 @@ services:
       - '5349:5349/tcp'
       - '5349:5349/udp'
       - '3478:3478/udp'
+    networks:
+      - rwptms_network
+
+  livekit-egress:
+    image: ${LIVEKIT_EGRESS_IMAGE:-livekit/egress:v1.8.4}
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        cat <<EOF >/tmp/egress.yaml
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
+        redis:
+          address: redis:6379
+        EOF
+        exec egress --config /tmp/egress.yaml
+    depends_on:
+      livekit:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
     networks:
       - rwptms_network
 

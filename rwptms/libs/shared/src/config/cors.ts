@@ -35,14 +35,15 @@ export function resolveCorsBaseHost(config?: ConfigLike): string | undefined {
   );
 }
 
+/** Apex localhost, tenant subdomains (str.localhost), and 127.0.0.1. */
 const LOCAL_ORIGIN =
-  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+  /^https?:\/\/(([a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 /**
  * Dynamic CORS origin checker for HTTP (Nest enableCors) and Socket.IO gateways.
  *
  * - No Origin → allow (same-origin / non-browser)
- * - Non-production → allow localhost / 127.0.0.1
+ * - Non-production → allow localhost / *.localhost / 127.0.0.1
  * - Otherwise → https://{baseHost} or https://{slug}.{baseHost}
  *
  * Staging can set CORS_BASE_HOST=staging.taskio.digital.

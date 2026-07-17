@@ -25,6 +25,43 @@ export interface LivekitTokenOptions {
   canPublish?: boolean;
   canSubscribe?: boolean;
   canPublishData?: boolean;
+  /** Track sources as protocol enum numbers or JWT string names (camera, microphone, …). */
+  canPublishSources?: Array<string | number>;
+}
+
+function normalizeCanPublishSources(
+  sources: Array<string | number>,
+): number[] {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { TrackSource } = require('livekit-server-sdk') as {
+    TrackSource: {
+      CAMERA: number;
+      MICROPHONE: number;
+      SCREEN_SHARE: number;
+      SCREEN_SHARE_AUDIO: number;
+    };
+  };
+  const byName: Record<string, number> = {
+    camera: TrackSource.CAMERA,
+    microphone: TrackSource.MICROPHONE,
+    screen_share: TrackSource.SCREEN_SHARE,
+    screen_share_audio: TrackSource.SCREEN_SHARE_AUDIO,
+    CAMERA: TrackSource.CAMERA,
+    MICROPHONE: TrackSource.MICROPHONE,
+    SCREEN_SHARE: TrackSource.SCREEN_SHARE,
+    SCREEN_SHARE_AUDIO: TrackSource.SCREEN_SHARE_AUDIO,
+  };
+  return sources.map((source) => {
+    if (typeof source === 'number' && Number.isFinite(source)) {
+      return source;
+    }
+    const key = String(source);
+    const mapped = byName[key] ?? byName[key.toLowerCase()];
+    if (mapped == null) {
+      throw new Error(`Unsupported LiveKit track source: ${key}`);
+    }
+    return mapped;
+  });
 }
 
 export async function generateLivekitToken(
@@ -48,12 +85,17 @@ export async function generateLivekitToken(
     name: options.name,
   });
 
+  const canPublishSources = options.canPublishSources?.length
+    ? normalizeCanPublishSources(options.canPublishSources)
+    : undefined;
+
   at.addGrant({
     room: options.roomName,
     roomJoin: true,
     canPublish: options.canPublish ?? true,
     canSubscribe: options.canSubscribe ?? true,
     canPublishData: options.canPublishData ?? true,
+    ...(canPublishSources ? { canPublishSources } : {}),
   });
 
   return at.toJwt();
@@ -155,4 +197,121 @@ export function pickLivekitConfigFromEnv(env: {
   const httpUrl =
     env.LIVEKIT_HTTP_URL?.trim() || httpOriginFromWsUrl(wsUrl);
   return { apiKey, apiSecret, wsUrl, httpUrl };
+}
+
+function createRoomClient(config: LivekitConfig) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { RoomServiceClient } = require('livekit-server-sdk') as {
+    RoomServiceClient: new (
+      host: string,
+      key: string,
+      secret: string,
+    ) => {
+      listParticipants: (room: string) => Promise<unknown[]>;
+      mutePublishedTrack: (
+        room: string,
+        identity: string,
+        trackSid: string,
+        muted: boolean,
+      ) => Promise<unknown>;
+      updateParticipant: (
+        room: string,
+        identity: string,
+        options: {
+          metadata?: string;
+          name?: string;
+          permission?: Record<string, unknown>;
+        },
+      ) => Promise<unknown>;
+      sendData: (
+        room: string,
+        data: Uint8Array,
+        kind: number,
+        options: {
+          destinationIdentities?: string[];
+          topic?: string;
+        },
+      ) => Promise<void>;
+    };
+  };
+  return new RoomServiceClient(
+    config.httpUrl,
+    config.apiKey,
+    config.apiSecret,
+  );
+}
+
+export async function listLivekitParticipants(
+  config: LivekitConfig,
+  roomName: string,
+): Promise<Array<Record<string, unknown>>> {
+  const client = createRoomClient(config);
+  return (await client.listParticipants(roomName)) as Array<
+    Record<string, unknown>
+  >;
+}
+
+export async function muteLivekitPublishedTrack(
+  config: LivekitConfig,
+  roomName: string,
+  identity: string,
+  trackSid: string,
+  muted: boolean,
+): Promise<void> {
+  const client = createRoomClient(config);
+  await client.mutePublishedTrack(roomName, identity, trackSid, muted);
+}
+
+export async function updateLivekitParticipantPermissions(
+  config: LivekitConfig,
+  roomName: string,
+  identity: string,
+  allowMicrophone: boolean,
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { TrackSource } = require('livekit-server-sdk') as {
+    TrackSource: {
+      CAMERA: number;
+      MICROPHONE: number;
+      SCREEN_SHARE: number;
+      SCREEN_SHARE_AUDIO: number;
+    };
+  };
+  const canPublishSources = allowMicrophone
+    ? [
+        TrackSource.CAMERA,
+        TrackSource.MICROPHONE,
+        TrackSource.SCREEN_SHARE,
+        TrackSource.SCREEN_SHARE_AUDIO,
+      ]
+    : [
+        TrackSource.CAMERA,
+        TrackSource.SCREEN_SHARE,
+        TrackSource.SCREEN_SHARE_AUDIO,
+      ];
+
+  const client = createRoomClient(config);
+  await client.updateParticipant(roomName, identity, {
+    permission: {
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+      canPublishSources,
+    },
+  });
+}
+
+export async function sendLivekitRoomData(
+  config: LivekitConfig,
+  roomName: string,
+  payload: Record<string, unknown>,
+  topic = 'meeting.control',
+  destinationIdentities?: string[],
+): Promise<void> {
+  const client = createRoomClient(config);
+  const data = new TextEncoder().encode(JSON.stringify(payload));
+  await client.sendData(roomName, data, 1, {
+    topic,
+    destinationIdentities,
+  });
 }

@@ -11,9 +11,13 @@ rtc:
   # (e.g. 92.x.x.x) which is not reachable from your LAN clients and breaks ICE (pc connection fails).
   # Keep this false for local dev and explicitly set `node_ip` when you need LAN access.
   use_external_ip: false
-  # For local dev where the browser connects to LiveKit via localhost, advertise localhost for ICE.
-  # For LAN testing, change this to your machine LAN IP (e.g. 192.168.0.101).
+  # For local browser-only testing without egress, 127.0.0.1 is fine.
+  # For cloud meeting recording with livekit-egress on Docker Desktop, docker-compose
+  # generates config with LIVEKIT_NODE_IP=<LAN IP> instead of this file.
   node_ip: 127.0.0.1
+# Required for LiveKit Egress workers to register and receive room-composite jobs.
+redis:
+  address: redis:6379
 keys:
   devkey: devkey_secret_change_me
 webhook:

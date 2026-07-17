@@ -5,7 +5,8 @@ Base URL: **`/v1`**. Authenticated routes require **`Authorization: Bearer <acce
 | Doc | Purpose |
 |-----|---------|
 | [30-meetings.md](./30-meetings.md) | HTTP API reference |
-| [36-meeting-collab-features.md](./36-meeting-collab-features.md) | Chat, recording audit, attachments, whiteboard, live doc |
+| [36-meeting-collab-features.md](./36-meeting-collab-features.md) | Chat, recording audit, attachments, whiteboard, live doc (API) |
+| [meeting-room-collab-ui.md](../frontend/apps/meeting-svc/meeting-room-collab-ui.md) | **Frontend handoff** — room UI, entitlements, Socket.IO, QA |
 | [26-communication-frontend-integration.md](./26-communication-frontend-integration.md) | LiveKit / Socket.IO patterns (shared with comm voice) |
 | Swagger | `GET /api/docs` → tags **Meetings**, **Meetings — Public**, **Meetings — Collaboration** |
 

@@ -12,6 +12,7 @@ import type { Request } from 'express';
 import { Meeting, MeetingParticipant } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { MeetingSessionService } from './services/meeting-session.service';
+import { MeetingRecordingService } from './services/meeting-recording.service';
 
 @Controller()
 export class MeetingHttpController {
@@ -21,6 +22,7 @@ export class MeetingHttpController {
     private readonly config: ConfigService,
     private readonly meetingService: MeetingService,
     private readonly sessionService: MeetingSessionService,
+    private readonly meetingRecordingService: MeetingRecordingService,
     @InjectRepository(Meeting)
     private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
@@ -43,6 +45,26 @@ export class MeetingHttpController {
       event: string;
       room?: { name: string };
       participant?: { identity: string };
+      egressInfo?: {
+        egressId?: string;
+        egress_id?: string;
+        status?: string | number;
+        error?: string;
+        roomName?: string;
+        room_name?: string;
+        fileResults?: Array<{
+          filename?: string;
+          filepath?: string;
+          size?: number | string;
+          duration?: number;
+        }>;
+        file_results?: Array<{
+          filename?: string;
+          filepath?: string;
+          size?: number | string;
+          duration?: number;
+        }>;
+      };
     };
 
     try {
@@ -61,10 +83,50 @@ export class MeetingHttpController {
       event = await receiver.receive(raw, authorization ?? '');
     } catch {
       event = (req.body ?? {}) as typeof event;
-      if (!event?.room?.name) return { ok: true };
     }
 
-    const roomName = event.room?.name;
+    const isEgressEvent = [
+      'egress_started',
+      'egress_updated',
+      'egress_ended',
+    ].includes(event.event);
+
+    // Egress webhooks often omit room.name — handle them before the room gate.
+    if (isEgressEvent) {
+      const info = event.egressInfo;
+      const file =
+        info?.fileResults?.[0] ??
+        info?.file_results?.[0] ??
+        null;
+      const egressId = info?.egressId ?? info?.egress_id;
+      if (egressId) {
+        const statusRaw = info?.status;
+        const status =
+          typeof statusRaw === 'number'
+            ? this.mapNumericEgressStatus(statusRaw)
+            : statusRaw != null
+              ? String(statusRaw)
+              : event.event;
+        await this.meetingRecordingService.applyWebhookUpdate({
+          egressId,
+          status,
+          fileInfo: file
+            ? {
+                filepath: file.filepath ?? file.filename ?? null,
+                size: file.size ?? null,
+                duration: file.duration ?? null,
+              }
+            : undefined,
+          error: info?.error ?? null,
+        });
+      }
+      return { ok: true };
+    }
+
+    const roomName =
+      event.room?.name ??
+      event.egressInfo?.roomName ??
+      event.egressInfo?.room_name;
     if (!roomName?.startsWith('rwptms-meeting-')) {
       return { ok: true };
     }
@@ -128,5 +190,27 @@ export class MeetingHttpController {
     }
 
     return { ok: true };
+  }
+
+  /** LiveKit may send protobuf numeric egress statuses in some SDK versions. */
+  private mapNumericEgressStatus(status: number): string {
+    switch (status) {
+      case 0:
+        return 'EGRESS_STARTING';
+      case 1:
+        return 'EGRESS_ACTIVE';
+      case 2:
+        return 'EGRESS_ENDING';
+      case 3:
+        return 'EGRESS_COMPLETE';
+      case 4:
+        return 'EGRESS_FAILED';
+      case 5:
+        return 'EGRESS_ABORTED';
+      case 6:
+        return 'EGRESS_LIMIT_REACHED';
+      default:
+        return String(status);
+    }
   }
 }

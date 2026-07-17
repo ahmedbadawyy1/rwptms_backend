@@ -25,6 +25,7 @@ import {
 } from '../constants/meeting.enums';
 import { MeetingSessionService } from './meeting-session.service';
 import { AttachmentService } from './attachment.service';
+import { MeetingRecordingService } from './meeting-recording.service';
 
 export interface CreateMeetingInput {
   title: string;
@@ -79,6 +80,7 @@ export class MeetingService {
     @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
     private readonly sessionService: MeetingSessionService,
     private readonly attachmentService: AttachmentService,
+    private readonly meetingRecordingService: MeetingRecordingService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -735,6 +737,7 @@ export class MeetingService {
     meeting: Meeting,
     identity: string,
     displayName: string,
+    canPublishSources?: string[],
   ): Promise<{ livekitToken: string; livekitWsUrl: string }> {
     const active = await this.countInMeeting(meeting.id);
     if (active >= this.maxParticipants(meeting)) {
@@ -759,6 +762,7 @@ export class MeetingService {
       roomName: meeting.livekitRoom,
       identity,
       name: displayName,
+      ...(canPublishSources ? { canPublishSources } : {}),
     });
 
     return { livekitToken: token, livekitWsUrl: this.livekit.wsUrl };
@@ -805,10 +809,14 @@ export class MeetingService {
       await this.participantRepo.save(participant);
     }
 
+    const moderation = await this.sessionService.getModerationState(meeting.id);
     const lk = await this.issueLivekitJoin(
       meeting,
       userId,
       profile.displayName,
+      moderation.allowParticipantsToUnmute
+        ? undefined
+        : ['camera', 'screen_share', 'screen_share_audio'],
     );
     await this.sessionService.addParticipant(
       meeting.id,
@@ -825,6 +833,8 @@ export class MeetingService {
       ...lk,
       meeting: this.serializeMeeting(meeting),
       participantId: participant.id,
+      recording: (await this.sessionService.get(meeting.id))?.recording ?? null,
+      moderation,
     };
   }
 
@@ -870,6 +880,11 @@ export class MeetingService {
     meeting: Meeting,
     actorUserId: string,
   ): Promise<{ success: boolean }> {
+    await this.meetingRecordingService.stopActiveForMeeting(
+      meeting.id,
+      meeting.organizationId,
+      actorUserId,
+    );
     meeting.status = 'ended';
     meeting.endedAt = new Date();
     await this.meetingRepo.save(meeting);
@@ -980,10 +995,14 @@ export class MeetingService {
       await this.participantRepo.save(participant);
     }
 
+    const moderation = await this.sessionService.getModerationState(meeting.id);
     const lk = await this.issueLivekitJoin(
       meeting,
       `guest-${participant.id}`,
       displayName,
+      moderation.allowParticipantsToUnmute
+        ? undefined
+        : ['camera', 'screen_share', 'screen_share_audio'],
     );
     await this.sessionService.addParticipant(
       meeting.id,
@@ -1001,6 +1020,8 @@ export class MeetingService {
       meetingId: meeting.id,
       participantId: participant.id,
       organizationId: meeting.organizationId,
+      recording: (await this.sessionService.get(meeting.id))?.recording ?? null,
+      moderation,
     };
   }
 

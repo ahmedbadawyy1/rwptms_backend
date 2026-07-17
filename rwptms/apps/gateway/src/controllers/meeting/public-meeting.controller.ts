@@ -35,6 +35,7 @@ import {
 import {
   GuestAttachmentPresignDto,
   GuestChatDto,
+  LiveDocWriteRequestDto,
 } from './dto/meeting-features.dto';
 
 @ApiTags('Meetings — Public')
@@ -191,6 +192,24 @@ export class PublicMeetingController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get(':joinToken/attachments')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Guest list meeting attachments' })
+  async guestAttachmentList(
+    @Param('joinToken') joinToken: string,
+    @Query('participantId') participantId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    await this.assertOrgFeature(joinToken, FeatureKey.COLLAB_MEETINGS_ATTACHMENTS);
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.ATTACHMENT_LIST, {
+        joinToken,
+        participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get(':joinToken/attachments/:attachmentId')
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   @ApiOperation({ summary: 'Guest download attachment' })
@@ -230,6 +249,43 @@ export class PublicMeetingController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get(':joinToken/whiteboard/permissions')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Guest whiteboard permission state' })
+  async guestWhiteboardPermissions(
+    @Param('joinToken') joinToken: string,
+    @Query('participantId') participantId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    await this.assertOrgFeature(joinToken, FeatureKey.COLLAB_MEETINGS_WHITEBOARD);
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WHITEBOARD_PERMISSIONS, {
+        joinToken,
+        participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':joinToken/whiteboard/write-request')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({ summary: 'Guest request exclusive whiteboard write access' })
+  async guestWhiteboardWriteRequest(
+    @Param('joinToken') joinToken: string,
+    @Body() body: LiveDocWriteRequestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    await this.assertOrgFeature(joinToken, FeatureKey.COLLAB_MEETINGS_WHITEBOARD);
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WHITEBOARD_WRITE_REQUEST, {
+        joinToken,
+        participantId: body.participantId,
+        displayName: body.displayName,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post(':joinToken/live-doc/token')
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   @ApiOperation({ summary: 'Guest live-doc collab token' })
@@ -243,6 +299,43 @@ export class PublicMeetingController {
       this.meetingClient.send(NATS_PATTERNS.MEETING.LIVE_DOC_TOKEN, {
         joinToken,
         participantId: body?.participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':joinToken/live-doc/permissions')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Guest live-doc permission state' })
+  async guestLiveDocPermissions(
+    @Param('joinToken') joinToken: string,
+    @Query('participantId') participantId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    await this.assertOrgFeature(joinToken, FeatureKey.COLLAB_MEETINGS_LIVEDOC);
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LIVE_DOC_PERMISSIONS, {
+        joinToken,
+        participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':joinToken/live-doc/write-request')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({ summary: 'Guest request live-doc write access' })
+  async guestLiveDocWriteRequest(
+    @Param('joinToken') joinToken: string,
+    @Body() body: LiveDocWriteRequestDto,
+    @Req() req: { requestId?: string },
+  ) {
+    await this.assertOrgFeature(joinToken, FeatureKey.COLLAB_MEETINGS_LIVEDOC);
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LIVE_DOC_WRITE_REQUEST, {
+        joinToken,
+        participantId: body.participantId,
+        displayName: body.displayName,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

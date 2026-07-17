@@ -241,9 +241,70 @@ services:
       - '7882:7882/udp'
       # WebRTC media (must match rtc.port_range_* in livekit.yaml). Without this, media fails after signaling.
       - '50000-50200:50000-50200/udp'
-    command: --config /livekit.yaml
-    volumes:
-      - ./livekit.yaml:/livekit.yaml
+    # Generate config so local egress + browser can both ICE.
+    # LIVEKIT_NODE_IP must be your Mac LAN IP (e.g. 192.168.1.6), NOT 127.0.0.1 —
+    # room-composite Chrome inside egress cannot complete ICE to loopback/WAN STUN alone.
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        NODE_IP="$${LIVEKIT_NODE_IP:-}"
+        if [ -z "$$NODE_IP" ]; then
+          echo "LIVEKIT_NODE_IP is required for local meeting recording (set to your LAN IP)." >&2
+          exit 1
+        fi
+        cat > /tmp/livekit.generated.yaml <<EOF
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          allow_tcp_fallback: true
+          port_range_start: $${LIVEKIT_RTC_PORT_RANGE_START:-50000}
+          port_range_end: $${LIVEKIT_RTC_PORT_RANGE_END:-50200}
+          use_external_ip: false
+          node_ip: $$NODE_IP
+          # Avoid advertising STUN/srflx candidates that break Docker Desktop egress ICE.
+          stun_servers: []
+        redis:
+          address: redis:6379
+        keys:
+          $${LIVEKIT_API_KEY:-devkey}: $${LIVEKIT_API_SECRET:-devkey_secret_change_me}
+        webhook:
+          api_key: $${LIVEKIT_API_KEY:-devkey}
+          urls:
+            - http://host.docker.internal:3012/livekit/webhook
+            - http://host.docker.internal:3014/livekit/webhook
+        EOF
+        exec /livekit-server --config /tmp/livekit.generated.yaml
+    environment:
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-devkey_secret_change_me}
+      LIVEKIT_RTC_PORT_RANGE_START: ${LIVEKIT_RTC_PORT_RANGE_START:-50000}
+      LIVEKIT_RTC_PORT_RANGE_END: ${LIVEKIT_RTC_PORT_RANGE_END:-50200}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    networks:
+      - rwptms_network
+
+  livekit-egress:
+    # Must keep the image entrypoint (/entrypoint.sh) so PulseAudio starts.
+    # Overriding it causes room-composite egress to fail with "pactl: Connection refused".
+    image: ${LIVEKIT_EGRESS_IMAGE:-livekit/egress:v1.8.4}
+    restart: unless-stopped
+    environment:
+      LIVEKIT_PREFER_SOFTWARE: 'true'
+      EGRESS_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY:-devkey}
+        api_secret: ${LIVEKIT_API_SECRET:-devkey_secret_change_me}
+        ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
+        insecure: true
+        redis:
+          address: redis:6379
+    # Required for headless Chrome / room-composite capture.
+    cap_add:
+      - SYS_ADMIN
+    depends_on:
+      - livekit
+      - redis
     networks:
       - rwptms_network
 
@@ -277,6 +338,20 @@ services:
     command: server /data --console-address ':9001'
     volumes:
       - minio_data:/data
+    networks:
+      - rwptms_network
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        mc alias set local http://minio:9000 rwptms rwptms_secret
+        mc mb --ignore-existing local/rwptms-meetings
+        mc mb --ignore-existing local/rwptms-meeting-recordings
     networks:
       - rwptms_network
 

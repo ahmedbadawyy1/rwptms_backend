@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Injectable, Logger } from '@nestjs/common';
+import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { CollabSvcController } from './collab-svc.controller';
 import { CollabGateway } from './collab.gateway';
 import { CollabService } from './services/collab.service';
@@ -42,6 +43,23 @@ class CollabCleanupCron {
     TypeOrmModule.forFeature([Whiteboard, LiveDocMeta]),
   ],
   controllers: [CollabSvcController],
-  providers: [CollabService, CollabGateway, CollabCleanupCron],
+  providers: [
+    CollabService,
+    CollabGateway,
+    CollabCleanupCron,
+    {
+      provide: 'MEETING_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+  ],
 })
 export class CollabSvcModule {}

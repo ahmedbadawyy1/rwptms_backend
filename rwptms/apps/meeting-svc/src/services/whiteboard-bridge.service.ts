@@ -8,6 +8,7 @@ import { Repository } from 'typeorm';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { Meeting, MeetingParticipant } from '../entities';
 import { MeetingSessionService } from './meeting-session.service';
+import { WhiteboardPermissionService } from './whiteboard-permission.service';
 
 @Injectable()
 export class WhiteboardBridgeService {
@@ -22,6 +23,7 @@ export class WhiteboardBridgeService {
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
     private readonly sessionService: MeetingSessionService,
+    private readonly whiteboardPermission: WhiteboardPermissionService,
     @Inject('COLLAB_SERVICE') private readonly collabClient: ClientProxy,
   ) {
     this.collabSecret =
@@ -120,18 +122,30 @@ export class WhiteboardBridgeService {
       }
     }
 
+    const { role, canWrite, participantId } =
+      await this.whiteboardPermission.resolveRole(meeting, {
+        userId: input.userId,
+      });
+
     const token = this.mintCollabToken({
       typ: 'whiteboard',
       meetingId: meeting.id,
       organizationId: meeting.organizationId,
       whiteboardId,
       userId: input.userId,
+      participantId,
     });
 
     return {
       whiteboardId,
       collabToken: token,
       wsUrl: `${this.collabWsUrl}/whiteboard/${whiteboardId}`,
+      meetingId: meeting.id,
+      organizationId: meeting.organizationId,
+      canWrite,
+      role,
+      exclusive: true,
+      editorId: (await this.sessionService.get(meeting.id))?.whiteboardEditorId ?? null,
     };
   }
 
@@ -150,6 +164,11 @@ export class WhiteboardBridgeService {
     if (!meeting.whiteboardId) {
       return { whiteboardId: null };
     }
+    const { role, canWrite, participantId } =
+      await this.whiteboardPermission.resolveRole(meeting, {
+        userId: input.userId,
+      });
+    const session = await this.sessionService.get(meeting.id);
     try {
       const meta = await firstValueFrom(
         this.collabClient.send(NATS_PATTERNS.COLLAB.WHITEBOARD_GET, {
@@ -163,15 +182,28 @@ export class WhiteboardBridgeService {
         organizationId: meeting.organizationId,
         whiteboardId: meeting.whiteboardId,
         userId: input.userId,
+        participantId,
       });
       return {
         ...meta,
         whiteboardId: meeting.whiteboardId,
         collabToken: token,
         wsUrl: `${this.collabWsUrl}/whiteboard/${meeting.whiteboardId}`,
+        meetingId: meeting.id,
+        organizationId: meeting.organizationId,
+        canWrite,
+        role,
+        exclusive: true,
+        editorId: session?.whiteboardEditorId ?? null,
       };
     } catch {
-      return { whiteboardId: meeting.whiteboardId };
+      return {
+        whiteboardId: meeting.whiteboardId,
+        canWrite,
+        role,
+        exclusive: true,
+        editorId: session?.whiteboardEditorId ?? null,
+      };
     }
   }
 
@@ -192,18 +224,29 @@ export class WhiteboardBridgeService {
       meeting.whiteboardId = created.id as string;
       await this.meetingRepo.save(meeting);
     }
+    const { role, canWrite, participantId: resolvedPid } =
+      await this.whiteboardPermission.resolveRole(meeting, {
+        participantId: participantId ?? null,
+      });
+    const session = await this.sessionService.get(meeting.id);
     const token = this.mintCollabToken({
       typ: 'whiteboard',
       meetingId: meeting.id,
       organizationId: meeting.organizationId,
       whiteboardId: meeting.whiteboardId,
-      participantId: participantId ?? null,
+      participantId: resolvedPid ?? participantId ?? null,
       guest: true,
     });
     return {
       whiteboardId: meeting.whiteboardId,
       collabToken: token,
       wsUrl: `${this.collabWsUrl}/whiteboard/${meeting.whiteboardId}`,
+      meetingId: meeting.id,
+      organizationId: meeting.organizationId,
+      canWrite,
+      role,
+      exclusive: true,
+      editorId: session?.whiteboardEditorId ?? null,
     };
   }
 
@@ -241,10 +284,40 @@ export class WhiteboardBridgeService {
       participantId: input.participantId ?? null,
       guest: Boolean(input.joinToken),
     });
+
+    let role: 'host' | 'editor' | 'viewer' = 'viewer';
+    let canWrite = false;
+    if (input.userId && meeting.hostUserId === input.userId) {
+      role = 'host';
+      canWrite = true;
+    } else {
+      const session = await this.sessionService.get(meeting.id);
+      const participantId =
+        input.participantId ??
+        (
+          await this.participantRepo.findOne({
+            where: {
+              meetingId: meeting.id,
+              ...(input.userId ? { userId: input.userId } : {}),
+            },
+          })
+        )?.id;
+      if (
+        participantId &&
+        session?.liveDocEditors?.includes(participantId)
+      ) {
+        role = 'editor';
+        canWrite = true;
+      }
+    }
+
     return {
       collabToken: token,
       wsUrl: `${this.collabWsUrl}/live-doc/${meeting.id}`,
       meetingId: meeting.id,
+      organizationId: meeting.organizationId,
+      canWrite,
+      role,
     };
   }
 }

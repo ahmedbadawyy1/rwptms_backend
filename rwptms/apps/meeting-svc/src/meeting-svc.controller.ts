@@ -8,7 +8,9 @@ import {
   MeetingAttachment,
   MeetingChatAudit,
   MeetingEngagementEvent,
+  MeetingModerationEvent,
   MeetingParticipant,
+  MeetingRecording,
   MeetingRecordingEvent,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
@@ -19,6 +21,10 @@ import { EngagementService } from './services/engagement.service';
 import { AttachmentService } from './services/attachment.service';
 import { ExportService } from './services/export.service';
 import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
+import { WhiteboardPermissionService } from './services/whiteboard-permission.service';
+import { LiveDocPermissionService } from './services/live-doc-permission.service';
+import { MeetingRecordingService } from './services/meeting-recording.service';
+import { MeetingModerationService } from './services/meeting-moderation.service';
 
 @Controller()
 export class MeetingSvcController {
@@ -30,6 +36,10 @@ export class MeetingSvcController {
     private readonly attachmentService: AttachmentService,
     private readonly exportService: ExportService,
     private readonly whiteboardBridge: WhiteboardBridgeService,
+    private readonly whiteboardPermission: WhiteboardPermissionService,
+    private readonly liveDocPermission: LiveDocPermissionService,
+    private readonly meetingRecordingService: MeetingRecordingService,
+    private readonly meetingModerationService: MeetingModerationService,
     @InjectRepository(Meeting) private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
@@ -39,8 +49,12 @@ export class MeetingSvcController {
     private readonly chatAuditRepo: Repository<MeetingChatAudit>,
     @InjectRepository(MeetingRecordingEvent)
     private readonly recordingRepo: Repository<MeetingRecordingEvent>,
+    @InjectRepository(MeetingRecording)
+    private readonly recordingSessionRepo: Repository<MeetingRecording>,
     @InjectRepository(MeetingEngagementEvent)
     private readonly engagementRepo: Repository<MeetingEngagementEvent>,
+    @InjectRepository(MeetingModerationEvent)
+    private readonly moderationRepo: Repository<MeetingModerationEvent>,
   ) {}
 
   @MessagePattern(NATS_PATTERNS.MEETING.CREATE)
@@ -255,7 +269,7 @@ export class MeetingSvcController {
       meetingId: string;
       orgId: string;
       userId: string;
-      format?: 'md' | 'txt';
+      format?: 'md' | 'txt' | 'docx' | 'pdf';
       delivery?: 'download' | 'email';
       recipients?: string[];
       extraRecipients?: string[];
@@ -283,6 +297,89 @@ export class MeetingSvcController {
     @Payload() p: { meetingId: string; orgId: string },
   ) {
     return this.recordingEventService.list(p.meetingId, p.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_START)
+  recordingStart(
+    @Payload() p: { meetingId: string; orgId: string; userId: string },
+  ) {
+    return this.meetingRecordingService.start(p.meetingId, p.orgId, p.userId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_STOP)
+  recordingStop(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      recordingId?: string;
+    },
+  ) {
+    return this.meetingRecordingService.stop(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.recordingId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_LIST)
+  recordingList(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.meetingRecordingService.list(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.participantId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_GET)
+  recordingGet(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      recordingId: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.meetingRecordingService.get(
+      p.meetingId,
+      p.orgId,
+      p.recordingId,
+      p.userId,
+      p.participantId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_DOWNLOAD)
+  recordingDownload(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      recordingId: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.meetingRecordingService.download(
+      p.meetingId,
+      p.orgId,
+      p.recordingId,
+      p.userId,
+      p.participantId,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.ENGAGEMENT_EVENT)
@@ -346,6 +443,20 @@ export class MeetingSvcController {
     return this.attachmentService.download(p);
   }
 
+  @MessagePattern(NATS_PATTERNS.MEETING.ATTACHMENT_LIST)
+  attachmentList(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.attachmentService.listByMeeting(p);
+  }
+
   @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_CREATE)
   whiteboardCreate(
     @Payload()
@@ -376,6 +487,75 @@ export class MeetingSvcController {
     @Payload() p: { meetingId: string; orgId: string; userId: string },
   ) {
     return this.whiteboardBridge.getWhiteboard(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_PERMISSIONS)
+  whiteboardPermissions(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.whiteboardPermission.getPermissions(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_WRITE_REQUEST)
+  whiteboardWriteRequest(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+      displayName?: string;
+    },
+  ) {
+    return this.whiteboardPermission.requestWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_GRANT_WRITE)
+  whiteboardGrantWrite(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      hostUserId: string;
+      participantId: string;
+    },
+  ) {
+    return this.whiteboardPermission.grantWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_REVOKE_WRITE)
+  whiteboardRevokeWrite(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      hostUserId: string;
+      participantId: string;
+    },
+  ) {
+    return this.whiteboardPermission.revokeWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.WHITEBOARD_CAN_WRITE)
+  whiteboardCanWrite(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.whiteboardPermission.canWrite(p);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_TOKEN)
@@ -419,6 +599,157 @@ export class MeetingSvcController {
     return this.exportService.discardLiveDoc(p.meetingId, p.orgId, p.userId);
   }
 
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_PERMISSIONS)
+  liveDocPermissions(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.liveDocPermission.getPermissions(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_WRITE_REQUEST)
+  liveDocWriteRequest(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+      displayName?: string;
+    },
+  ) {
+    return this.liveDocPermission.requestWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_GRANT_WRITE)
+  liveDocGrantWrite(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      hostUserId: string;
+      participantId: string;
+    },
+  ) {
+    return this.liveDocPermission.grantWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_REVOKE_WRITE)
+  liveDocRevokeWrite(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      hostUserId: string;
+      participantId: string;
+    },
+  ) {
+    return this.liveDocPermission.revokeWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.LIVE_DOC_CAN_WRITE)
+  liveDocCanWrite(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string | null;
+      participantId?: string | null;
+    },
+  ) {
+    return this.liveDocPermission.canWrite(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_GET)
+  moderationGet(
+    @Payload()
+    p: { meetingId: string; orgId: string; userId?: string | null },
+  ) {
+    return this.meetingModerationService.getState(p.meetingId, p.orgId, p.userId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_MUTE_ALL)
+  moderationMuteAll(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      allowParticipantsToUnmute: boolean;
+    },
+  ) {
+    return this.meetingModerationService.muteAll(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.allowParticipantsToUnmute,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_ALLOW_UNMUTE)
+  moderationAllowUnmute(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      allowed: boolean;
+    },
+  ) {
+    return this.meetingModerationService.allowUnmute(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.allowed,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_MUTE_PARTICIPANT)
+  moderationMuteParticipant(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      participantId: string;
+      lockUnmute?: boolean;
+    },
+  ) {
+    return this.meetingModerationService.muteParticipant(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.participantId,
+      p.lockUnmute,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_UNMUTE_PARTICIPANT)
+  moderationUnmuteParticipant(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId: string;
+      userId: string;
+      participantId: string;
+    },
+  ) {
+    return this.meetingModerationService.unmuteParticipant(
+      p.meetingId,
+      p.orgId,
+      p.userId,
+      p.participantId,
+    );
+  }
+
   @MessagePattern(NATS_PATTERNS.MEETING.EXPORT_ORG_DATA)
   async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
     assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
@@ -440,8 +771,14 @@ export class MeetingSvcController {
     const recordingEvents = meetingIds.length
       ? await this.recordingRepo.find({ where: { meetingId: In(meetingIds) } })
       : [];
+    const recordings = meetingIds.length
+      ? await this.recordingSessionRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
     const engagementEvents = meetingIds.length
       ? await this.engagementRepo.find({ where: { meetingId: In(meetingIds) } })
+      : [];
+    const moderationEvents = meetingIds.length
+      ? await this.moderationRepo.find({ where: { meetingId: In(meetingIds) } })
       : [];
     return {
       meetings,
@@ -449,7 +786,9 @@ export class MeetingSvcController {
       attachments,
       chatAudit,
       recordingEvents,
+      recordings,
       engagementEvents,
+      moderationEvents,
       exportedAt: new Date().toISOString(),
     };
   }
@@ -468,7 +807,9 @@ export class MeetingSvcController {
       await this.attachmentRepo.delete({ meetingId: In(meetingIds) });
       await this.chatAuditRepo.delete({ meetingId: In(meetingIds) });
       await this.recordingRepo.delete({ meetingId: In(meetingIds) });
+      await this.recordingSessionRepo.delete({ meetingId: In(meetingIds) });
       await this.engagementRepo.delete({ meetingId: In(meetingIds) });
+      await this.moderationRepo.delete({ meetingId: In(meetingIds) });
       await this.participantRepo.delete({ meetingId: In(meetingIds) });
     }
     const result = await this.meetingRepo.delete({ organizationId: orgId });

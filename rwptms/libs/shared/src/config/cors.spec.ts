@@ -45,6 +45,21 @@ describe('createCorsOriginDelegate', () => {
     await expect(
       check('http://localhost:5173', { isProduction: false }),
     ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('http://str.localhost:5173', { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('http://127.0.0.1:5173', { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('rejects tenant localhost subdomain in production without base host match', async () => {
+    const result = await check('http://str.localhost:5173', {
+      isProduction: true,
+      baseHost: 'taskio.digital',
+    });
+    expect(result.allow).toBe(false);
+    expect(result.err?.message).toBe('Not allowed by CORS');
   });
 
   it('allows staging zone origins', async () => {

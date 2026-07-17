@@ -205,6 +205,60 @@ export class ChatService {
     };
   }
 
+  async exportStructured(meetingId: string): Promise<{
+    meetingTitle: string;
+    messages: Array<{
+      id: string;
+      senderLabel: string;
+      sentAt: string;
+      body: string;
+      messageType: ChatMessageType;
+      attachmentId: string | null;
+      senderUserId: string | null;
+      senderParticipantId: string | null;
+    }>;
+  }> {
+    const meeting = await this.meetingRepo.findOne({ where: { id: meetingId } });
+    const chat = await this.sessionService.getChatHistory(meetingId);
+    const participants = await this.participantRepo.find({
+      where: { meetingId },
+    });
+    const byId = new Map(participants.map((p) => [p.id, p]));
+    const byUserId = new Map(
+      participants
+        .filter((p) => p.userId)
+        .map((p) => [p.userId as string, p]),
+    );
+
+    const messages = chat.map((m) => {
+      const fromParticipant =
+        (m.senderParticipantId && byId.get(m.senderParticipantId)) ||
+        (m.senderUserId && byUserId.get(m.senderUserId)) ||
+        null;
+      const senderLabel =
+        m.guestDisplayName ||
+        fromParticipant?.displayName ||
+        fromParticipant?.email ||
+        m.senderUserId ||
+        (m.messageType === 'system' ? 'System' : 'Participant');
+      return {
+        id: m.id,
+        senderLabel,
+        sentAt: m.sentAt,
+        body: m.body,
+        messageType: m.messageType,
+        attachmentId: m.attachmentId ?? null,
+        senderUserId: m.senderUserId ?? null,
+        senderParticipantId: m.senderParticipantId ?? null,
+      };
+    });
+
+    return {
+      meetingTitle: meeting?.title ?? meetingId,
+      messages,
+    };
+  }
+
   async purgeExpiredAudit(): Promise<number> {
     const result = await this.auditRepo.delete({
       purgeAt: LessThan(new Date()),

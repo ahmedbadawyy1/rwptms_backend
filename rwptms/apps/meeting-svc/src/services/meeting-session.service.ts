@@ -26,6 +26,15 @@ export interface SessionChatMessage {
   sentAt: string;
 }
 
+export interface LiveDocWriteRequest {
+  participantId: string;
+  displayName: string;
+  requestedAt: string;
+}
+
+/** Same shape as live-doc write requests; whiteboard uses exclusive editor. */
+export type WhiteboardWriteRequest = LiveDocWriteRequest;
+
 export interface MeetingLiveSession {
   meetingId: string;
   organizationId: string;
@@ -38,6 +47,28 @@ export interface MeetingLiveSession {
   hasLiveDoc: boolean;
   hasWhiteboard: boolean;
   whiteboardId?: string | null;
+  /** Participant IDs granted live-doc write access by the host. */
+  liveDocEditors: string[];
+  /** Pending write-access requests from viewers. */
+  liveDocWriteRequests: LiveDocWriteRequest[];
+  /**
+   * Exclusive non-host whiteboard editor (at most one).
+   * Host always can write; viewers request and host grants/revokes.
+   */
+  whiteboardEditorId: string | null;
+  /** Pending whiteboard write-access requests from viewers. */
+  whiteboardWriteRequests: WhiteboardWriteRequest[];
+  recording: {
+    recordingId: string;
+    status: string;
+    startedAt: string;
+    startedByUserId: string;
+  } | null;
+  moderation: {
+    muteAllActive: boolean;
+    allowParticipantsToUnmute: boolean;
+    mutedByHost: string[];
+  };
 }
 
 @Injectable()
@@ -72,17 +103,58 @@ export class MeetingSessionService {
       hasLiveDoc: false,
       hasWhiteboard: false,
       whiteboardId: null,
+      liveDocEditors: [],
+      liveDocWriteRequests: [],
+      whiteboardEditorId: null,
+      whiteboardWriteRequests: [],
+      recording: null,
+      moderation: {
+        muteAllActive: false,
+        allowParticipantsToUnmute: true,
+        mutedByHost: [],
+      },
     };
+  }
+
+  /** Normalize sessions created before live-doc permission fields existed. */
+  private normalize(session: MeetingLiveSession): MeetingLiveSession {
+    if (!Array.isArray(session.liveDocEditors)) {
+      session.liveDocEditors = [];
+    }
+    if (!Array.isArray(session.liveDocWriteRequests)) {
+      session.liveDocWriteRequests = [];
+    }
+    if (session.whiteboardEditorId === undefined) {
+      session.whiteboardEditorId = null;
+    }
+    if (!Array.isArray(session.whiteboardWriteRequests)) {
+      session.whiteboardWriteRequests = [];
+    }
+    if (!session.recording) {
+      session.recording = null;
+    }
+    if (!session.moderation) {
+      session.moderation = {
+        muteAllActive: false,
+        allowParticipantsToUnmute: true,
+        mutedByHost: [],
+      };
+    }
+    if (!Array.isArray(session.moderation.mutedByHost)) {
+      session.moderation.mutedByHost = [];
+    }
+    return session;
   }
 
   async get(meetingId: string): Promise<MeetingLiveSession | null> {
     try {
       const raw = await this.redis.get(this.key(meetingId));
-      if (raw) return JSON.parse(raw) as MeetingLiveSession;
+      if (raw) return this.normalize(JSON.parse(raw) as MeetingLiveSession);
     } catch (err) {
       this.logger.warn(`Redis get failed, using memory: ${(err as Error).message}`);
     }
-    return this.memoryFallback.get(meetingId) ?? null;
+    const mem = this.memoryFallback.get(meetingId);
+    return mem ? this.normalize(mem) : null;
   }
 
   async getOrCreate(
@@ -144,6 +216,21 @@ export class MeetingSessionService {
     if (removedId) {
       delete session.participants[removedId];
       delete session.handsRaised[removedId];
+      session.liveDocEditors = session.liveDocEditors.filter(
+        (id) => id !== removedId,
+      );
+      session.liveDocWriteRequests = session.liveDocWriteRequests.filter(
+        (r) => r.participantId !== removedId,
+      );
+      if (session.whiteboardEditorId === removedId) {
+        session.whiteboardEditorId = null;
+      }
+      session.whiteboardWriteRequests = session.whiteboardWriteRequests.filter(
+        (r) => r.participantId !== removedId,
+      );
+      session.moderation.mutedByHost = session.moderation.mutedByHost.filter(
+        (id) => id !== removedId,
+      );
       await this.save(session);
     }
     return session;
@@ -242,6 +329,45 @@ export class MeetingSessionService {
     await this.save(session);
   }
 
+  async setRecordingState(
+    meetingId: string,
+    organizationId: string,
+    recording: MeetingLiveSession['recording'],
+  ): Promise<void> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    session.recording = recording;
+    await this.save(session);
+  }
+
+  async getModerationState(
+    meetingId: string,
+  ): Promise<MeetingLiveSession['moderation']> {
+    const session = await this.get(meetingId);
+    return (
+      session?.moderation ?? {
+        muteAllActive: false,
+        allowParticipantsToUnmute: true,
+        mutedByHost: [],
+      }
+    );
+  }
+
+  async setModerationState(
+    meetingId: string,
+    organizationId: string,
+    moderation: Partial<MeetingLiveSession['moderation']>,
+  ): Promise<MeetingLiveSession['moderation']> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    session.moderation = {
+      ...session.moderation,
+      ...moderation,
+      mutedByHost:
+        moderation.mutedByHost ?? session.moderation.mutedByHost ?? [],
+    };
+    await this.save(session);
+    return session.moderation;
+  }
+
   async purge(meetingId: string): Promise<void> {
     this.memoryFallback.delete(meetingId);
     try {
@@ -254,5 +380,10 @@ export class MeetingSessionService {
   async activeCount(meetingId: string): Promise<number> {
     const session = await this.get(meetingId);
     return session ? Object.keys(session.participants).length : 0;
+  }
+
+  async listParticipants(meetingId: string): Promise<SessionParticipant[]> {
+    const session = await this.get(meetingId);
+    return session ? Object.values(session.participants) : [];
   }
 }

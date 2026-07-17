@@ -40,8 +40,10 @@ export class AttachmentService {
     private readonly chatService: ChatService,
   ) {
     const resolved = resolveS3Config(config, 'rwptms-meetings');
+    // Dedicated bucket — do not fall back to S3_BUCKET (screenshots).
     this.bucket =
-      config.get<string>('MEETING_ATTACHMENTS_BUCKET') ?? resolved.bucket;
+      config.get<string>('MEETING_ATTACHMENTS_BUCKET')?.trim() ||
+      'rwptms-meetings';
     this.s3 = new S3Client(resolved.clientConfig);
     this.skipScan =
       (config.get<string>('MEETING_ATTACHMENT_SKIP_SCAN') ?? 'true') === 'true';
@@ -205,6 +207,35 @@ export class AttachmentService {
     });
 
     return this.serialize(attachment);
+  }
+
+  async listByMeeting(input: {
+    meetingId?: string;
+    joinToken?: string;
+    orgId?: string;
+    userId?: string | null;
+    participantId?: string | null;
+  }): Promise<{ items: Record<string, unknown>[]; total: number }> {
+    const meeting = await this.resolveMeeting(input);
+    const inRoom = await this.sessionService.isActiveParticipant(meeting.id, {
+      participantId: input.participantId ?? undefined,
+      userId: input.userId ?? undefined,
+    });
+    if (!inRoom) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only live participants can list attachments',
+      });
+    }
+
+    const rows = await this.attachmentRepo.find({
+      where: { meetingId: meeting.id },
+      order: { uploadedAt: 'ASC' },
+    });
+    return {
+      items: rows.map((a) => this.serialize(a)),
+      total: rows.length,
+    };
   }
 
   async download(input: {

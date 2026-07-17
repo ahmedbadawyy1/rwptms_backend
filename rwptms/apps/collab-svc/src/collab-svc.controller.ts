@@ -1,11 +1,20 @@
 import { Controller } from '@nestjs/common';
-import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import {
+  EventPattern,
+  MessagePattern,
+  Payload,
+  RpcException,
+} from '@nestjs/microservices';
 import { NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
 import { CollabService } from './services/collab.service';
+import { CollabGateway } from './collab.gateway';
 
 @Controller()
 export class CollabSvcController {
-  constructor(private readonly collabService: CollabService) {}
+  constructor(
+    private readonly collabService: CollabService,
+    private readonly collabGateway: CollabGateway,
+  ) {}
 
   @MessagePattern(NATS_PATTERNS.COLLAB.WHITEBOARD_CREATE)
   createWhiteboard(
@@ -54,6 +63,40 @@ export class CollabSvcController {
     @Payload() p: { meetingId: string; organizationId: string },
   ) {
     return this.collabService.discardLiveDoc(p);
+  }
+
+  @EventPattern(NATS_PATTERNS.COLLAB.LIVE_DOC_PERMISSION_CHANGED)
+  onLiveDocPermissionChanged(
+    @Payload()
+    p: {
+      meetingId: string;
+      organizationId?: string;
+      participantId?: string;
+      canWrite?: boolean;
+      role?: string;
+      editors?: string[];
+      pendingRequests?: unknown[];
+    },
+  ) {
+    this.collabGateway.broadcastLiveDocPermissionChanged(p);
+  }
+
+  @EventPattern(NATS_PATTERNS.COLLAB.WHITEBOARD_PERMISSION_CHANGED)
+  onWhiteboardPermissionChanged(
+    @Payload()
+    p: {
+      meetingId: string;
+      whiteboardId?: string | null;
+      organizationId?: string;
+      participantId?: string;
+      canWrite?: boolean;
+      role?: string;
+      editorId?: string | null;
+      exclusive?: boolean;
+      pendingRequests?: unknown[];
+    },
+  ) {
+    this.collabGateway.broadcastWhiteboardPermissionChanged(p);
   }
 
   @MessagePattern(NATS_PATTERNS.COLLAB.PURGE_MEETING)

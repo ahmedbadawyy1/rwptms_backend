@@ -72,8 +72,23 @@ export class CollabService {
     });
   }
 
-  getWhiteboardSnapshot(whiteboardId: string): string {
-    return whiteboardMemory.get(whiteboardId) ?? '{"shapes":[]}';
+  /**
+   * Durable read path: hot memory → Postgres snapshot → empty board.
+   * Warms memory on DB hit so subsequent joins stay fast after restart.
+   */
+  async getWhiteboardSnapshot(whiteboardId: string): Promise<string> {
+    const mem = whiteboardMemory.get(whiteboardId);
+    if (mem != null && mem.length > 0) {
+      return mem;
+    }
+    const row = await this.whiteboardRepo.findOne({
+      where: { id: whiteboardId },
+    });
+    const fromDb = row?.snapshotJson?.trim()
+      ? row.snapshotJson
+      : '{"shapes":[]}';
+    whiteboardMemory.set(whiteboardId, fromDb);
+    return fromDb;
   }
 
   async ensureLiveDoc(input: {
@@ -105,8 +120,33 @@ export class CollabService {
     return liveDocMemory.get(meetingId) ?? '';
   }
 
+  private liveDocPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
   setLiveDocContent(meetingId: string, content: string): void {
     liveDocMemory.set(meetingId, content);
+    this.scheduleLiveDocPersist(meetingId, content);
+  }
+
+  /** Persist live-doc content to Postgres (debounced). */
+  private scheduleLiveDocPersist(meetingId: string, content: string): void {
+    const existing = this.liveDocPersistTimers.get(meetingId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.liveDocPersistTimers.delete(meetingId);
+      void this.liveDocRepo
+        .update({ meetingId }, { contentMd: content })
+        .catch((err) =>
+          this.logger.warn(
+            `Failed to persist live doc ${meetingId}: ${(err as Error).message}`,
+          ),
+        );
+    }, 500);
+    this.liveDocPersistTimers.set(meetingId, timer);
+  }
+
+  async persistLiveDocNow(meetingId: string, content: string): Promise<void> {
+    liveDocMemory.set(meetingId, content);
+    await this.liveDocRepo.update({ meetingId }, { contentMd: content });
   }
 
   async getLiveDoc(input: {

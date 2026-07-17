@@ -10,8 +10,10 @@ import {
   MeetingParticipant,
   MeetingChatAudit,
   MeetingRecordingEvent,
+  MeetingRecording,
   MeetingEngagementEvent,
   MeetingAttachment,
+  MeetingModerationEvent,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
@@ -22,7 +24,12 @@ import { RecordingEventService } from './services/recording-event.service';
 import { EngagementService } from './services/engagement.service';
 import { AttachmentService } from './services/attachment.service';
 import { ExportService } from './services/export.service';
+import { MeetingPdfExportService } from './services/meeting-pdf-export.service';
 import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
+import { WhiteboardPermissionService } from './services/whiteboard-permission.service';
+import { LiveDocPermissionService } from './services/live-doc-permission.service';
+import { MeetingRecordingService } from './services/meeting-recording.service';
+import { MeetingModerationService } from './services/meeting-moderation.service';
 import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
 
 @Module({
@@ -41,8 +48,10 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
           MeetingParticipant,
           MeetingChatAudit,
           MeetingRecordingEvent,
+          MeetingRecording,
           MeetingEngagementEvent,
           MeetingAttachment,
+          MeetingModerationEvent,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -54,8 +63,10 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
       MeetingParticipant,
       MeetingChatAudit,
       MeetingRecordingEvent,
+      MeetingRecording,
       MeetingEngagementEvent,
       MeetingAttachment,
+      MeetingModerationEvent,
     ]),
   ],
   controllers: [MeetingSvcController, MeetingHttpController],
@@ -66,10 +77,15 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
     MeetingSessionService,
     ChatService,
     RecordingEventService,
+    MeetingRecordingService,
     EngagementService,
     AttachmentService,
     ExportService,
+    MeetingPdfExportService,
     WhiteboardBridgeService,
+    WhiteboardPermissionService,
+    LiveDocPermissionService,
+    MeetingModerationService,
     MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',

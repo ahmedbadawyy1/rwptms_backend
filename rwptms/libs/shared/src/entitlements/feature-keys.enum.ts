@@ -20,6 +20,9 @@ export enum FeatureKey {
   COLLAB_VOICE = 'collab.voice',
   COLLAB_MEETINGS = 'collab.meetings',
   COLLAB_MEETINGS_CHAT = 'collab.meetings.chat',
+  /** Approach A — host browser records locally to their device (low cost). */
+  COLLAB_MEETINGS_RECORDING_LOCAL = 'collab.meetings.recording.local',
+  /** Approach B — LiveKit Egress cloud recording + server download (Enterprise). */
   COLLAB_MEETINGS_RECORDING = 'collab.meetings.recording',
   COLLAB_MEETINGS_ATTACHMENTS = 'collab.meetings.attachments',
   COLLAB_MEETINGS_WHITEBOARD = 'collab.meetings.whiteboard',
