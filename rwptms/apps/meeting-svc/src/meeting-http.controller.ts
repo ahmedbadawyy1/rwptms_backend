@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
+import { LIVEKIT_DEV_SECRET } from '@rwptms/shared';
 import { Meeting, MeetingParticipant } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { MeetingSessionService } from './services/meeting-session.service';
@@ -55,14 +56,14 @@ export class MeetingHttpController {
         fileResults?: Array<{
           filename?: string;
           filepath?: string;
-          size?: number | string;
-          duration?: number;
+          size?: number | string | bigint;
+          duration?: number | string | bigint;
         }>;
         file_results?: Array<{
           filename?: string;
           filepath?: string;
-          size?: number | string;
-          duration?: number;
+          size?: number | string | bigint;
+          duration?: number | string | bigint;
         }>;
       };
     };
@@ -78,11 +79,22 @@ export class MeetingHttpController {
       const key =
         this.config.get<string>('LIVEKIT_API_KEY') ?? 'devkey';
       const secret =
-        this.config.get<string>('LIVEKIT_API_SECRET') ?? 'secret';
+        this.config.get<string>('LIVEKIT_API_SECRET')?.trim() ||
+        LIVEKIT_DEV_SECRET;
       const receiver = new WebhookReceiver(key, secret);
       event = await receiver.receive(raw, authorization ?? '');
-    } catch {
+    } catch (err) {
+      this.logger.warn(
+        `LiveKit webhook verify/parse fallback: ${(err as Error).message}`,
+      );
       event = (req.body ?? {}) as typeof event;
+      if (!event?.event && raw) {
+        try {
+          event = JSON.parse(raw) as typeof event;
+        } catch {
+          /* keep body fallback */
+        }
+      }
     }
 
     const isEgressEvent = [
@@ -107,18 +119,30 @@ export class MeetingHttpController {
             : statusRaw != null
               ? String(statusRaw)
               : event.event;
-        await this.meetingRecordingService.applyWebhookUpdate({
-          egressId,
-          status,
-          fileInfo: file
-            ? {
-                filepath: file.filepath ?? file.filename ?? null,
-                size: file.size ?? null,
-                duration: file.duration ?? null,
-              }
-            : undefined,
-          error: info?.error ?? null,
-        });
+        try {
+          await this.meetingRecordingService.applyWebhookUpdate({
+            egressId,
+            status,
+            fileInfo: file
+              ? {
+                  filepath: file.filepath ?? file.filename ?? null,
+                  size: file.size ?? null,
+                  duration: file.duration ?? null,
+                }
+              : undefined,
+            error: info?.error ?? null,
+          });
+        } catch (err) {
+          this.logger.error(
+            `Failed to apply egress webhook ${egressId}: ${(err as Error).message}`,
+            (err as Error).stack,
+          );
+          throw err;
+        }
+      } else {
+        this.logger.warn(
+          `Egress webhook ${event.event} missing egressId`,
+        );
       }
       return { ok: true };
     }

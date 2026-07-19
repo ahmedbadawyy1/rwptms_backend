@@ -128,7 +128,12 @@ export class MeetingRecordingService {
           output: unknown,
           opts?: Record<string, unknown>,
         ) => Promise<Record<string, unknown>>;
-        stopEgress: (egressId: string) => Promise<unknown>;
+        stopEgress: (egressId: string) => Promise<Record<string, unknown>>;
+        listEgress: (opts?: {
+          roomName?: string;
+          egressId?: string;
+          active?: boolean;
+        }) => Promise<Array<Record<string, unknown>>>;
       };
       EncodedFileOutput: new (opts: Record<string, unknown>) => unknown;
       S3Upload: new (opts: Record<string, unknown>) => unknown;
@@ -142,6 +147,89 @@ export class MeetingRecordingService {
       EncodedFileOutput,
       S3Upload,
     };
+  }
+
+  /** Safety net when egress webhooks fail: pull terminal status from LiveKit. */
+  async reconcileFromLivekit(egressId: string): Promise<MeetingRecording | null> {
+    if (!egressId || egressId.startsWith('pending-')) return null;
+    try {
+      const { client } = this.createEgressClient();
+      const infos = await client.listEgress({ egressId });
+      const info = infos[0];
+      if (!info) return null;
+      const fileResults =
+        (info.fileResults as Array<Record<string, unknown>> | undefined) ??
+        (info.file_results as Array<Record<string, unknown>> | undefined) ??
+        [];
+      const file = fileResults[0];
+      const statusRaw = info.status;
+      const status =
+        typeof statusRaw === 'number'
+          ? this.mapNumericEgressStatus(statusRaw)
+          : statusRaw != null
+            ? String(statusRaw)
+            : null;
+      return this.applyWebhookUpdate({
+        egressId,
+        status,
+        fileInfo: file
+          ? {
+              filepath:
+                (file.filepath as string | undefined) ??
+                (file.filename as string | undefined) ??
+                null,
+              size: (file.size as number | string | bigint | undefined) ?? null,
+              duration:
+                (file.duration as number | string | bigint | undefined) ?? null,
+            }
+          : undefined,
+        error: (info.error as string | undefined) ?? null,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `reconcileFromLivekit failed ${egressId}: ${(err as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  private mapNumericEgressStatus(status: number): string {
+    switch (status) {
+      case 0:
+        return 'EGRESS_STARTING';
+      case 1:
+        return 'EGRESS_ACTIVE';
+      case 2:
+        return 'EGRESS_ENDING';
+      case 3:
+        return 'EGRESS_COMPLETE';
+      case 4:
+        return 'EGRESS_FAILED';
+      case 5:
+        return 'EGRESS_ABORTED';
+      case 6:
+        return 'EGRESS_LIMIT_REACHED';
+      default:
+        return String(status);
+    }
+  }
+
+  private scheduleReconcile(egressId: string): void {
+    const delaysMs = [2_000, 5_000, 12_000];
+    for (const delay of delaysMs) {
+      setTimeout(() => {
+        void this.reconcileFromLivekit(egressId).then((row) => {
+          if (
+            row &&
+            (row.status === 'completed' || row.status === 'failed')
+          ) {
+            this.logger.log(
+              `Reconciled recording ${row.id} → ${row.status} after ${delay}ms`,
+            );
+          }
+        });
+      }, delay);
+    }
   }
 
   async start(meetingId: string, orgId: string, userId: string) {
@@ -357,6 +445,7 @@ export class MeetingRecordingService {
       startedAt: row.startedAt.toISOString(),
       startedByUserId: row.startedByUserId,
     });
+    this.scheduleReconcile(row.egressId);
     return this.serialize(row);
   }
 
@@ -436,6 +525,30 @@ export class MeetingRecordingService {
       startedAt: active.startedAt.toISOString(),
       startedByUserId: active.startedByUserId,
     });
+    this.scheduleReconcile(active.egressId);
+  }
+
+  /**
+   * LiveKit protobuf / WebhookReceiver decodes int64 fields as bigint.
+   * Math.floor(bigint) throws and aborts the webhook handler before save —
+   * which left recordings stuck in `stopping` even when egress + MinIO succeeded.
+   */
+  private toFiniteNumber(value: unknown): number | null {
+    if (value == null) return null;
+    if (typeof value === 'bigint') {
+      const asNumber = Number(value);
+      return Number.isFinite(asNumber) ? asNumber : null;
+    }
+    const asNumber = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(asNumber) ? asNumber : null;
+  }
+
+  /** LiveKit FileInfo.duration is nanoseconds; tolerate accidental seconds. */
+  private durationSecFromLivekit(value: unknown): number | null {
+    const raw = this.toFiniteNumber(value);
+    if (raw == null || raw < 0) return null;
+    const seconds = raw >= 1_000_000 ? raw / 1e9 : raw;
+    return Math.max(0, Math.floor(seconds));
   }
 
   async applyWebhookUpdate(input: {
@@ -443,23 +556,34 @@ export class MeetingRecordingService {
     status?: string | null;
     fileInfo?: {
       filepath?: string | null;
-      size?: number | string | null;
-      duration?: number | null;
+      size?: number | string | bigint | null;
+      duration?: number | string | bigint | null;
     };
     error?: string | null;
   }): Promise<MeetingRecording | null> {
     const row = await this.recordingRepo.findOne({ where: { egressId: input.egressId } });
-    if (!row) return null;
+    if (!row) {
+      this.logger.warn(
+        `Recording webhook ignored: no row for egressId=${input.egressId}`,
+      );
+      return null;
+    }
     const prev = row.status;
     const next = this.mapWebhookStatus(input.status ?? null, prev);
     if (next) row.status = next;
     if (input.fileInfo?.filepath) row.storageKey = input.fileInfo.filepath;
-    if (input.fileInfo?.size != null) row.sizeBytes = String(input.fileInfo.size);
-    if (input.fileInfo?.duration != null) row.durationSec = Math.max(0, Math.floor(input.fileInfo.duration));
+    const sizeNum = this.toFiniteNumber(input.fileInfo?.size);
+    if (sizeNum != null) row.sizeBytes = String(Math.trunc(sizeNum));
+    else if (input.fileInfo?.size != null) row.sizeBytes = String(input.fileInfo.size);
+    const durationSec = this.durationSecFromLivekit(input.fileInfo?.duration);
+    if (durationSec != null) row.durationSec = durationSec;
     if (next === 'completed') row.completedAt = new Date();
     if (next === 'stopping' || next === 'processing') row.stoppedAt ??= new Date();
     if (next === 'failed') row.failureReason = input.error ?? 'egress_failed';
     await this.recordingRepo.save(row);
+    this.logger.log(
+      `Recording webhook applied egressId=${input.egressId} ${prev}→${row.status}`,
+    );
     const meeting = await this.meetingRepo.findOne({ where: { id: row.meetingId } });
     if (meeting) {
       await this.emitRecordingState(

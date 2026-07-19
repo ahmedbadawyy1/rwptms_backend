@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { IsNull, Repository } from 'typeorm';
 import { firstValueFrom } from 'rxjs';
+import { timeout } from 'rxjs/operators';
 import { randomUUID } from 'crypto';
 import {
   NATS_PATTERNS,
@@ -17,6 +18,9 @@ import {
   verifyPasscode,
   type LivekitConfig,
 } from '@rwptms/shared';
+
+/** Keep nested NATS calls well under the gateway's 8s MEETING_SERVICE RPC budget. */
+const NESTED_RPC_TIMEOUT_MS = 3_000;
 import { Meeting, MeetingParticipant } from '../entities';
 import {
   DEFAULT_MAX_PARTICIPANTS,
@@ -174,7 +178,9 @@ export class MeetingService {
   private async resolveOrgName(orgId: string, userId: string): Promise<string> {
     try {
       const res = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId }),
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       );
       return (res as { name?: string })?.name ?? 'Organization';
     } catch {
@@ -188,11 +194,13 @@ export class MeetingService {
   ): Promise<{ displayName: string; email: string }> {
     try {
       const res = await firstValueFrom(
-        this.userClient.send(NATS_PATTERNS.USER.GET_USER, {
-          userId,
-          orgId,
-          id: userId,
-        }),
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_USER, {
+            userId,
+            orgId,
+            id: userId,
+          })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       );
       const u = res as {
         firstName?: string;
@@ -324,11 +332,13 @@ export class MeetingService {
 
     try {
       const quota = await firstValueFrom(
-        this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_QUOTA, {
-          orgId,
-          metric: 'collab.meetings.hours',
-          delta: estimatedHours,
-        }),
+        this.billingClient
+          .send(NATS_PATTERNS.BILLING.CHECK_QUOTA, {
+            orgId,
+            metric: 'collab.meetings.hours',
+            delta: estimatedHours,
+          })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       );
       if (quota?.allowed === false) {
         throw new RpcException({
@@ -338,6 +348,7 @@ export class MeetingService {
       }
     } catch (err) {
       if (err instanceof RpcException) throw err;
+      // Billing down / timeout must not block meeting create.
     }
 
     const passcodeEnabled = input.passcodeEnabled ?? true;
@@ -896,11 +907,13 @@ export class MeetingService {
     );
     if (durationHours > 0) {
       firstValueFrom(
-        this.billingClient.send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
-          orgId: meeting.organizationId,
-          metric: 'collab.meetings.hours',
-          delta: durationHours,
-        }),
+        this.billingClient
+          .send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
+            orgId: meeting.organizationId,
+            metric: 'collab.meetings.hours',
+            delta: durationHours,
+          })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       ).catch(() => undefined);
     }
 
@@ -1038,18 +1051,22 @@ export class MeetingService {
     if (!orgId) return { allowed: false };
     try {
       const result = await firstValueFrom(
-        this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
-          orgId,
-          featureKey: orgIdOrJoin.featureKey,
-        }),
+        this.billingClient
+          .send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
+            orgId,
+            featureKey: orgIdOrJoin.featureKey,
+          })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       );
       // Parent gate: sub-features also require collab.meetings
       if (orgIdOrJoin.featureKey.startsWith('collab.meetings.')) {
         const parent = await firstValueFrom(
-          this.billingClient.send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
-            orgId,
-            featureKey: 'collab.meetings',
-          }),
+          this.billingClient
+            .send(NATS_PATTERNS.BILLING.CHECK_FEATURE, {
+              orgId,
+              featureKey: 'collab.meetings',
+            })
+            .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
         );
         if (!parent?.allowed) return { allowed: false };
       }
