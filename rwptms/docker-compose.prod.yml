@@ -353,6 +353,9 @@ services:
   meeting-svc:
     <<: *backend-service
     command: ["node", "dist/apps/meeting-svc/src/main"]
+    ports:
+      # LiveKit webhook + health (Nginx / host scrape). Keep loopback-only.
+      - '127.0.0.1:${MEETING_HTTP_PORT:-3014}:3014'
     depends_on:
       postgres-meeting:
         condition: service_healthy
@@ -364,6 +367,9 @@ services:
   collab-svc:
     <<: *backend-service
     command: ["node", "dist/apps/collab-svc/src/main"]
+    ports:
+      # Socket.IO path /collab — Nginx must proxy public COLLAB_WS_URL here.
+      - '127.0.0.1:${COLLAB_HTTP_PORT:-3025}:3025'
     depends_on:
       postgres-collab:
         condition: service_healthy
@@ -465,19 +471,22 @@ services:
       - rwptms_network
 
   livekit-egress:
+    # Keep official entrypoint so PulseAudio starts (room-composite needs it).
+    # Overriding entrypoint → "pactl: Connection refused" / EGRESS_ABORTED.
     image: ${LIVEKIT_EGRESS_IMAGE:-livekit/egress:v1.8.4}
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        cat <<EOF >/tmp/egress.yaml
+    restart: unless-stopped
+    environment:
+      LIVEKIT_PREFER_SOFTWARE: 'true'
+      EGRESS_CONFIG_BODY: |
         api_key: ${LIVEKIT_API_KEY}
         api_secret: ${LIVEKIT_API_SECRET}
         ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
+        insecure: true
         redis:
           address: redis:6379
-        EOF
-        exec egress --config /tmp/egress.yaml
+    # Required for headless Chrome / room-composite capture.
+    cap_add:
+      - SYS_ADMIN
     depends_on:
       livekit:
         condition: service_started
@@ -765,6 +774,8 @@ services:
       postgres-notion:
         condition: service_healthy
       postgres-meeting:
+        condition: service_healthy
+      postgres-collab:
         condition: service_healthy
       postgres-billing:
         condition: service_healthy
