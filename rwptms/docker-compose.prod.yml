@@ -24,6 +24,8 @@ services:
       - ${RWPTMS_ENV_FILE:-.env.production}
     environment:
       POSTGRES_DB: rwptms_auth
+    ports:
+      - '127.0.0.1:5433:5432'
     volumes:
       - postgres_auth_data:/var/lib/postgresql/data
     healthcheck:
