@@ -135,7 +135,7 @@ const PLANS: Array<{
     tagline: 'Attendance & HR built in',
     maxUsers: 100,
     maxProjects: null,
-    trialDays: 14,
+    trialDays: 0,
     isPublic: true,
     sortOrder: 1,
     features: [
@@ -152,7 +152,7 @@ const PLANS: Array<{
     tagline: 'Full productivity monitoring & reporting',
     maxUsers: 500,
     maxProjects: null,
-    trialDays: 14,
+    trialDays: 0,
     isPublic: true,
     sortOrder: 2,
     features: [
@@ -257,6 +257,9 @@ export class SeedService implements OnApplicationBootstrap {
           }),
         );
         this.logger.log(`Seeded plan: ${p.slug}`);
+      } else if (plan.trialDays !== p.trialDays) {
+        await this.planRepo.update(plan.id, { trialDays: p.trialDays });
+        plan.trialDays = p.trialDays;
       }
 
       // Seed pricing (upsert by planId + interval)

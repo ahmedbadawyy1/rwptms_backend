@@ -82,8 +82,11 @@ nano .env.production
 | `JWT_ACCESS_SECRET` | Path stays `/run/secrets/jwt-access-private.pem` |
 | `JWT_PUBLIC_KEY` | Path stays `/run/secrets/jwt-access-public.pem` |
 | `MFA_ENCRYPTION_KEY` | 64-char hex secret (`openssl rand -hex 32`) |
-| `STRIPE_SECRET_KEY` | Live key from Stripe dashboard |
-| `STRIPE_WEBHOOK_SECRET` | From Stripe webhook settings |
+| `STRIPE_SECRET_KEY` | Test (`sk_test_…`) or live key — enables Checkout |
+| `STRIPE_PUBLISHABLE_KEY` | Matching publishable key |
+| `STRIPE_WEBHOOK_SECRET` | From Dashboard webhook or `stripe listen` (`whsec_…`) |
+| `PUBLIC_APP_URL` | Portal origin for Checkout success/cancel redirects |
+| `BILLING_HTTP_PORT` | billing-svc webhook HTTP port (default `3020`) |
 | `MEILI_MASTER_KEY` | `openssl rand -hex 32` |
 | `SCREENSHOT_SIGNING_KEY` | `openssl rand -hex 32` |
 | `SMTP_PASS` | Gmail app password |

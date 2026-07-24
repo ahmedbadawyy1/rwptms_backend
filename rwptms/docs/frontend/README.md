@@ -23,7 +23,7 @@ This folder is the **single entry point** for building:
    - **[02-TASKIO-PLATFORM-ADMIN-PORTAL.md](./02-TASKIO-PLATFORM-ADMIN-PORTAL.md)** — Route map
 5. **Customer workspace portal:**
    - [01-CUSTOMER-WORKSPACE-PORTAL.md](./01-CUSTOMER-WORKSPACE-PORTAL.md) — Route map, roles
-   - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — Marketing site (pricing, signup, free trial) + payment pages
+   - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — **Billing & payment handoff:** public Pricing, org onboarding, Settings → Billing, upgrade/downgrade, payment-failure UX, platform-admin revenue (maps Professional → `team`, readiness matrix)
    - **[06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md](./06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md)** — Phased plan: usage meters, quota locks, upgrade UX (inside workspace)
 6. Open **per-service docs** under [`apps/`](./apps/) — each has `customer-portal.md` + `platform-admin-portal.md`.
 
@@ -77,6 +77,7 @@ These complement the guides above with request/response examples:
 | Tasks | [api/04-tasks.md](../api/04-tasks.md) |
 | Time | [api/05-time.md](../api/05-time.md) |
 | Billing | [api/32-billing-frontend-integration.md](../api/32-billing-frontend-integration.md) |
+| **Billing UX (all planes)** | **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — portfolio + portal + admin |
 | Multi-org login | [api/36-multi-org-login.md](../api/36-multi-org-login.md) |
 | Communication | [api/26-communication-frontend-integration.md](../api/26-communication-frontend-integration.md) |
 | Notion | [api/28-notion-frontend-integration.md](../api/28-notion-frontend-integration.md) |

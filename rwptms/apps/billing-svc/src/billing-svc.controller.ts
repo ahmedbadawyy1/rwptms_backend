@@ -138,6 +138,7 @@ export class BillingSvcController {
     const url = await this.stripeService.createCheckoutSession({
       ...payload,
       stripeCustomerId: sub?.stripeCustomerId ?? undefined,
+      billingEmail: payload.billingEmail ?? sub?.billingEmail ?? undefined,
     });
     return { url };
   }

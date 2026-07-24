@@ -4,13 +4,15 @@
 **User stories:** PA-E2-02, PA-E4-*  
 **Phase:** 2 (after tenant provisioning works)
 
-**Endpoint contracts:** [api-reference/platform-admin-api.md](../../api-reference/platform-admin-api.md) — Analytics, Plan builder, Coupons, Feature overrides sections
+**Endpoint contracts:** [api-reference/platform-admin-api.md](../../api-reference/platform-admin-api.md) — Analytics, Plan builder, Coupons, Feature overrides sections  
+
+**Cross-app payment UX handoff:** [07-PORTFOLIO-AND-PAYMENT-PAGES.md](../../07-PORTFOLIO-AND-PAYMENT-PAGES.md) (public site + customer portal + this admin plane)
 
 ---
 
 ## 1. Overview
 
-`billing-svc` powers **all revenue UI** in the company admin portal:
+`billing-svc` powers **all revenue UI** in the Taskio platform admin portal:
 
 - SaaS analytics (MRR)
 - Plan & feature catalog
@@ -19,8 +21,47 @@
 - Coupons
 - Per-tenant feature overrides
 
-**Gateway controller:** `PlatformPlanBuilderController`, `PlatformCouponsController`  
-**Role:** `platform_admin` only (support gets 403 on write routes)
+**Gateway controllers:** `PlatformPlanBuilderController`, `PlatformCouponsController`, `PlatformTenantsController`, analytics  
+**Role:** `platform_admin` for writes; support can read analytics/tenants (403 on plan/coupon writes)
+
+### Recommended Admin Dashboard IA (billing)
+
+```text
+Admin Dashboard
+├── Organizations          → /platform/tenants
+├── Users
+├── Subscriptions          → /platform/subscriptions
+├── Plans & Features       → /platform/plans, /features
+├── Coupons / Offers       → /platform/coupons
+├── Failed Payments        → subscriptions?status=past_due (workaround)
+└── Revenue Analytics      → /platform/analytics
+```
+
+| Desired nav item | Ready now? | How |
+|------------------|------------|-----|
+| Organizations | Yes | `GET /platform/tenants`, detail includes subscription |
+| Subscriptions | Yes | `GET /platform/subscriptions?status=` |
+| Revenue Analytics | Yes | `GET /platform/analytics` (`mrr`, `byStatus`, …) |
+| Payments (global ledger) | **No** | Use subscription `status` as payment health |
+| Invoices (all orgs) | **No** | Customer invoices are org-scoped `GET /v1/billing/invoices` only |
+| Failed Payments | **Proxy** | `GET /platform/subscriptions?status=past_due` (+ `unpaid`) |
+| Refunds | **No** | Do not ship refund UI until backend exists |
+
+### Tenant billing summary card
+
+On `GET /platform/tenants/:orgId` (org + subscription + entitlements):
+
+| UI label | Bind |
+|----------|------|
+| Organization | org name / slug |
+| Plan | subscription plan slug (`team` display as Professional if desired) |
+| Status | `active` / `past_due` / `canceled` / … |
+| Users / seats | seats purchased / used |
+| Next billing | `currentPeriodEnd` |
+| Payment status | Derive: `active`→Paid, `past_due`→Failed, `canceled`→Canceled |
+| MRR (est.) | seats × pricePerSeat (monthly) — platform `/analytics` for aggregate |
+
+Staff override: `PATCH /platform/tenants/:orgId/subscription` `{ planSlug, seats, status? }`.
 
 ---
 
@@ -437,22 +478,39 @@ Plan dropdown: load options from `GET /plans`.
 
 ---
 
-## 11. Checklist
+## 11. Failed Payments page (workaround)
 
-- [ ] Analytics on dashboard
+Until a dedicated failed-payments / refunds API exists:
+
+1. Route: `/failed-payments` (or Subscriptions with default filter)
+2. Data: `GET /v1/platform/subscriptions?status=past_due` (also offer `unpaid`)
+3. Columns: org name/id, plan, seats, status, updated/period end, link → `/tenants/:orgId`
+4. Actions: open tenant → adjust subscription / contact customer — **no refund button**
+5. Optional: badge count on nav from `analytics.byStatus.past_due`
+
+---
+
+## 12. Checklist
+
+- [ ] Analytics on dashboard (MRR + status breakdown)
 - [ ] Feature catalog list + create
 - [ ] Plan list + editor with feature matrix + `limitValue`
 - [ ] Plan **Subscribers** tab (`listPlanSubscribers`)
 - [ ] Pricing form + publish to Stripe
-- [ ] Subscriptions table with filters
+- [ ] Subscriptions table with status filters
+- [ ] **Failed Payments** view (`past_due` / `unpaid`)
+- [ ] Tenant detail billing summary card (plan, status, payment health)
 - [ ] Tenant subscription PATCH form
 - [ ] Feature overrides tab with limit
 - [ ] Coupons list + **detail/edit page** + redemptions panel
-- [ ] Hide all routes from `platform_support`
+- [ ] Hide mutating routes from `platform_support`
+- [ ] Do **not** ship Refunds / global Invoices until APIs exist
 
 ---
 
-## 12. Related docs
+## 13. Related docs
 
+- [07-PORTFOLIO-AND-PAYMENT-PAGES.md](../../07-PORTFOLIO-AND-PAYMENT-PAGES.md) — full payment surfaces handoff
 - [03-PLATFORM-ADMIN-IMPLEMENTATION-PLAN.md](../../03-PLATFORM-ADMIN-IMPLEMENTATION-PLAN.md) Phase 2
 - [api/32-billing-frontend-integration.md](../../../api/32-billing-frontend-integration.md) (customer checkout — reference only)
+- [apps/billing-svc/customer-portal.md](./customer-portal.md) (org Settings → Billing)

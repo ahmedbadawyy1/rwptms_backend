@@ -1,0 +1,2212 @@
+// =============================================================================
+// RWPTMS / Taskio — ERP Database Schema (DBML)
+// Source of truth: TypeORM entities in apps/*/src/entities
+// Engine: PostgreSQL 16 | ORM: TypeORM
+// Architecture: one database per microservice (no cross-DB foreign keys)
+// Cross-service identity: logical UUID references (documented as comments)
+// Regenerate: node scripts/generate-erp-dbml.js
+// Visualize: https://dbdiagram.io  |  https://dbdocs.io
+// =============================================================================
+
+Project RWPTMS_ERP {
+  database_type: 'PostgreSQL'
+  Note: '''
+    Workforce productivity ERP (Auth, HR directory, Projects, Issues,
+    Time/Attendance, Monitoring, Billing, Meetings, Knowledge base).
+    Classic inventory / GL / procurement modules are not part of this system.
+  '''
+}
+
+// Application-level enums (stored as varchar in PostgreSQL)
+Enum user_role {
+  org_admin
+  manager
+  employee
+}
+
+Enum user_status {
+  active
+  inactive
+  invited
+  suspended
+}
+
+Enum auth_user_status {
+  active
+  invited
+  suspended
+  inactive
+  locked_temp
+}
+
+Enum issue_type {
+  epic
+  story
+  task
+  bug
+  subtask
+}
+
+Enum issue_priority {
+  Critical
+  High
+  Medium
+  Low
+  Trivial
+}
+
+Enum leave_type {
+  vacation
+  sick
+  personal
+  unpaid
+  other
+}
+
+Enum leave_status {
+  pending
+  approved
+  rejected
+}
+
+Enum work_session_status {
+  active
+  on_break
+  completed
+}
+
+Enum subscription_status {
+  trialing
+  active
+  past_due
+  canceled
+  unpaid
+  paused
+}
+
+Enum deployment_type {
+  cloud_shared
+  cloud_dedicated
+  on_prem
+}
+
+Enum app_category {
+  uncategorized
+  productive
+  unproductive
+  neutral
+}
+
+Enum support_ticket_status {
+  open
+  in_progress
+  waiting_customer
+  resolved
+  closed
+}
+
+// =============================================================================
+// ERP Module: Auth & Identity
+// Service: auth-svc  |  Database: rwptms_auth
+// =============================================================================
+
+TableGroup rwptms_auth [color: #6366F1] {
+  auth_users
+  idp_connections
+  invitation_tokens
+  mfa_secrets
+  oauth_authorization_codes
+  oauth_clients
+  org_api_keys
+  password_reset_tokens
+  refresh_tokens
+  scim_groups
+  scim_tokens
+}
+
+Table auth_users {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  email varchar [unique, not null]
+  password_hash varchar [not null]
+  status varchar(20) [not null, default: 'invited', note: 'enum auth_user_status']
+  mfa_enabled boolean [not null, default: false]
+  mfa_secret varchar [null]
+  failed_login_attempts int [not null, default: 0]
+  locked_until timestamptz [null]
+  last_login_at timestamptz [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table idp_connections {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  protocol varchar(10) [not null, default: 'oidc']
+  enabled boolean [not null, default: false]
+  issuer_url varchar(512) [null]
+  client_id varchar(255) [null]
+  client_secret_enc text [null]
+  metadata_url varchar(512) [null]
+  entity_id varchar(512) [null]
+  acs_url varchar(512) [null]
+  certificate text [null]
+  group_mapping jsonb [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table invitation_tokens {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  token_hash varchar [unique, not null]
+  org_id uuid [not null]
+  email varchar [not null]
+  role varchar(20) [not null]
+  expires_at timestamptz [not null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table mfa_secrets {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [unique, not null]
+  encrypted_secret varchar [not null]
+  backup_codes jsonb[] [not null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table oauth_authorization_codes {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  code varchar(128) [not null]
+  client_id varchar(64) [not null]
+  user_id uuid [not null]
+  org_id uuid [not null]
+  code_challenge varchar(256) [not null]
+  code_challenge_method varchar(10) [not null, default: 'S256']
+  scopes text[] [not null]
+  redirect_uri varchar(512) [not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table oauth_clients {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  org_id uuid [not null]
+  name varchar(120) [not null]
+  client_id varchar(64) [not null]
+  client_secret_hash varchar(128) [null]
+  redirect_uris text[] [not null]
+  scopes text[] [not null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table org_api_keys {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  org_id uuid [not null]
+  name varchar(120) [not null]
+  key_prefix varchar(24) [not null]
+  secret_hash varchar(128) [not null]
+  scopes text[] [not null]
+  expires_at timestamptz [null]
+  last_used_at timestamptz [null]
+  created_by uuid [null]
+  revoked_at timestamptz [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table password_reset_tokens {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  token_hash varchar [unique, not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz [null]
+  ip_address varchar(45) [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table refresh_tokens {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  token_hash varchar [unique, not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz [null]
+  ip_address varchar(45) [null]
+  user_agent text [null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table scim_groups {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  display_name varchar(200) [not null]
+  external_id varchar(200) [null]
+  mapped_role varchar(40) [null]
+  member_user_ids uuid[] [not null]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+Table scim_tokens {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  token_hash varchar(128) [not null]
+  token_prefix varchar(12) [not null]
+  active boolean [not null, default: true]
+  Note: 'Auth & Identity — auth-svc'
+}
+
+// =============================================================================
+// ERP Module: Organization & HR Directory
+// Service: user-svc  |  Database: rwptms_users
+// =============================================================================
+
+TableGroup rwptms_users [color: #0EA5E9] {
+  organizations
+  team_members
+  teams
+  users
+}
+
+Table organizations {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  name varchar(255) [not null]
+  slug varchar(255) [unique, not null]
+  logo_url varchar(512) [null]
+  plan varchar(50) [not null, default: 'starter']
+  max_users int [not null, default: 10]
+  timezone varchar(50) [not null, default: 'UTC']
+  work_start_time time [not null, default: '09:00']
+  work_end_time time [not null, default: '17:00']
+  work_days varchar(50) [not null, default: '1,2,3,4,5']
+  is_active boolean [not null, default: true]
+  tenant_tier varchar(30) [not null, default: 'shared']
+  db_connection_key varchar(100) [null]
+  custom_domain varchar(255) [null]
+  terms_accepted_at timestamptz [null]
+  terms_version varchar(20) [null]
+  branding jsonb [null]
+  legal_hold boolean [not null, default: false]
+  Note: 'Organization & HR Directory — user-svc'
+}
+
+Table team_members {
+  id uuid [pk, note: 'auto-generated']
+  joined_at timestamptz [not null, note: 'created']
+  team_id uuid [not null]
+  user_id uuid [not null]
+
+  indexes {
+    (team_id, user_id) [unique]
+  }
+  Note: 'Organization & HR Directory — user-svc'
+}
+
+Table teams {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(255) [not null]
+  description text [null]
+  manager_id uuid [null]
+  color varchar(20) [null]
+  Note: 'Organization & HR Directory — user-svc'
+}
+
+Table users {
+  id uuid [pk]
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  auth_user_id uuid [not null]
+  organization_id uuid [not null]
+  email varchar(255) [not null]
+  first_name varchar(255) [not null]
+  last_name varchar(255) [not null]
+  avatar_url varchar(512) [null]
+  role varchar(20) [not null, note: 'enum user_role']
+  status varchar(20) [not null, default: 'active', note: 'enum user_status']
+  department varchar(255) [null]
+  job_title varchar(255) [null]
+  phone varchar(50) [null]
+  timezone varchar(50) [not null, default: 'UTC']
+
+  indexes {
+    (organization_id, email) [unique]
+  }
+  Note: 'Organization & HR Directory — user-svc'
+}
+
+// =============================================================================
+// ERP Module: Projects & Delivery
+// Service: project-svc  |  Database: rwptms_projects
+// =============================================================================
+
+TableGroup rwptms_projects [color: #22C55E] {
+  automation_rules
+  kanban_columns
+  project_boards
+  project_field_definitions
+  project_key_sequences
+  project_labels
+  project_members
+  project_team_member_exclusions
+  project_teams
+  project_templates
+  project_versions
+  projects
+  sprint_snapshots
+  sprints
+  workflows
+}
+
+Table automation_rules {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  project_id uuid [not null]
+  name varchar(200) [not null]
+  trigger_type varchar(64) [not null]
+  trigger_config jsonb [not null]
+  condition_type varchar(64) [not null]
+  condition_config jsonb [not null]
+  action_type varchar(64) [not null]
+  action_config jsonb [not null]
+  is_active boolean [not null, default: false]
+  template_key varchar(64) [null]
+
+  indexes {
+    (project_id, template_key) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table kanban_columns {
+  id uuid [pk, note: 'auto-generated']
+  project_id uuid [not null]
+  board_id uuid [null]
+  name varchar(100) [not null]
+  position int [not null]
+  color varchar(20) [null, default: '#94A3B8']
+  is_done_col boolean [not null, default: false]
+  mapped_status_ids text[] [not null]
+
+  indexes {
+    (board_id, position) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_boards {
+  id uuid [pk, note: 'auto-generated']
+  project_id uuid [not null]
+  name varchar(120) [not null, default: 'Default Board']
+  is_default boolean [not null, default: false]
+  workflow_id uuid [null]
+  columns jsonb [not null]
+  swimlane_type varchar(50) [null]
+  wip_limits jsonb [null]
+  board_filter jsonb [null]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_field_definitions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  project_id uuid [not null]
+  organization_id uuid [not null]
+  field_key varchar(64) [not null]
+  label varchar(120) [not null]
+  type varchar(32) [not null]
+  options jsonb[] [not null]
+  required boolean [not null, default: false]
+  position int [not null, default: 0]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_key_sequences {
+  project_id uuid [pk]
+  last_issue_number int [not null, default: 0]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_labels {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  name varchar(100) [not null]
+  color varchar(7) [null]
+
+  indexes {
+    (project_id, name) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_members {
+  id uuid [pk, note: 'auto-generated']
+  joined_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  user_id uuid [not null]
+  role varchar(30) [not null]
+
+  indexes {
+    (project_id, user_id) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_team_member_exclusions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  team_id uuid [not null]
+  user_id uuid [not null]
+
+  indexes {
+    (project_id, team_id, user_id) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_teams {
+  id uuid [pk, note: 'auto-generated']
+  project_id uuid [not null]
+  team_id uuid [not null]
+
+  indexes {
+    (project_id, team_id) [unique]
+  }
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_templates {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  slug varchar(120) [not null]
+  name varchar(200) [not null]
+  description text [null]
+  default_columns jsonb[] [not null]
+  default_issue_types jsonb[] [not null]
+  wiki_page_tree jsonb [null]
+  is_builtin boolean [not null, default: false]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table project_versions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  name varchar(150) [not null]
+  description text [null]
+  release_date date [null]
+  status varchar(30) [not null, default: 'unreleased']
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table projects {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(150) [not null]
+  key varchar(10) [unique, not null]
+  description text [null]
+  start_date date [null]
+  target_date date [null]
+  estimated_hours decimal [null]
+  type varchar(20) [not null, default: 'scrum']
+  lead_id uuid [null]
+  icon_url varchar(500) [null]
+  color varchar(7) [not null, default: '#6366F1']
+  is_private boolean [not null, default: false]
+  status varchar(20) [not null, default: 'active']
+  created_by uuid [not null]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table sprint_snapshots {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  sprint_id uuid [not null]
+  project_id uuid [not null]
+  payload jsonb [not null]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table sprints {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  name varchar(100) [not null]
+  goal text [null]
+  status varchar(20) [not null, default: 'created']
+  start_date date [null]
+  end_date date [null]
+  started_at timestamptz [null]
+  completed_at timestamptz [null]
+  is_archived boolean [not null, default: false]
+  archived_at timestamptz [null]
+  velocity int [null]
+  capacity int [null]
+  created_by uuid [not null]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+Table workflows {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  project_id uuid [not null]
+  name varchar(120) [not null]
+  is_default boolean [not null, default: false]
+  config_v2 jsonb [not null]
+  Note: 'Projects & Delivery — project-svc'
+}
+
+// =============================================================================
+// ERP Module: Work Items & Issues
+// Service: task-svc  |  Database: rwptms_tasks
+// =============================================================================
+
+TableGroup rwptms_tasks [color: #84CC16] {
+  issue_activity
+  issue_attachments
+  issue_comments
+  issue_links
+  issue_sequences
+  issue_status_history
+  issue_watchers
+  issues
+  worklogs
+}
+
+Table issue_activity {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  issue_id uuid [not null]
+  actor_user_id uuid [not null]
+  action varchar(64) [not null]
+  payload jsonb [not null]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_attachments {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  issue_id uuid [not null]
+  user_id uuid [not null]
+  file_name varchar(255) [not null]
+  file_size bigint [null]
+  file_type varchar(100) [null]
+  storage_path varchar(500) [null]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_comments {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  issue_id uuid [not null]
+  user_id uuid [not null]
+  content text [not null]
+  is_edited boolean [not null, default: false]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_links {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  source_id uuid [not null]
+  target_id uuid [not null]
+  link_type varchar(30) [not null]
+  created_by varchar [not null]
+
+  indexes {
+    (source_id, target_id, link_type) [unique]
+  }
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_sequences {
+  project_id uuid [pk]
+  last_number int [not null, default: 0]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_status_history {
+  id uuid [pk, note: 'auto-generated']
+  changed_at timestamptz [not null, note: 'created']
+  issue_id uuid [not null]
+  from_status varchar(50) [null]
+  to_status varchar(50) [not null]
+  transition_note text [null]
+  changed_by varchar [not null]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issue_watchers {
+  issue_id uuid [pk]
+  user_id uuid [pk]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table issues {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  project_id uuid [not null]
+  organization_id uuid [not null]
+  key varchar(20) [unique, not null]
+  title varchar(255) [not null]
+  description text [null]
+  issue_type varchar(20) [not null, note: 'enum issue_type']
+  status varchar(50) [not null, default: 'Backlog']
+  priority varchar(20) [not null, default: 'Medium', note: 'enum issue_priority']
+  assignee_id uuid [null]
+  reporter_id uuid [not null]
+  epic_id uuid [null]
+  version_id uuid [null]
+  parent_id uuid [null]
+  sprint_id uuid [null]
+  story_points smallint [null]
+  original_est int [not null, default: 0]
+  remaining_est int [not null, default: 0]
+  time_logged int [not null, default: 0]
+  rank varchar(64) [not null, default: 'U']
+  due_date date [null]
+  start_date date [null]
+  recurrence_rule jsonb [null]
+  recurrence_parent_id uuid [null]
+  labels text[] [not null]
+  custom_fields jsonb [not null]
+  started_at timestamptz [null]
+  completed_at timestamptz [null]
+  resolution varchar(50) [null]
+  created_by uuid [not null]
+  deleted_at timestamptz [null]
+  Note: 'Work Items & Issues — task-svc'
+}
+
+Table worklogs {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  issue_id uuid [not null]
+  user_id uuid [not null]
+  time_spent int [not null]
+  logged_date date [not null]
+  comment text [null]
+  source varchar(20) [not null, default: 'manual']
+  Note: 'Work Items & Issues — task-svc'
+}
+
+// =============================================================================
+// ERP Module: Time, Attendance & Leave
+// Service: time-svc  |  Database: rwptms_time
+// =============================================================================
+
+TableGroup rwptms_time [color: #F59E0B] {
+  attendance_dispute_audit
+  attendance_disputes
+  holiday_calendar
+  leave_requests
+  location_policies
+  session_reconciliation_logs
+  shift_assignments
+  shifts
+  task_sessions
+  work_mode_policies
+  work_session_breaks
+  work_sessions
+}
+
+Table attendance_dispute_audit {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  dispute_id uuid [not null]
+  actor_user_id uuid [not null]
+  action varchar(40) [not null]
+  payload jsonb [not null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table attendance_disputes {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  work_session_id uuid [null]
+  date date [not null]
+  category varchar(60) [not null]
+  reason text [not null]
+  status varchar(20) [not null, default: 'pending']
+  manager_note text [null]
+  reviewed_by uuid [null]
+  reviewed_at timestamptz [null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table holiday_calendar {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  date date [not null]
+  name varchar(120) [not null]
+  region varchar(80) [null]
+  is_working_day boolean [not null, default: false]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table leave_requests {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  start_date date [not null]
+  end_date date [not null]
+  type varchar(20) [not null]
+  status varchar(20) [not null, default: 'pending']
+  daily_fraction decimal [not null, default: 1]
+  reason text [null]
+  manager_note text [null]
+  approved_by uuid [null]
+  approved_at timestamptz [null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table location_policies {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(120) [not null]
+  user_id uuid [null]
+  team_id uuid [null]
+  allowed_location_lat decimal [not null]
+  allowed_location_lng decimal [not null]
+  allowed_radius_km decimal [not null, default: 2]
+  enforce_on_checkin boolean [not null, default: true]
+  enforce_on_checkout boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table session_reconciliation_logs {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  work_session_id uuid [null]
+  sync_started_at timestamptz [null]
+  sync_ended_at timestamptz [null]
+  records_count int [not null, default: 0]
+  status varchar(30) [not null, default: 'applied']
+  conflict_reason text [null]
+  client_clock_drift_ms int [null]
+  payload jsonb [not null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table shift_assignments {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  shift_id uuid [not null]
+  user_id uuid [null]
+  team_id uuid [null]
+  start_date date [null]
+  end_date date [null]
+  is_active boolean [not null, default: true]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table shifts {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(120) [not null]
+  start_time varchar(5) [not null]
+  end_time varchar(5) [not null]
+  timezone varchar(64) [not null, default: 'UTC']
+  expected_hours decimal [not null, default: 8]
+  grace_period_mins int [not null, default: 0]
+  workdays smallint[] [not null]
+  is_active boolean [not null, default: true]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table task_sessions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  task_id uuid [not null]
+  user_id uuid [not null]
+  status varchar(20) [not null]
+  started_at timestamptz [not null]
+  paused_at timestamptz [null]
+  ended_at timestamptz [null]
+  duration_secs int [null]
+  accumulated_secs int [not null, default: 0]
+  notes text [null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table work_mode_policies {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(120) [not null]
+  mode varchar(20) [not null]
+  user_id uuid [null]
+  team_id uuid [null]
+  strict_location boolean [not null, default: false]
+  strict_tracking boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table work_session_breaks {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  work_session_id uuid [not null]
+  break_type varchar(20) [not null]
+  started_at timestamptz [not null]
+  ended_at timestamptz [null]
+  duration_secs int [null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+Table work_sessions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  status varchar(20) [not null]
+  checked_in_at timestamptz [not null]
+  checked_out_at timestamptz [null]
+  effective_start_time timestamptz [null]
+  effective_end_time timestamptz [null]
+  total_secs int [null]
+  active_secs int [null]
+  idle_secs int [null]
+  effective_work_secs int [null]
+  effective_active_secs int [null]
+  effective_idle_secs int [null]
+  overtime_seconds int [null]
+  idle_overtime_seconds int [null]
+  net_overtime_seconds int [null]
+  productivity_pct decimal [null]
+  date date [not null]
+  shift_id uuid [null]
+  shift_name varchar(120) [null]
+  shift_timezone varchar(64) [null]
+  shift_start_local varchar(5) [null]
+  shift_end_local varchar(5) [null]
+  expected_shift_secs int [null]
+  is_late boolean [not null, default: false]
+  left_early boolean [not null, default: false]
+  auto_checkout boolean [not null, default: false]
+  check_in_lat decimal [null]
+  check_in_lng decimal [null]
+  check_out_lat decimal [null]
+  check_out_lng decimal [null]
+  location_validation_status varchar(20) [null]
+  location_override_by uuid [null]
+  location_override_reason text [null]
+  ip_address varchar(45) [null]
+  agent_version varchar(50) [null]
+  Note: 'Time, Attendance & Leave — time-svc'
+}
+
+// =============================================================================
+// ERP Module: Workforce Monitoring
+// Service: agent-svc  |  Database: rwptms_agent
+// =============================================================================
+
+TableGroup rwptms_agent [color: #EF4444] {
+  activity_logs
+  agent_installations
+  app_classifications
+}
+
+Table activity_logs {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  work_session_id uuid [null]
+  organization_id uuid [not null]
+  app_name varchar(255) [not null]
+  window_title varchar(500) [null]
+  active_tab_url varchar(2048) [null]
+  activity_type varchar(20) [not null]
+  app_category varchar(30) [not null, default: 'uncategorized']
+  started_at timestamptz [not null]
+  ended_at timestamptz [null]
+  duration_secs int [null]
+  recorded_at timestamptz [not null]
+  Note: 'Workforce Monitoring — agent-svc'
+}
+
+Table agent_installations {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  platform varchar(20) [not null]
+  agent_version varchar(50) [null]
+  hostname varchar(255) [not null]
+  first_seen_at timestamptz [not null]
+  last_seen_at timestamptz [not null]
+  is_active boolean [not null, default: true]
+  signing_key_hash varchar(255) [null]
+  Note: 'Workforce Monitoring — agent-svc'
+}
+
+Table app_classifications {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [null]
+  app_name varchar(255) [not null]
+  match_pattern varchar(255) [null]
+  category varchar(30) [not null]
+  is_global boolean [not null, default: false]
+  created_by uuid [null]
+  Note: 'Workforce Monitoring — agent-svc'
+}
+
+// =============================================================================
+// ERP Module: Workforce Monitoring
+// Service: screenshot-svc  |  Database: rwptms_screenshots
+// =============================================================================
+
+TableGroup rwptms_screenshots [color: #F43F5E] {
+  screenshots
+}
+
+Table screenshots {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  work_session_id uuid [null]
+  organization_id uuid [not null]
+  status varchar(20) [not null, default: 'pending']
+  storage_path varchar(512) [null]
+  file_size bigint [null]
+  thumbnail_path varchar(512) [null]
+  checksum varchar(64) [null]
+  captured_at timestamptz [not null]
+  window_title varchar(500) [null]
+  uploaded_at timestamptz [null]
+  retention_days int [not null, default: 30]
+  expires_at timestamptz [null]
+  Note: 'Workforce Monitoring — screenshot-svc'
+}
+
+// =============================================================================
+// ERP Module: Analytics & KPIs
+// Service: report-svc  |  Database: rwptms_reports
+// =============================================================================
+
+TableGroup rwptms_reports [color: #A855F7] {
+  app_usage_summaries
+  dashboard_widgets
+  kpi_alerts
+  kpi_thresholds
+  productivity_reports
+  productivity_targets
+  report_exports
+  saved_views
+  standup_summaries
+}
+
+Table app_usage_summaries {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  report_date date [not null]
+  app_name varchar(255) [not null]
+  app_category varchar(30) [null]
+  total_secs int [not null, default: 0]
+  pct_of_day decimal [null]
+  generated_at timestamptz [not null]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table dashboard_widgets {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  layout_json jsonb[] [not null]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table kpi_alerts {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  threshold_id uuid [not null]
+  metric_name varchar(100) [not null]
+  metric_value decimal [not null]
+  severity varchar(20) [not null]
+  triggered_at timestamptz [not null]
+  resolved_at timestamptz [null]
+  is_resolved boolean [not null, default: false]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table kpi_thresholds {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  organization_id uuid [not null]
+  metric_name varchar(100) [not null]
+  warning_threshold decimal [null]
+  critical_threshold decimal [null]
+  alert_manager boolean [not null, default: true]
+  alert_employee boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table productivity_reports {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  report_date date [not null]
+  period varchar(20) [not null, default: 'day']
+  total_work_secs int [not null, default: 0]
+  active_secs int [not null, default: 0]
+  idle_secs int [not null, default: 0]
+  effective_work_secs int [not null, default: 0]
+  focus_secs int [not null, default: 0]
+  expected_shift_secs int [not null, default: 0]
+  overtime_secs int [not null, default: 0]
+  net_overtime_secs int [not null, default: 0]
+  productivity_pct decimal [null]
+  raw_productivity_score decimal [null]
+  policy_adjusted_productivity_score decimal [null]
+  active_ratio decimal [null]
+  focus_ratio decimal [null]
+  task_efficiency_ratio decimal [null]
+  idle_penalty decimal [null]
+  tasks_started int [not null, default: 0]
+  tasks_completed int [not null, default: 0]
+  tasks_overdue int [not null, default: 0]
+  story_points_completed decimal [not null, default: 0]
+  expected_story_points decimal [not null, default: 0]
+  estimated_hours decimal [not null, default: 0]
+  actual_hours decimal [not null, default: 0]
+  efficiency_pct decimal [null]
+  top_app varchar(255) [null]
+  productive_app_pct decimal [null]
+  distracting_app_pct decimal [null]
+  attendance_status varchar(30) [not null, default: 'present']
+  is_late boolean [not null, default: false]
+  left_early boolean [not null, default: false]
+  is_holiday boolean [not null, default: false]
+  is_on_leave boolean [not null, default: false]
+  score_confidence varchar(12) [not null, default: 'medium']
+  confidence_reasons jsonb[] [not null]
+  policy_snapshot jsonb [not null]
+  fairness_flags jsonb[] [not null]
+  requires_human_review boolean [not null, default: false]
+  generated_at timestamptz [not null]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table productivity_targets {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  user_id uuid [null]
+  team_id uuid [null]
+  period varchar(20) [not null, default: 'day']
+  expected_story_points decimal [null]
+  expected_tasks int [null]
+  effective_from date [null]
+  effective_to date [null]
+  is_active boolean [not null, default: true]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table report_exports {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  requested_by uuid [not null]
+  report_type varchar(50) [not null]
+  format varchar(10) [not null]
+  parameters jsonb [null]
+  status varchar(20) [not null, default: 'pending']
+  file_path varchar(512) [null]
+  file_size bigint [null]
+  generated_at timestamptz [null]
+  expires_at timestamptz [null]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table saved_views {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  name varchar(120) [not null]
+  entity_type varchar(32) [not null]
+  filter_json jsonb [not null]
+  is_shared boolean [not null, default: false]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+Table standup_summaries {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  organization_id uuid [not null]
+  user_id uuid [not null]
+  target_user_id uuid [not null]
+  summary_date date [not null]
+  summary_text text [not null]
+  source varchar(20) [not null, default: 'rule_based']
+  model varchar(120) [null]
+  context jsonb [not null]
+  Note: 'Analytics & KPIs — report-svc'
+}
+
+// =============================================================================
+// ERP Module: Notifications & Integrations
+// Service: notif-svc  |  Database: rwptms_notif
+// =============================================================================
+
+TableGroup rwptms_notif [color: #EC4899] {
+  notification_preferences
+  notifications
+  webhook_deliveries
+  webhooks
+}
+
+Table notification_preferences {
+  id uuid [pk, note: 'auto-generated']
+  updated_at timestamptz [not null, note: 'updated']
+  user_id uuid [unique, not null]
+  email_enabled boolean [not null, default: true]
+  in_app_enabled boolean [not null, default: true]
+  task_overdue boolean [not null, default: true]
+  task_assigned boolean [not null, default: true]
+  kpi_breach boolean [not null, default: true]
+  report_ready boolean [not null, default: true]
+  daily_summary boolean [not null, default: true]
+  chat_messages boolean [not null, default: true]
+  dm_messages boolean [not null, default: true]
+  Note: 'Notifications & Integrations — notif-svc'
+}
+
+Table notifications {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  type varchar(50) [not null]
+  status varchar(20) [not null, default: 'unread']
+  title varchar(255) [not null]
+  body text [null]
+  reference_type varchar(100) [null]
+  reference_id uuid [null]
+  data jsonb [null]
+  read_at timestamptz [null]
+  Note: 'Notifications & Integrations — notif-svc'
+}
+
+Table webhook_deliveries {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  webhook_id uuid [not null]
+  event varchar(100) [not null]
+  payload jsonb [not null]
+  http_status int [null]
+  response_body text [null]
+  attempt_count int [not null, default: 1]
+  next_retry_at timestamptz [null]
+  delivered_at timestamptz [null]
+  Note: 'Notifications & Integrations — notif-svc'
+}
+
+Table webhooks {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(255) [not null]
+  url varchar(1000) [not null]
+  secret varchar(255) [not null]
+  events text[] [not null]
+  is_active boolean [not null, default: true]
+  created_by uuid [not null]
+  Note: 'Notifications & Integrations — notif-svc'
+}
+
+// =============================================================================
+// ERP Module: Admin & Org Policy
+// Service: admin-svc  |  Database: rwptms_admin
+// =============================================================================
+
+TableGroup rwptms_admin [color: #64748B] {
+  agent_versions
+  audit_logs
+  monitoring_policies
+  policy_acknowledgements
+  system_settings
+}
+
+Table agent_versions {
+  id uuid [pk, note: 'auto-generated']
+  version varchar(50) [unique, not null]
+  platform varchar(20) [not null, default: 'all']
+  release_notes text [null]
+  download_url varchar(512) [null]
+  checksum varchar(255) [null]
+  is_mandatory boolean [not null, default: false]
+  released_at timestamptz [not null]
+  Note: 'Admin & Org Policy — admin-svc'
+}
+
+Table audit_logs {
+  id uuid [pk, note: 'auto-generated']
+  organization_id uuid [not null]
+  user_id uuid [null]
+  action varchar(100) [not null]
+  resource_type varchar(100) [not null]
+  resource_id uuid [null]
+  old_values jsonb [null]
+  new_values jsonb [null]
+  ip_address varchar(45) [null]
+  user_agent text [null]
+  performed_at timestamptz [not null]
+  Note: 'Admin & Org Policy — admin-svc'
+}
+
+Table monitoring_policies {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [unique, not null]
+  screenshots_enabled boolean [not null, default: false]
+  screenshot_interval_mins int [not null, default: 10]
+  screenshot_retention_days int [not null, default: 30]
+  idle_threshold_mins int [not null, default: 5]
+  track_window_titles boolean [not null, default: true]
+  employees_can_view_own boolean [not null, default: true]
+  policy_version int [not null, default: 1]
+  policy_acknowledged_at timestamptz [null]
+  Note: 'Admin & Org Policy — admin-svc'
+}
+
+Table policy_acknowledgements {
+  id uuid [pk, note: 'auto-generated']
+  acknowledged_at timestamptz [not null, note: 'created']
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  policy_version int [not null]
+  ip_address varchar(45) [null]
+
+  indexes {
+    (user_id, organization_id) [unique]
+  }
+  Note: 'Admin & Org Policy — admin-svc'
+}
+
+Table system_settings {
+  id uuid [pk, note: 'auto-generated']
+  updated_at timestamptz [not null, note: 'updated']
+  key varchar(200) [unique, not null]
+  value text [null]
+  description text [null]
+  updated_by uuid [null]
+  Note: 'Admin & Org Policy — admin-svc'
+}
+
+// =============================================================================
+// ERP Module: Chat & Voice
+// Service: comm-svc  |  Database: rwptms_comm
+// =============================================================================
+
+TableGroup rwptms_comm [color: #14B8A6] {
+  channel_members
+  channels
+  message_attachments
+  messages
+  voice_participants
+  voice_rooms
+}
+
+Table channel_members {
+  id uuid [pk, note: 'auto-generated']
+  joined_at timestamptz [not null, note: 'created']
+  channel_id uuid [not null]
+  user_id uuid [not null]
+  role varchar(20) [not null, default: 'member']
+  last_read_at timestamptz [null]
+  is_muted boolean [not null, default: false]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+Table channels {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  name varchar(80) [not null]
+  slug varchar(80) [not null]
+  description text [null]
+  type varchar(20) [not null]
+  team_id uuid [null]
+  is_readonly boolean [not null, default: false]
+  is_archived boolean [not null, default: false]
+  created_by uuid [not null]
+  ended_at timestamptz [null]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+Table message_attachments {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  message_id uuid [not null]
+  file_name varchar(255) [not null]
+  file_size bigint [null]
+  file_type varchar(100) [null]
+  storage_path varchar(500) [null]
+  thumbnail varchar(500) [null]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+Table messages {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  channel_id uuid [not null]
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  content text [null]
+  content_type varchar(20) [not null, default: 'text']
+  parent_id uuid [null]
+  is_edited boolean [not null, default: false]
+  is_deleted boolean [not null, default: false]
+  reactions jsonb[] [not null]
+  mentions uuid[] [null]
+  is_pinned boolean [not null, default: false]
+  edited_at timestamptz [null]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+Table voice_participants {
+  id uuid [pk, note: 'auto-generated']
+  joined_at timestamptz [not null, note: 'created']
+  room_id uuid [not null]
+  user_id uuid [not null]
+  left_at timestamptz [null]
+  is_muted boolean [not null, default: false]
+  is_video boolean [not null, default: false]
+  is_screen_sharing boolean [not null, default: false]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+Table voice_rooms {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  channel_id uuid [not null]
+  organization_id uuid [not null]
+  name varchar(80) [not null]
+  livekit_room varchar(120) [unique, null]
+  is_active boolean [not null, default: true]
+  max_participants int [not null, default: 50]
+  created_by uuid [not null]
+  ended_at timestamptz [null]
+  Note: 'Chat & Voice — comm-svc'
+}
+
+// =============================================================================
+// ERP Module: Meetings
+// Service: meeting-svc  |  Database: rwptms_meeting
+// =============================================================================
+
+TableGroup rwptms_meeting [color: #06B6D4] {
+  meeting_attachment
+  meeting_chat_audit_log
+  meeting_engagement_event
+  meeting_moderation_event
+  meeting_participants
+  meeting_recording_event
+  meeting_recording
+  meetings
+}
+
+Table meeting_attachment {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  uploaded_by_user_id uuid [null]
+  uploaded_by_participant_id uuid [null]
+  file_name varchar(512) [not null]
+  mime_type varchar(128) [not null]
+  size_bytes int [not null]
+  storage_key varchar(1024) [not null]
+  scan_status varchar(32) [not null, default: 'pending']
+  uploaded_at timestamptz [not null]
+  expires_at timestamptz [null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_chat_audit_log {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  sender_user_id uuid [null]
+  guest_display_name varchar(255) [null]
+  body text [not null]
+  message_type varchar(32) [not null, default: 'text']
+  sent_at timestamptz [not null]
+  purge_at timestamptz [not null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_engagement_event {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  participant_id uuid [null]
+  user_id uuid [null]
+  event_type varchar(32) [not null]
+  emoji varchar(16) [null]
+  occurred_at timestamptz [not null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_moderation_event {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  actor_user_id uuid [null]
+  target_participant_id uuid [null]
+  action varchar(64) [not null]
+  metadata jsonb [not null]
+  occurred_at timestamptz [not null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_participants {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  participant_type varchar(20) [not null]
+  user_id uuid [null]
+  email varchar(255) [null]
+  display_name varchar(255) [null]
+  role varchar(20) [not null, default: 'attendee']
+  rsvp_status varchar(20) [not null, default: 'pending']
+  join_source varchar(20) [not null, default: 'invited']
+  invited_by uuid [null]
+  invited_at timestamptz [null]
+  joined_at timestamptz [null]
+  left_at timestamptz [null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_recording_event {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  meeting_id uuid [not null]
+  actor_user_id uuid [null]
+  actor_participant_id uuid [null]
+  event_type varchar(32) [not null]
+  occurred_at timestamptz [not null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meeting_recording {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  meeting_id uuid [not null]
+  egress_id varchar(128) [unique, not null]
+  status varchar(32) [not null]
+  storage_key text [null]
+  mime_type varchar(128) [null]
+  size_bytes bigint [null]
+  duration_sec int [null]
+  started_by_user_id uuid [not null]
+  started_at timestamptz [not null]
+  stopped_at timestamptz [null]
+  completed_at timestamptz [null]
+  failure_reason text [null]
+  Note: 'Meetings — meeting-svc'
+}
+
+Table meetings {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  host_user_id uuid [not null]
+  title varchar(255) [not null]
+  description text [null]
+  starts_at timestamptz [not null]
+  ends_at timestamptz [not null]
+  timezone varchar(64) [not null, default: 'UTC']
+  status varchar(20) [not null, default: 'scheduled']
+  livekit_room varchar(120) [unique, not null]
+  join_token varchar(64) [unique, not null]
+  passcode_hash varchar(128) [null]
+  passcode_enabled boolean [not null, default: true]
+  reminder_email_enabled boolean [not null, default: false]
+  reminder_email_sent_at timestamptz [null]
+  settings jsonb [not null]
+  linked_task_ids uuid[] [not null]
+  recording_url text [null]
+  recording_duration_sec int [null]
+  whiteboard_id uuid [null]
+  cancelled_at timestamptz [null]
+  ended_at timestamptz [null]
+  Note: 'Meetings — meeting-svc'
+}
+
+// =============================================================================
+// ERP Module: Realtime Collaboration
+// Service: collab-svc  |  Database: rwptms_collab
+// =============================================================================
+
+TableGroup rwptms_collab [color: #2DD4BF] {
+  live_docs
+  whiteboards
+}
+
+Table live_docs {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  meeting_id uuid [unique, not null]
+  organization_id uuid [not null]
+  title varchar(255) [not null, default: 'Meeting notes']
+  created_by varchar(128) [null]
+  content_md text [null]
+  expires_at timestamptz [null]
+  Note: 'Realtime Collaboration — collab-svc'
+}
+
+Table whiteboards {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  last_updated_at timestamptz [not null, note: 'updated']
+  meeting_id uuid [not null]
+  organization_id uuid [not null]
+  created_by varchar(128) [not null]
+  storage_key varchar(1024) [null]
+  snapshot_json text [null]
+  expires_at timestamptz [null]
+  Note: 'Realtime Collaboration — collab-svc'
+}
+
+// =============================================================================
+// ERP Module: Knowledge Base
+// Service: notion-svc  |  Database: rwptms_notion
+// =============================================================================
+
+TableGroup rwptms_notion [color: #8B5CF6] {
+  blocks
+  page_collaborators
+  page_comments
+  page_share_links
+  pages
+}
+
+Table blocks {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  page_id uuid [not null]
+  parent_block_id uuid [null]
+  type varchar(32) [not null]
+  content jsonb [not null]
+  sort_order int [not null, default: 0]
+  Note: 'Knowledge Base — notion-svc'
+}
+
+Table page_collaborators {
+  id uuid [pk, note: 'auto-generated']
+  page_id uuid [not null]
+  user_id uuid [not null]
+  permission varchar(16) [not null]
+  invited_by uuid [not null]
+  invited_at timestamptz [not null]
+  Note: 'Knowledge Base — notion-svc'
+}
+
+Table page_comments {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  page_id uuid [not null]
+  author_id uuid [not null]
+  body text [not null]
+  parent_comment_id uuid [null]
+  deleted_at timestamptz [null]
+  Note: 'Knowledge Base — notion-svc'
+}
+
+Table page_share_links {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  page_id uuid [unique, not null]
+  share_token varchar(64) [not null]
+  is_enabled boolean [not null, default: true]
+  permission varchar(16) [not null, default: 'view']
+  expires_at timestamptz [null]
+  created_by uuid [not null]
+  Note: 'Knowledge Base — notion-svc'
+}
+
+Table pages {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  organization_id uuid [not null]
+  owner_id uuid [not null]
+  parent_id uuid [null]
+  title varchar(255) [not null]
+  page_kind varchar(32) [not null]
+  icon varchar(32) [null]
+  sort_order int [not null, default: 0]
+  metadata jsonb [not null]
+  is_archived boolean [not null, default: false]
+  created_by uuid [not null]
+  deleted_at timestamptz [null]
+  Note: 'Knowledge Base — notion-svc'
+}
+
+// =============================================================================
+// ERP Module: Billing & Entitlements
+// Service: billing-svc  |  Database: rwptms_billing
+// =============================================================================
+
+TableGroup rwptms_billing [color: #EAB308] {
+  billing_events
+  enterprise_licenses
+  features
+  org_addon_purchases
+  org_feature_overrides
+  org_subscriptions
+  org_usage_snapshots
+  plan_features
+  plan_offers
+  plan_pricing
+  plans
+}
+
+Table billing_events {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  org_id uuid [null]
+  event_type varchar(100) [not null]
+  stripe_event_id varchar(120) [null]
+  payload jsonb [null]
+  processed_at timestamptz [null]
+  error_message text [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table enterprise_licenses {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  license_key_hash varchar(255) [not null]
+  plan_id uuid [not null]
+  max_users int [not null, default: 50]
+  valid_from timestamptz [not null]
+  valid_until timestamptz [not null]
+  deployment_fingerprint text [null]
+  is_active boolean [not null, default: true]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table features {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  key varchar(100) [unique, not null]
+  name varchar(150) [not null]
+  description text [null]
+  category varchar(80) [not null, default: 'general']
+  is_active boolean [not null, default: true]
+  sort_order int [not null, default: 0]
+  metering_type varchar(30) [not null, default: 'boolean']
+  default_limit_unit varchar(30) [not null, default: 'per_month']
+  usage_metric_key varchar(100) [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table org_addon_purchases {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  org_id uuid [not null]
+  metric varchar(80) [not null]
+  quantity_added decimal [not null]
+  stripe_payment_intent_id varchar(120) [null]
+  expires_at timestamptz [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table org_feature_overrides {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  feature_key varchar(100) [not null]
+  enabled boolean [not null, default: true]
+  limit_value int [null]
+  expires_at timestamptz [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table org_subscriptions {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  plan_id uuid [not null]
+  billing_interval varchar(10) [not null, default: 'monthly']
+  price_per_seat decimal [not null, default: 0]
+  custom_price_per_seat decimal [null]
+  applied_offer_id uuid [null]
+  status varchar(20) [not null, default: 'active']
+  stripe_customer_id varchar(120) [null]
+  stripe_subscription_id varchar(120) [null]
+  seats_purchased int [not null, default: 1]
+  seats_used int [not null, default: 1]
+  billing_email varchar(255) [null]
+  current_period_start timestamptz [null]
+  current_period_end timestamptz [null]
+  trial_ends_at timestamptz [null]
+  canceled_at timestamptz [null]
+  plan_version int [not null, default: 1]
+  pending_plan_id uuid [null]
+  pending_plan_effective_at timestamptz [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table org_usage_snapshots {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  metric varchar(80) [not null]
+  used decimal [not null, default: 0]
+  period_start timestamptz [null]
+  period_end timestamptz [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table plan_features {
+  id uuid [pk, note: 'auto-generated']
+  plan_id uuid [not null]
+  feature_id uuid [not null]
+  enabled boolean [not null, default: true]
+  limit_value int [null]
+  limit_unit varchar(30) [null]
+  overage_policy varchar(20) [not null, default: 'block']
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table plan_offers {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  plan_id uuid [not null]
+  name varchar(150) [not null]
+  description text [null]
+  offer_type varchar(30) [not null]
+  discount_percent decimal [null]
+  discount_amount decimal [null]
+  coupon_code varchar(80) [unique, null]
+  duration_months int [null]
+  trial_days_override int [null]
+  valid_from timestamptz [null]
+  valid_until timestamptz [null]
+  max_redemptions int [null]
+  redemptions_used int [not null, default: 0]
+  is_public boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  stripe_coupon_id varchar(120) [null]
+  org_id uuid [null]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table plan_pricing {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  plan_id uuid [not null]
+  interval varchar(10) [not null]
+  price_per_seat decimal [not null]
+  currency varchar(3) [not null, default: 'usd']
+  stripe_price_id varchar(120) [null]
+  is_active boolean [not null, default: true]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+Table plans {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  slug varchar(80) [unique, not null]
+  name varchar(150) [not null]
+  description text [null]
+  tagline varchar(200) [null]
+  max_users int [null]
+  max_projects int [null]
+  max_storage_gb int [null]
+  trial_days int [not null, default: 0]
+  min_seats int [not null, default: 1]
+  is_public boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  deployment_type varchar(30) [not null, default: 'cloud_shared']
+  stripe_product_id varchar(120) [null]
+  sort_order int [not null, default: 0]
+  version int [not null, default: 1]
+  Note: 'Billing & Entitlements — billing-svc'
+}
+
+// =============================================================================
+// ERP Module: Platform Ops
+// Service: platform-svc  |  Database: rwptms_platform
+// =============================================================================
+
+TableGroup rwptms_platform [color: #78716C] {
+  platform_audit_events
+  platform_operators
+  platform_refresh_tokens
+}
+
+Table platform_audit_events {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  operator_id uuid [not null]
+  operator_email varchar(255) [not null]
+  action varchar(100) [not null]
+  target_org_id uuid [null]
+  resource_type varchar(100) [null]
+  resource_id uuid [null]
+  old_values jsonb [null]
+  new_values jsonb [null]
+  ip_address varchar(45) [null]
+  user_agent text [null]
+  Note: 'Platform Ops — platform-svc'
+}
+
+Table platform_operators {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  email varchar(255) [unique, not null]
+  password_hash varchar [not null]
+  first_name varchar(255) [not null]
+  last_name varchar(255) [not null]
+  role varchar(30) [not null, default: 'platform_support']
+  status varchar(20) [not null, default: 'active']
+  mfa_enabled boolean [not null, default: false]
+  mfa_secret varchar [null]
+  failed_login_attempts int [not null, default: 0]
+  locked_until timestamptz [null]
+  last_login_at timestamptz [null]
+  Note: 'Platform Ops — platform-svc'
+}
+
+Table platform_refresh_tokens {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  operator_id uuid [not null]
+  token_hash varchar [unique, not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz [null]
+  ip_address varchar(45) [null]
+  user_agent text [null]
+  Note: 'Platform Ops — platform-svc'
+}
+
+// =============================================================================
+// ERP Module: Support
+// Service: support-svc  |  Database: rwptms_support
+// =============================================================================
+
+TableGroup rwptms_support [color: #FB923C] {
+  support_ticket_messages
+  support_tickets
+}
+
+Table support_ticket_messages {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  ticket_id uuid [not null]
+  author_type varchar(20) [not null]
+  author_id uuid [not null]
+  body text [not null]
+  attachments jsonb[] [not null]
+  Note: 'Support — support-svc'
+}
+
+Table support_tickets {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  submitter_user_id uuid [not null]
+  assigned_operator_id uuid [null]
+  subject varchar(255) [not null]
+  category varchar(30) [not null, default: 'other']
+  priority varchar(20) [not null, default: 'normal']
+  status varchar(30) [not null, default: 'open']
+  resolved_at timestamptz [null]
+  Note: 'Support — support-svc'
+}
+
+// =============================================================================
+// ERP Module: Compliance / GDPR
+// Service: compliance-svc  |  Database: rwptms_compliance
+// =============================================================================
+
+TableGroup rwptms_compliance [color: #94A3B8] {
+  compliance_jobs
+}
+
+Table compliance_jobs {
+  id uuid [pk, note: 'auto-generated']
+  created_at timestamptz [not null, note: 'created']
+  updated_at timestamptz [not null, note: 'updated']
+  org_id uuid [not null]
+  requested_by_user_id uuid [not null]
+  type varchar(20) [not null]
+  status varchar(30) [not null, default: 'queued']
+  result jsonb [null]
+  error_message text [null]
+  completed_at timestamptz [null]
+  Note: 'Compliance / GDPR — compliance-svc'
+}
+
+// =============================================================================
+// Same-database foreign keys
+// =============================================================================
+
+Ref: automation_rules.project_id > projects.id [delete: cascade]
+Ref: blocks.page_id > pages.id [delete: cascade]
+Ref: issue_activity.issue_id > issues.id [delete: cascade]
+Ref: issue_attachments.issue_id > issues.id [delete: cascade]
+Ref: issue_comments.issue_id > issues.id [delete: cascade]
+Ref: issue_links.source_id > issues.id [delete: cascade]
+Ref: issue_links.target_id > issues.id [delete: cascade]
+Ref: issue_status_history.issue_id > issues.id [delete: cascade]
+Ref: issue_watchers.issue_id > issues.id [delete: cascade]
+Ref: kanban_columns.project_id > projects.id [delete: cascade]
+Ref: meeting_participants.meeting_id > meetings.id [delete: cascade]
+Ref: mfa_secrets.user_id > auth_users.id [delete: cascade]
+Ref: org_subscriptions.plan_id > plans.id
+Ref: page_collaborators.page_id > pages.id [delete: cascade]
+Ref: page_comments.page_id > pages.id [delete: cascade]
+Ref: page_share_links.page_id > pages.id [delete: cascade]
+Ref: password_reset_tokens.user_id > auth_users.id [delete: cascade]
+Ref: plan_features.feature_id > features.id [delete: cascade]
+Ref: plan_features.plan_id > plans.id [delete: cascade]
+Ref: plan_offers.plan_id > plans.id [delete: cascade]
+Ref: plan_pricing.plan_id > plans.id [delete: cascade]
+Ref: platform_refresh_tokens.operator_id > platform_operators.id [delete: cascade]
+Ref: project_boards.project_id > projects.id [delete: cascade]
+Ref: project_boards.workflow_id > workflows.id [delete: set null]
+Ref: project_key_sequences.project_id > projects.id [delete: cascade]
+Ref: project_labels.project_id > projects.id [delete: cascade]
+Ref: project_members.project_id > projects.id [delete: cascade]
+Ref: project_teams.project_id > projects.id [delete: cascade]
+Ref: project_versions.project_id > projects.id [delete: cascade]
+Ref: refresh_tokens.user_id > auth_users.id [delete: cascade]
+Ref: sprint_snapshots.sprint_id > sprints.id [delete: cascade]
+Ref: sprints.project_id > projects.id [delete: cascade]
+Ref: support_ticket_messages.ticket_id > support_tickets.id [delete: cascade]
+Ref: team_members.team_id > teams.id [delete: cascade]
+Ref: team_members.user_id > users.id [delete: cascade]
+Ref: teams.manager_id > users.id [delete: set null]
+Ref: teams.organization_id > organizations.id [delete: cascade]
+Ref: users.organization_id > organizations.id [delete: cascade]
+Ref: webhook_deliveries.webhook_id > webhooks.id [delete: cascade]
+Ref: work_session_breaks.work_session_id > work_sessions.id [delete: cascade]
+Ref: worklogs.issue_id > issues.id [delete: cascade]
+
+// =============================================================================
+// Cross-service logical references (UUID matching only — not enforced by PostgreSQL)
+// =============================================================================
+
+// Ref (logical): activity_logs.organization_id > organizations.id   // agent-svc → user-svc
+// Ref (logical): activity_logs.user_id > users.id   // agent-svc → user-svc
+// Ref (logical): activity_logs.work_session_id > work_sessions.id   // agent-svc → time-svc
+// Ref (logical): agent_installations.organization_id > organizations.id   // agent-svc → user-svc
+// Ref (logical): agent_installations.user_id > users.id   // agent-svc → user-svc
+// Ref (logical): app_classifications.created_by > users.id   // agent-svc → user-svc
+// Ref (logical): app_classifications.organization_id > organizations.id   // agent-svc → user-svc
+// Ref (logical): app_usage_summaries.user_id > users.id   // report-svc → user-svc
+// Ref (logical): attendance_dispute_audit.actor_user_id > users.id   // time-svc → user-svc
+// Ref (logical): attendance_disputes.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): attendance_disputes.user_id > users.id   // time-svc → user-svc
+// Ref (logical): audit_logs.organization_id > organizations.id   // admin-svc → user-svc
+// Ref (logical): audit_logs.user_id > users.id   // admin-svc → user-svc
+// Ref (logical): billing_events.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): channel_members.user_id > users.id   // comm-svc → user-svc
+// Ref (logical): channels.created_by > users.id   // comm-svc → user-svc
+// Ref (logical): channels.organization_id > organizations.id   // comm-svc → user-svc
+// Ref (logical): channels.team_id > teams.id   // comm-svc → user-svc
+// Ref (logical): compliance_jobs.org_id > organizations.id   // compliance-svc → user-svc
+// Ref (logical): dashboard_widgets.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): dashboard_widgets.user_id > users.id   // report-svc → user-svc
+// Ref (logical): enterprise_licenses.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): holiday_calendar.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): idp_connections.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): invitation_tokens.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): issue_activity.actor_user_id > users.id   // task-svc → user-svc
+// Ref (logical): issue_attachments.user_id > users.id   // task-svc → user-svc
+// Ref (logical): issue_comments.user_id > users.id   // task-svc → user-svc
+// Ref (logical): issue_links.created_by > users.id   // task-svc → user-svc
+// Ref (logical): issue_sequences.project_id > projects.id   // task-svc → project-svc
+// Ref (logical): issue_status_history.changed_by > users.id   // task-svc → user-svc
+// Ref (logical): issue_watchers.user_id > users.id   // task-svc → user-svc
+// Ref (logical): issues.assignee_id > users.id   // task-svc → user-svc
+// Ref (logical): issues.created_by > users.id   // task-svc → user-svc
+// Ref (logical): issues.organization_id > organizations.id   // task-svc → user-svc
+// Ref (logical): issues.project_id > projects.id   // task-svc → project-svc
+// Ref (logical): issues.reporter_id > users.id   // task-svc → user-svc
+// Ref (logical): issues.sprint_id > sprints.id   // task-svc → project-svc
+// Ref (logical): issues.version_id > project_versions.id   // task-svc → project-svc
+// Ref (logical): kpi_alerts.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): kpi_alerts.user_id > users.id   // report-svc → user-svc
+// Ref (logical): kpi_thresholds.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): leave_requests.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): leave_requests.user_id > users.id   // time-svc → user-svc
+// Ref (logical): live_docs.created_by > users.id   // collab-svc → user-svc
+// Ref (logical): live_docs.meeting_id > meetings.id   // collab-svc → meeting-svc
+// Ref (logical): live_docs.organization_id > organizations.id   // collab-svc → user-svc
+// Ref (logical): location_policies.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): location_policies.team_id > teams.id   // time-svc → user-svc
+// Ref (logical): location_policies.user_id > users.id   // time-svc → user-svc
+// Ref (logical): meeting_engagement_event.user_id > users.id   // meeting-svc → user-svc
+// Ref (logical): meeting_moderation_event.actor_user_id > users.id   // meeting-svc → user-svc
+// Ref (logical): meeting_participants.user_id > users.id   // meeting-svc → user-svc
+// Ref (logical): meeting_recording_event.actor_user_id > users.id   // meeting-svc → user-svc
+// Ref (logical): meetings.host_user_id > users.id   // meeting-svc → user-svc
+// Ref (logical): meetings.organization_id > organizations.id   // meeting-svc → user-svc
+// Ref (logical): meetings.whiteboard_id > whiteboards.id   // meeting-svc → collab-svc
+// Ref (logical): messages.organization_id > organizations.id   // comm-svc → user-svc
+// Ref (logical): messages.user_id > users.id   // comm-svc → user-svc
+// Ref (logical): monitoring_policies.organization_id > organizations.id   // admin-svc → user-svc
+// Ref (logical): notification_preferences.user_id > users.id   // notif-svc → user-svc
+// Ref (logical): notifications.organization_id > organizations.id   // notif-svc → user-svc
+// Ref (logical): notifications.user_id > users.id   // notif-svc → user-svc
+// Ref (logical): oauth_authorization_codes.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): oauth_authorization_codes.user_id > users.id   // auth-svc → user-svc
+// Ref (logical): oauth_clients.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): org_addon_purchases.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): org_api_keys.created_by > users.id   // auth-svc → user-svc
+// Ref (logical): org_api_keys.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): org_feature_overrides.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): org_subscriptions.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): org_usage_snapshots.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): page_collaborators.user_id > users.id   // notion-svc → user-svc
+// Ref (logical): page_share_links.created_by > users.id   // notion-svc → user-svc
+// Ref (logical): pages.created_by > users.id   // notion-svc → user-svc
+// Ref (logical): pages.organization_id > organizations.id   // notion-svc → user-svc
+// Ref (logical): pages.owner_id > users.id   // notion-svc → user-svc
+// Ref (logical): plan_offers.org_id > organizations.id   // billing-svc → user-svc
+// Ref (logical): policy_acknowledgements.organization_id > organizations.id   // admin-svc → user-svc
+// Ref (logical): policy_acknowledgements.user_id > users.id   // admin-svc → user-svc
+// Ref (logical): productivity_reports.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): productivity_reports.user_id > users.id   // report-svc → user-svc
+// Ref (logical): productivity_targets.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): productivity_targets.team_id > teams.id   // report-svc → user-svc
+// Ref (logical): productivity_targets.user_id > users.id   // report-svc → user-svc
+// Ref (logical): project_field_definitions.organization_id > organizations.id   // project-svc → user-svc
+// Ref (logical): project_members.user_id > users.id   // project-svc → user-svc
+// Ref (logical): project_team_member_exclusions.team_id > teams.id   // project-svc → user-svc
+// Ref (logical): project_team_member_exclusions.user_id > users.id   // project-svc → user-svc
+// Ref (logical): project_teams.team_id > teams.id   // project-svc → user-svc
+// Ref (logical): projects.created_by > users.id   // project-svc → user-svc
+// Ref (logical): projects.lead_id > users.id   // project-svc → user-svc
+// Ref (logical): projects.organization_id > organizations.id   // project-svc → user-svc
+// Ref (logical): saved_views.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): saved_views.user_id > users.id   // report-svc → user-svc
+// Ref (logical): scim_groups.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): scim_tokens.org_id > organizations.id   // auth-svc → user-svc
+// Ref (logical): screenshots.organization_id > organizations.id   // screenshot-svc → user-svc
+// Ref (logical): screenshots.user_id > users.id   // screenshot-svc → user-svc
+// Ref (logical): screenshots.work_session_id > work_sessions.id   // screenshot-svc → time-svc
+// Ref (logical): session_reconciliation_logs.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): session_reconciliation_logs.user_id > users.id   // time-svc → user-svc
+// Ref (logical): shift_assignments.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): shift_assignments.team_id > teams.id   // time-svc → user-svc
+// Ref (logical): shift_assignments.user_id > users.id   // time-svc → user-svc
+// Ref (logical): shifts.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): sprints.created_by > users.id   // project-svc → user-svc
+// Ref (logical): standup_summaries.organization_id > organizations.id   // report-svc → user-svc
+// Ref (logical): standup_summaries.user_id > users.id   // report-svc → user-svc
+// Ref (logical): support_tickets.org_id > organizations.id   // support-svc → user-svc
+// Ref (logical): task_sessions.task_id > issues.id   // time-svc → task-svc
+// Ref (logical): task_sessions.user_id > users.id   // time-svc → user-svc
+// Ref (logical): users.auth_user_id > auth_users.id   // user-svc → auth-svc
+// Ref (logical): voice_participants.user_id > users.id   // comm-svc → user-svc
+// Ref (logical): voice_rooms.created_by > users.id   // comm-svc → user-svc
+// Ref (logical): voice_rooms.organization_id > organizations.id   // comm-svc → user-svc
+// Ref (logical): webhooks.created_by > users.id   // notif-svc → user-svc
+// Ref (logical): webhooks.organization_id > organizations.id   // notif-svc → user-svc
+// Ref (logical): whiteboards.created_by > users.id   // collab-svc → user-svc
+// Ref (logical): whiteboards.meeting_id > meetings.id   // collab-svc → meeting-svc
+// Ref (logical): whiteboards.organization_id > organizations.id   // collab-svc → user-svc
+// Ref (logical): work_mode_policies.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): work_mode_policies.team_id > teams.id   // time-svc → user-svc
+// Ref (logical): work_mode_policies.user_id > users.id   // time-svc → user-svc
+// Ref (logical): work_sessions.organization_id > organizations.id   // time-svc → user-svc
+// Ref (logical): work_sessions.user_id > users.id   // time-svc → user-svc
+// Ref (logical): worklogs.user_id > users.id   // task-svc → user-svc
+
+// =============================================================================
+// ERP module → database map
+// =============================================================================
+// Auth & Identity           → rwptms_auth
+// Organization & HR         → rwptms_users
+// Projects & Delivery       → rwptms_projects
+// Work Items & Issues       → rwptms_tasks
+// Time / Attendance / Leave → rwptms_time
+// Workforce Monitoring      → rwptms_agent + rwptms_screenshots
+// Analytics & KPIs          → rwptms_reports
+// Notifications             → rwptms_notif
+// Admin & Policy            → rwptms_admin
+// Chat & Voice              → rwptms_comm
+// Meetings                  → rwptms_meeting
+// Realtime Collab           → rwptms_collab
+// Knowledge Base            → rwptms_notion
+// Billing & Entitlements    → rwptms_billing
+// Platform Ops              → rwptms_platform
+// Support                   → rwptms_support
+// Compliance / GDPR         → rwptms_compliance

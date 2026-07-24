@@ -82,7 +82,7 @@ Edit `.env` before starting services. Critical groups:
 | LiveKit | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_WS_URL`, `LIVEKIT_HTTP_URL` |
 | Object storage | `MINIO_*` / `S3_*`, `SCREENSHOT_SIGNING_KEY` |
 | Mail | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` |
-| SaaS | `DEPLOYMENT_MODE`, `BILLING_TRIAL_DAYS`, `ROOT_DOMAIN` |
+| SaaS | `DEPLOYMENT_MODE`, `BILLING_TRIAL_DAYS` (`0` = charge Team/Business immediately), `ROOT_DOMAIN`, `PUBLIC_APP_URL` |
 
 **Do not commit** real secrets. `DATABASE_SYNC=true` is discouraged except for disposable local experiments; prefer migrations.
 
@@ -237,7 +237,7 @@ Platform portal:
 2. JWT key files present and readable
 3. `MFA_ENCRYPTION_KEY` set (32-byte hex / 64 chars as documented)
 4. MinIO/S3 bucket exists (`MINIO_BUCKET` / `S3_BUCKET`)
-5. Stripe webhook endpoint configured for billing events
+5. Stripe webhook endpoint configured for billing events (`POST` on billing-svc `/webhooks/stripe`, port `3020`). Local: `stripe listen --forward-to localhost:3020/webhooks/stripe`. Publish plan prices with `node scripts/publish-plans-to-stripe.js` after keys are set.
 6. SMTP delivers invite and reset emails
 7. CORS origins include login portal and tenant hosts
 8. Swagger reachable only as appropriate for the environment (restrict in production if required)

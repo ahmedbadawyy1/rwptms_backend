@@ -184,6 +184,10 @@ export class StripeService {
         metadata: { orgId: opts.orgId },
       });
       customer = created.id;
+      await this.subscriptionRepo.update(
+        { orgId: opts.orgId },
+        { stripeCustomerId: customer, billingEmail: opts.billingEmail },
+      );
     }
 
     const session = await this.stripe!.checkout.sessions.create({

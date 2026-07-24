@@ -61,6 +61,7 @@ import {
 export class BillingController {
   constructor(
     @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
   ) {}
 
   @Get('plans')
@@ -232,10 +233,24 @@ export class BillingController {
     @Req() req: { requestId?: string },
   ) {
     const appUrl = process.env.PUBLIC_APP_URL ?? 'https://portal.taskio.digital';
+    let billingEmail: string | undefined;
+    try {
+      const me = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.GET_ME, {
+          userId: user.userId,
+          orgId: user.orgId,
+        }),
+      );
+      billingEmail =
+        typeof me?.email === 'string' && me.email.length > 0 ? me.email : undefined;
+    } catch {
+      // Fall back to org subscription billingEmail inside billing-svc
+    }
     const data = await firstValueFrom(
       this.billingClient.send(NATS_PATTERNS.BILLING.CREATE_CHECKOUT_SESSION, {
         orgId: user.orgId,
         ...body,
+        billingEmail,
         successUrl: `${appUrl}/billing/success`,
         cancelUrl: `${appUrl}/billing/cancel`,
       }),
