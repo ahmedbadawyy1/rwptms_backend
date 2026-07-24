@@ -97,9 +97,11 @@ Show a discount preview in the checkout form when `valid: true`.
 
 ---
 
-## 4. Checkout Flow
+## 4. Checkout Flow (Stripe Hosted Checkout)
 
-**Endpoint:** `POST /v1/billing/checkout` — requires org_admin role.
+**PCI:** Do not collect card data in the SPA. Backend creates a Stripe Checkout Session; frontend redirects to the hosted URL.
+
+**Endpoint:** `POST /v1/billing/checkout` — requires `org_admin`.
 
 **Request:**
 
@@ -112,13 +114,25 @@ Show a discount preview in the checkout form when `valid: true`.
 }
 ```
 
-**Response:**
+Use API slug `team` for the marketing label **Professional**. Do not send `successUrl` / `cancelUrl` — the gateway sets them from `PUBLIC_APP_URL` to `/billing/success` and `/billing/cancel`.
+
+**Response envelope:**
 
 ```json
-{ "url": "https://checkout.stripe.com/pay/cs_live_..." }
+{
+  "success": true,
+  "data": { "url": "https://checkout.stripe.com/c/pay/cs_…" }
+}
 ```
 
-Redirect the browser to `url`. After payment, Stripe redirects back to `https://{slug}.taskio.digital/billing/success`.
+```typescript
+const { data } = await api.post('/v1/billing/checkout', { planSlug: 'team', seats: 10, interval: 'monthly' });
+window.location.href = data.data.url;
+```
+
+After payment, Stripe redirects to `{PUBLIC_APP_URL}/billing/success`. On that page: `POST /v1/auth/refresh`, re-decode JWT (`orgPlan`, `subscriptionStatus`, `entitlements`), then go to dashboard or Billing settings.
+
+**Full UX handoff (portfolio + portal):** [frontend/07-PORTFOLIO-AND-PAYMENT-PAGES.md](../frontend/07-PORTFOLIO-AND-PAYMENT-PAGES.md)
 
 ---
 
@@ -148,37 +162,46 @@ Show on a "Billing" settings page: plan name, renewal date, seat usage (`seatsUs
 
 ---
 
-## 6. Customer Portal (Change Plan / Cancel)
+## 6. Stripe Customer Portal (card / cancel)
 
-**Endpoint:** `POST /v1/billing/portal` — requires org_admin.
+**Endpoint:** `POST /v1/billing/portal` — requires `org_admin`.
 
 **Request:**
 
 ```json
-{ "returnUrl": "https://str.taskio.digital/settings/billing" }
+{ "returnUrl": "https://acme.taskio.digital/admin/settings/billing" }
 ```
 
-**Response:**
+**Response envelope:**
 
 ```json
-{ "url": "https://billing.stripe.com/session/..." }
+{
+  "success": true,
+  "data": { "url": "https://billing.stripe.com/p/session/…" }
+}
 ```
 
-Open in a new tab or full redirect. The portal lets the user change payment method, upgrade/downgrade, or cancel.
+Full-page redirect to `data.url`. Use for update payment method, Stripe-side invoices, and cancel. On return: refresh JWT. Prefer `POST /v1/billing/checkout` for plan/seat upgrades (our Checkout path) and `POST /v1/billing/downgrade` for end-of-period downgrades.
 
 ---
 
-## 7. Seat Usage
+## 7. Org Usage (seats, projects, storage, meters)
 
-**Endpoint:** `GET /v1/billing/usage` — requires org_admin.
+**Endpoint:** `GET /v1/billing/usage` — requires `org_admin`.
 
-**Response:**
+**Response `data`:**
 
-```json
-{ "available": true, "used": 8, "purchased": 10 }
+```typescript
+{
+  seats: { used: 8, purchased?: 10, limit?: number | null, available?: boolean };
+  projects: { used: number; limit: number | null; available?: boolean };
+  storage: { usedBytes: number; limitGb: number | null; available: boolean };
+  features: Record<string, { used: number; limit: number | null; unit?: string; period?: string }>;
+  plan: { slug: string; name: string; status: string; trialEndsAt: string | null; currentPeriodEnd: string | null };
+}
 ```
 
-Show a progress bar: `8 / 10 seats used`. When `available: false`, prompt to buy more seats via checkout.
+Show progress bars (e.g. seats `used / purchased`). When `available: false` or limit hit, prompt Checkout for more seats / upgrade.
 
 ---
 

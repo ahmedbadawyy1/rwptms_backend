@@ -23,7 +23,7 @@ This folder is the **single entry point** for building:
    - **[02-TASKIO-PLATFORM-ADMIN-PORTAL.md](./02-TASKIO-PLATFORM-ADMIN-PORTAL.md)** — Route map
 5. **Customer workspace portal:**
    - [01-CUSTOMER-WORKSPACE-PORTAL.md](./01-CUSTOMER-WORKSPACE-PORTAL.md) — Route map, roles
-   - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — **Billing & payment handoff:** public Pricing, org onboarding, Settings → Billing, upgrade/downgrade, payment-failure UX, platform-admin revenue (maps Professional → `team`, readiness matrix)
+   - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — **Send to FE for billing:** portfolio Pricing, portal Settings → Billing, Stripe Checkout/Portal redirects (Professional → `team`), JWT refresh, payment-failure UX
    - **[06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md](./06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md)** — Phased plan: usage meters, quota locks, upgrade UX (inside workspace)
 6. Open **per-service docs** under [`apps/`](./apps/) — each has `customer-portal.md` + `platform-admin-portal.md`.
 

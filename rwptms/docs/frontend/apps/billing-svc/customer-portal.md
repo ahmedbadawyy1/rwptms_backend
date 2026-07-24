@@ -3,9 +3,12 @@
 **Gateway:** `/v1/billing`  
 **Role:** `org_admin` for paid actions; public for pricing  
 **Owner:** Organization / tenant (`orgId`) — not the individual user  
+**PCI:** Never collect cards in-app — use Stripe Checkout + Customer Portal URLs from the API.
 
-**Master UX handoff (pricing, onboarding, settings, failures):**  
+**Master handoff (portfolio pricing + portal billing + Stripe redirect flow):**  
 [07-PORTFOLIO-AND-PAYMENT-PAGES.md](../../07-PORTFOLIO-AND-PAYMENT-PAGES.md)
+
+**Plan label:** UI **Professional** → API slug `team`.
 
 ---
 
