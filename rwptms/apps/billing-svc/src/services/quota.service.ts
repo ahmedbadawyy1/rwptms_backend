@@ -46,8 +46,12 @@ export interface OrgUsageView {
     name: string;
     status: string;
     trialEndsAt: Date | null;
+    currentPeriodStart: Date | null;
     currentPeriodEnd: Date | null;
   };
+  /** Metering window for monthly feature quotas (UTC calendar month). */
+  periodStart: Date;
+  periodEnd: Date;
 }
 
 @Injectable()
@@ -191,8 +195,11 @@ export class QuotaService {
         name: ent.planSlug,
         status: ent.status,
         trialEndsAt: ent.trialEndsAt,
+        currentPeriodStart: ent.currentPeriodStart,
         currentPeriodEnd: ent.currentPeriodEnd,
       },
+      periodStart: start,
+      periodEnd: end,
     };
   }
 

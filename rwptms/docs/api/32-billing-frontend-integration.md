@@ -153,6 +153,7 @@ interface OrgEntitlements {
   seatsUsed: number;
   billingInterval: 'monthly' | 'annual';
   pricePerSeat: string;
+  currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
   trialEndsAt: string | null;
 }
@@ -197,7 +198,9 @@ Full-page redirect to `data.url`. Use for update payment method, Stripe-side inv
   projects: { used: number; limit: number | null; available?: boolean };
   storage: { usedBytes: number; limitGb: number | null; available: boolean };
   features: Record<string, { used: number; limit: number | null; unit?: string; period?: string }>;
-  plan: { slug: string; name: string; status: string; trialEndsAt: string | null; currentPeriodEnd: string | null };
+  plan: { slug: string; name: string; status: string; trialEndsAt: string | null; currentPeriodStart: string | null; currentPeriodEnd: string | null };
+  periodStart: string;
+  periodEnd: string;
 }
 ```
 

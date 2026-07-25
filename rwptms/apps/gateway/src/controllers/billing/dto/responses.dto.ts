@@ -240,6 +240,9 @@ export class OrgEntitlementsDto {
   @ApiProperty({ example: '8.00' })
   pricePerSeat!: string;
 
+  @ApiPropertyOptional({ example: '2026-03-01T00:00:00.000Z' })
+  currentPeriodStart?: string | Date | null;
+
   @ApiPropertyOptional({ example: '2026-04-01T00:00:00.000Z' })
   currentPeriodEnd?: string | Date | null;
 
@@ -367,6 +370,9 @@ export class PlanUsageSummaryDto {
   @ApiPropertyOptional({ example: '2026-03-15T00:00:00.000Z', nullable: true })
   trialEndsAt!: string | Date | null;
 
+  @ApiPropertyOptional({ example: '2026-03-01T00:00:00.000Z', nullable: true })
+  currentPeriodStart!: string | Date | null;
+
   @ApiPropertyOptional({ example: '2026-04-01T00:00:00.000Z', nullable: true })
   currentPeriodEnd!: string | Date | null;
 }
@@ -394,6 +400,18 @@ export class OrgUsageDto {
 
   @ApiProperty({ type: PlanUsageSummaryDto })
   plan!: PlanUsageSummaryDto;
+
+  @ApiProperty({
+    example: '2026-07-01T00:00:00.000Z',
+    description: 'Start of the current usage metering window (UTC)',
+  })
+  periodStart!: string | Date;
+
+  @ApiProperty({
+    example: '2026-08-01T00:00:00.000Z',
+    description: 'End of the current usage metering window (UTC)',
+  })
+  periodEnd!: string | Date;
 }
 
 export class InvoiceItemDto {

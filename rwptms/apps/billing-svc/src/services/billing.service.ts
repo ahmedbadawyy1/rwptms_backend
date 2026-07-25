@@ -40,6 +40,7 @@ export interface OrgEntitlements {
   seatsUsed: number;
   billingInterval: BillingInterval;
   pricePerSeat: string;
+  currentPeriodStart: Date | null;
   currentPeriodEnd: Date | null;
   trialEndsAt: Date | null;
 }
@@ -79,6 +80,93 @@ export class BillingService implements OnModuleInit {
   }
 
   // ─── Entitlements ─────────────────────────────────────────────────────────
+
+  /**
+   * Resolve the current billing period for API responses.
+   * Prefers Stripe/DB values; during an active trial without a Stripe period,
+   * uses the trial window; otherwise falls back to calendar month / annual anniversary.
+   */
+  resolveBillingPeriod(opts: {
+    currentPeriodStart?: Date | null;
+    currentPeriodEnd?: Date | null;
+    billingInterval?: BillingInterval | null;
+    createdAt?: Date | null;
+    trialEndsAt?: Date | null;
+    status?: SubscriptionStatus | null;
+    trialDays?: number | null;
+  }): { currentPeriodStart: Date; currentPeriodEnd: Date } {
+    if (opts.currentPeriodEnd) {
+      const end = opts.currentPeriodEnd instanceof Date
+        ? opts.currentPeriodEnd
+        : new Date(opts.currentPeriodEnd);
+      let start: Date;
+      if (opts.currentPeriodStart) {
+        start = opts.currentPeriodStart instanceof Date
+          ? opts.currentPeriodStart
+          : new Date(opts.currentPeriodStart);
+      } else if (opts.billingInterval === 'annual') {
+        start = new Date(end);
+        start.setUTCFullYear(start.getUTCFullYear() - 1);
+      } else {
+        start = new Date(end);
+        start.setUTCMonth(start.getUTCMonth() - 1);
+      }
+      return { currentPeriodStart: start, currentPeriodEnd: end };
+    }
+
+    const trialEndsAt = this.resolveTrialEndsAt(opts);
+    const now = new Date();
+    const onTrial =
+      !!trialEndsAt &&
+      trialEndsAt > now &&
+      (opts.status === 'trialing' || (opts.trialDays ?? 0) > 0 || !!opts.trialEndsAt);
+
+    if (onTrial && trialEndsAt) {
+      const start = opts.createdAt
+        ? new Date(opts.createdAt)
+        : new Date(trialEndsAt.getTime() - (opts.trialDays ?? 0) * 24 * 60 * 60 * 1000);
+      return { currentPeriodStart: start, currentPeriodEnd: trialEndsAt };
+    }
+
+    if (opts.billingInterval === 'annual') {
+      const anchor = opts.createdAt ? new Date(opts.createdAt) : now;
+      let start = new Date(
+        Date.UTC(now.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate()),
+      );
+      if (start > now) {
+        start = new Date(
+          Date.UTC(now.getUTCFullYear() - 1, anchor.getUTCMonth(), anchor.getUTCDate()),
+        );
+      }
+      const end = new Date(
+        Date.UTC(start.getUTCFullYear() + 1, start.getUTCMonth(), start.getUTCDate()),
+      );
+      return { currentPeriodStart: start, currentPeriodEnd: end };
+    }
+
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    return { currentPeriodStart: start, currentPeriodEnd: end };
+  }
+
+  /** Prefer stored trialEndsAt; else derive from plan.trialDays + createdAt while trialing. */
+  resolveTrialEndsAt(opts: {
+    trialEndsAt?: Date | null;
+    createdAt?: Date | null;
+    trialDays?: number | null;
+    status?: SubscriptionStatus | null;
+  }): Date | null {
+    if (opts.trialEndsAt) {
+      return opts.trialEndsAt instanceof Date
+        ? opts.trialEndsAt
+        : new Date(opts.trialEndsAt);
+    }
+    const days = opts.trialDays ?? 0;
+    if (days <= 0) return null;
+    if (opts.status && opts.status !== 'trialing') return null;
+    const start = opts.createdAt ? new Date(opts.createdAt) : new Date();
+    return new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
+  }
 
   async getEntitlements(orgId: string): Promise<OrgEntitlements> {
     const sub = await this.subscriptionRepo.findOne({
@@ -120,6 +208,23 @@ export class BillingService implements OnModuleInit {
       });
     }
 
+    const trialEndsAt = this.resolveTrialEndsAt({
+      trialEndsAt: sub.trialEndsAt,
+      createdAt: sub.createdAt,
+      trialDays: sub.plan?.trialDays ?? 0,
+      status: sub.status,
+    });
+
+    const period = this.resolveBillingPeriod({
+      currentPeriodStart: sub.currentPeriodStart,
+      currentPeriodEnd: sub.currentPeriodEnd,
+      billingInterval: sub.billingInterval,
+      createdAt: sub.createdAt,
+      trialEndsAt,
+      status: sub.status,
+      trialDays: sub.plan?.trialDays ?? 0,
+    });
+
     return {
       orgId,
       planSlug: sub.plan?.slug ?? 'free',
@@ -132,8 +237,9 @@ export class BillingService implements OnModuleInit {
       seatsUsed: sub.seatsUsed,
       billingInterval: sub.billingInterval,
       pricePerSeat: sub.customPricePerSeat ?? sub.pricePerSeat,
-      currentPeriodEnd: sub.currentPeriodEnd,
-      trialEndsAt: sub.trialEndsAt,
+      currentPeriodStart: period.currentPeriodStart,
+      currentPeriodEnd: period.currentPeriodEnd,
+      trialEndsAt,
     };
   }
 
@@ -153,6 +259,8 @@ export class BillingService implements OnModuleInit {
         })
       : [];
 
+    const period = this.resolveBillingPeriod({ billingInterval: 'monthly' });
+
     return {
       orgId,
       planSlug: 'free',
@@ -171,7 +279,8 @@ export class BillingService implements OnModuleInit {
       seatsUsed: 1,
       billingInterval: 'monthly',
       pricePerSeat: '0.00',
-      currentPeriodEnd: null,
+      currentPeriodStart: period.currentPeriodStart,
+      currentPeriodEnd: period.currentPeriodEnd,
       trialEndsAt: null,
     };
   }
@@ -185,15 +294,25 @@ export class BillingService implements OnModuleInit {
     const freePlan = await this.planRepo.findOne({ where: { slug: 'free', isActive: true } });
     if (!freePlan) throw new RpcException({ code: 'NOT_FOUND', message: 'Free plan not found' });
 
+    const period = this.resolveBillingPeriod({ billingInterval: 'monthly' });
+    const trialDays = freePlan.trialDays ?? 0;
+    const trialEndsAt =
+      trialDays > 0
+        ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000)
+        : null;
+
     const sub = this.subscriptionRepo.create({
       orgId,
       planId: freePlan.id,
       billingInterval: 'monthly',
       pricePerSeat: '0.00',
-      status: 'active',
+      status: trialEndsAt ? 'trialing' : 'active',
       billingEmail,
       seatsPurchased: freePlan.maxUsers ?? 10,
       seatsUsed: 1,
+      currentPeriodStart: period.currentPeriodStart,
+      currentPeriodEnd: trialEndsAt ?? period.currentPeriodEnd,
+      trialEndsAt,
     });
 
     return this.subscriptionRepo.save(sub);

@@ -31,12 +31,14 @@ Plan: {
 | **Response `data`** | |
 ```typescript
 { planSlug, planName?, status, seatsPurchased, seatsUsed?,
-  billingInterval?, currentPeriodEnd?, pendingPlanSlug?,
+  billingInterval?, currentPeriodStart?, currentPeriodEnd?, trialEndsAt?, pendingPlanSlug?,
   features: Array<{ key, enabled, limitValue?: number|null }>, stripeCustomerId? }
+
+> While `status === 'trialing'`, show countdown from `trialEndsAt`. If Stripe period is not set yet, `currentPeriodEnd` equals `trialEndsAt`.
 ```
 
 ### GET `/billing/usage`  · org_admin
-| **Response `data`** | `{ seats: { used, limit }, projects?, storageBytes?, meters? }` |
+| **Response `data`** | `{ seats: { used, limit }, projects?, storageBytes?, meters?, plan?, periodStart, periodEnd }` |
 
 ### GET `/billing/invoices`  · org_admin
 | **Response `data`** | `{ items: Invoice[] }` — `{ id, number?, status, amountDue, currency, hostedInvoiceUrl?, invoicePdf?, createdAt }` |

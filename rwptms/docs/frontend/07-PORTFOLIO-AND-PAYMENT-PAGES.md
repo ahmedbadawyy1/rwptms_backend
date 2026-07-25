@@ -273,9 +273,10 @@ From `GET /v1/billing/subscription` (`data`):
 | Plan name | Map `planSlug` (`team` → Professional) |
 | Status | `status` |
 | Price | `$ {pricePerSeat} × seats / {billingInterval}` |
-| Next billing | `currentPeriodEnd` |
+| Next billing | `currentPeriodEnd` (during trial = trial end if no Stripe period yet) |
+| Period start | `currentPeriodStart` |
+| Trial end | `trialEndsAt` when `status === 'trialing'` (or plan `trialDays` > 0) |
 | Seats | `seatsUsed / seatsPurchased` |
-| Trial end | `trialEndsAt` if set |
 
 Buttons: **Upgrade Plan** → Checkout · **Manage Subscription** → Portal.
 
@@ -289,7 +290,15 @@ interface OrgUsage {
   projects: { used: number; limit: number | null; available?: boolean };
   storage: { usedBytes: number; limitGb: number | null; available: boolean };
   features: Record<string, { used: number; limit: number | null; unit?: string }>;
-  plan: { slug: string; name: string; status: string; currentPeriodEnd: string | null };
+  plan: {
+    slug: string;
+    name: string;
+    status: string;
+    currentPeriodStart: string | null;
+    currentPeriodEnd: string | null;
+  };
+  periodStart: string; // metering window start (UTC)
+  periodEnd: string;   // metering window end (UTC)
 }
 ```
 

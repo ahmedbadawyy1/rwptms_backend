@@ -16,7 +16,9 @@ Returns seats, projects, storage, metered features, and plan summary:
   "features": {
     "collab.meetings": { "used": 12, "limit": 50, "unit": "hours", "period": "month" }
   },
-  "plan": { "slug": "business", "status": "active", "trialEndsAt": null, "currentPeriodEnd": "..." }
+  "plan": { "slug": "business", "status": "active", "trialEndsAt": null, "currentPeriodStart": "...", "currentPeriodEnd": "..." },
+  "periodStart": "2026-07-01T00:00:00.000Z",
+  "periodEnd": "2026-08-01T00:00:00.000Z"
 }
 ```
 

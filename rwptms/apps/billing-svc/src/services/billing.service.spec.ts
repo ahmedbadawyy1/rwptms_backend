@@ -89,6 +89,9 @@ describe('BillingService', () => {
       expect(result.status).toBe('active');
       expect(result.features).toHaveLength(1);
       expect(result.features[0].key).toBe('core.pm');
+      expect(result.currentPeriodStart).toBeInstanceOf(Date);
+      expect(result.currentPeriodEnd).toBeInstanceOf(Date);
+      expect(result.currentPeriodEnd!.getTime()).toBeGreaterThan(result.currentPeriodStart!.getTime());
     });
 
     it('merges plan features with org overrides', async () => {
@@ -101,8 +104,10 @@ describe('BillingService', () => {
         billingInterval: 'monthly',
         pricePerSeat: '8.00',
         customPricePerSeat: null,
+        currentPeriodStart: null,
         currentPeriodEnd: null,
         trialEndsAt: null,
+        createdAt: new Date('2026-01-15T00:00:00.000Z'),
         plan: { slug: 'team', maxUsers: 50, maxProjects: null },
       });
       planFeatureRepo.find.mockResolvedValue([
@@ -119,6 +124,96 @@ describe('BillingService', () => {
       const agentFeature = result.features.find((f) => f.key === 'monitor.agent');
       // Override should flip monitor.agent to enabled
       expect(agentFeature?.enabled).toBe(true);
+      expect(result.currentPeriodEnd).toBeInstanceOf(Date);
+      expect(result.currentPeriodStart).toBeInstanceOf(Date);
+    });
+
+    it('returns stored Stripe period dates when present', async () => {
+      const periodStart = new Date('2026-07-01T00:00:00.000Z');
+      const periodEnd = new Date('2026-08-01T00:00:00.000Z');
+      subRepo.findOne.mockResolvedValue({
+        orgId: 'org-1',
+        planId: 'plan-team',
+        status: 'active',
+        seatsPurchased: 10,
+        seatsUsed: 3,
+        billingInterval: 'monthly',
+        pricePerSeat: '8.00',
+        customPricePerSeat: null,
+        currentPeriodStart: periodStart,
+        currentPeriodEnd: periodEnd,
+        trialEndsAt: null,
+        createdAt: new Date('2026-01-15T00:00:00.000Z'),
+        plan: { slug: 'team', maxUsers: 50, maxProjects: null, trialDays: 0 },
+      });
+      planFeatureRepo.find.mockResolvedValue([]);
+      overrideRepo.find.mockResolvedValue([]);
+
+      const result = await service.getEntitlements('org-1');
+
+      expect(result.currentPeriodStart).toEqual(periodStart);
+      expect(result.currentPeriodEnd).toEqual(periodEnd);
+    });
+
+    it('uses trialEndsAt as period end while trialing without Stripe period', async () => {
+      const createdAt = new Date();
+      createdAt.setUTCDate(createdAt.getUTCDate() - 5);
+      createdAt.setUTCHours(0, 0, 0, 0);
+      const trialEndsAt = new Date(createdAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+      subRepo.findOne.mockResolvedValue({
+        orgId: 'org-1',
+        planId: 'plan-enterprise',
+        status: 'trialing',
+        seatsPurchased: 10,
+        seatsUsed: 1,
+        billingInterval: 'monthly',
+        pricePerSeat: '0.00',
+        customPricePerSeat: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        trialEndsAt,
+        createdAt,
+        plan: { slug: 'enterprise', maxUsers: null, maxProjects: null, trialDays: 30 },
+      });
+      planFeatureRepo.find.mockResolvedValue([]);
+      overrideRepo.find.mockResolvedValue([]);
+
+      const result = await service.getEntitlements('org-1');
+
+      expect(result.status).toBe('trialing');
+      expect(result.trialEndsAt).toEqual(trialEndsAt);
+      expect(result.currentPeriodEnd).toEqual(trialEndsAt);
+      expect(result.currentPeriodStart).toEqual(createdAt);
+    });
+
+    it('derives trialEndsAt from plan.trialDays when missing', async () => {
+      const createdAt = new Date();
+      createdAt.setUTCDate(createdAt.getUTCDate() - 2);
+      createdAt.setUTCHours(0, 0, 0, 0);
+      const expectedEnd = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000);
+
+      subRepo.findOne.mockResolvedValue({
+        orgId: 'org-1',
+        planId: 'plan-enterprise',
+        status: 'trialing',
+        seatsPurchased: 10,
+        seatsUsed: 1,
+        billingInterval: 'monthly',
+        pricePerSeat: '0.00',
+        customPricePerSeat: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        trialEndsAt: null,
+        createdAt,
+        plan: { slug: 'enterprise', maxUsers: null, maxProjects: null, trialDays: 14 },
+      });
+      planFeatureRepo.find.mockResolvedValue([]);
+      overrideRepo.find.mockResolvedValue([]);
+
+      const result = await service.getEntitlements('org-1');
+
+      expect(result.trialEndsAt).toEqual(expectedEnd);
+      expect(result.currentPeriodEnd).toEqual(result.trialEndsAt);
     });
 
     it('returns false for checkFeature when subscription is canceled', async () => {
@@ -134,6 +229,7 @@ describe('BillingService', () => {
         seatsUsed: 5,
         billingInterval: 'monthly',
         pricePerSeat: '16.00',
+        currentPeriodStart: null,
         currentPeriodEnd: null,
         trialEndsAt: null,
       });

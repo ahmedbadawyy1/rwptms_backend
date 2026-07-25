@@ -1,3 +1,5 @@
+/// <reference types="jest" />
+
 import {
   buildCorsBaseHostPattern,
   createCorsOriginDelegate,
@@ -21,6 +23,12 @@ describe('buildCorsBaseHostPattern', () => {
     expect(pattern.test('https://staging.taskio.digital.evil.com')).toBe(
       false,
     );
+  });
+
+  it('allows http when allowHttp is true', () => {
+    const httpPattern = buildCorsBaseHostPattern('taskio.digital', true);
+    expect(httpPattern.test('http://admin.taskio.digital')).toBe(true);
+    expect(httpPattern.test('https://acme.taskio.digital')).toBe(true);
   });
 });
 
@@ -53,6 +61,15 @@ describe('createCorsOriginDelegate', () => {
     ).resolves.toEqual({ err: null, allow: true });
   });
 
+  it('allows private LAN origins in development', async () => {
+    await expect(
+      check('http://192.168.1.10:5173', { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('http://10.0.0.5:5174', { isProduction: false }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
   it('rejects tenant localhost subdomain in production without base host match', async () => {
     const result = await check('http://str.localhost:5173', {
       isProduction: true,
@@ -67,6 +84,21 @@ describe('createCorsOriginDelegate', () => {
       check('https://portal.staging.taskio.digital', {
         isProduction: true,
         baseHost: 'staging.taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('allows taskio.digital admin/portal in development when ROOT_DOMAIN set', async () => {
+    await expect(
+      check('https://admin.taskio.digital', {
+        isProduction: false,
+        baseHost: 'taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('http://login.taskio.digital', {
+        isProduction: false,
+        baseHost: 'taskio.digital',
       }),
     ).resolves.toEqual({ err: null, allow: true });
   });
