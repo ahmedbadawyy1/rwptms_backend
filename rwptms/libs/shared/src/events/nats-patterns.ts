@@ -136,14 +136,38 @@ export const NATS_PATTERNS = {
     START_SPRINT: 'project.start_sprint',
     COMPLETE_SPRINT: 'project.complete_sprint',
     ARCHIVE_SPRINT: 'project.archive_sprint',
+    CANCEL_SPRINT: 'project.cancel_sprint',
     /** §16.1 — epics (issues live in task-svc; may aggregate later) */
     LIST_EPICS: 'project.list_epics',
+    GET_EPIC: 'project.get_epic',
+    LIST_EPIC_CHILDREN: 'project.list_epic_children',
+    /** Project-scoped labels */
+    LIST_LABELS: 'project.list_labels',
+    CREATE_LABEL: 'project.create_label',
+    UPDATE_LABEL: 'project.update_label',
+    DELETE_LABEL: 'project.delete_label',
     /** §16.1 — board config (JSONB) */
     GET_BOARD: 'project.get_board',
     UPDATE_BOARD: 'project.update_board',
     /** §16.1 — versions / releases */
     LIST_VERSIONS: 'project.list_versions',
     CREATE_VERSION: 'project.create_version',
+    UPDATE_VERSION: 'project.update_version',
+    DELETE_VERSION: 'project.delete_version',
+    /** Phase 2 — milestones */
+    LIST_MILESTONES: 'project.list_milestones',
+    CREATE_MILESTONE: 'project.create_milestone',
+    UPDATE_MILESTONE: 'project.update_milestone',
+    DELETE_MILESTONE: 'project.delete_milestone',
+    /** Phase 2 — risk register */
+    LIST_RISKS: 'project.list_risks',
+    CREATE_RISK: 'project.create_risk',
+    UPDATE_RISK: 'project.update_risk',
+    DELETE_RISK: 'project.delete_risk',
+    /** Phase 2 — roadmap (epics + versions + milestones timeline) */
+    GET_ROADMAP: 'project.get_roadmap',
+    /** Phase 2 — capacity vs workload for active sprint */
+    GET_CAPACITY: 'project.get_capacity',
     /** Allocate next issue key PREFIX-n (used by task-svc or internal) */
     ALLOCATE_ISSUE_KEY: 'project.allocate_issue_key',
     /** §10 — list automation rules for a project */
@@ -216,14 +240,19 @@ export const NATS_PATTERNS = {
     LIST_WORKLOGS: 'task.list_worklogs',
     ADD_WATCHER: 'task.add_watcher',
     REMOVE_WATCHER: 'task.remove_watcher',
+    LIST_WATCHERS: 'task.list_watchers',
     ADD_ISSUE_LINK: 'task.add_issue_link',
     REMOVE_ISSUE_LINK: 'task.remove_issue_link',
+    /** Batch: which issue ids are blocked by an open blocker */
+    BLOCKED_FLAGS: 'task.blocked_flags',
     BULK_UPDATE_ISSUES: 'task.bulk_update_issues',
     RANK_ISSUE: 'task.rank_issue',
     /** Internal — project-svc cron: issues due tomorrow / overdue for automation */
     AUTOMATION_CANDIDATES: 'task.automation_candidates',
     /** JP-073 — epics with aggregates */
     LIST_EPICS: 'task.list_epics',
+    GET_EPIC: 'task.get_epic',
+    LIST_EPIC_CHILDREN: 'task.list_epic_children',
     /** JP-004 — audit trail rows */
     LIST_ISSUE_ACTIVITY: 'task.list_issue_activity',
     /** JP-050 — before sprint complete: move incomplete issues */
@@ -233,6 +262,12 @@ export const NATS_PATTERNS = {
     /** Aggregates for sprint planning / progress (story points, counts) */
     SPRINT_STATS: 'task.sprint_stats',
     GET_SCHEDULE: 'task.get_schedule',
+    /** Phase 2 — dependency longest path for Gantt */
+    GET_CRITICAL_PATH: 'task.get_critical_path',
+    /** Snapshot current start/due into baseline fields (issue or project scope) */
+    CAPTURE_BASELINES: 'task.capture_baselines',
+    /** Links among a set of issue ids (roadmap epic deps) */
+    LIST_LINKS_AMONG: 'task.list_links_among',
     SET_RECURRENCE: 'task.set_recurrence',
     SPAWN_RECURRING_ISSUES: 'task.spawn_recurring_issues',
   },
@@ -391,6 +426,8 @@ export const NATS_PATTERNS = {
     PROJECT_CONTROL_CHART: 'report.project.control_chart',
     PROJECT_WORKLOAD: 'report.project.workload',
     PROJECT_LEAD_TIME: 'report.project.lead_time',
+    /** Phase 2 — composite project health score */
+    PROJECT_HEALTH: 'report.project.health',
     /** GDPR export: report-svc contribution. */
     EXPORT_ORG_DATA: 'report.export_org_data',
     /** GDPR delete: report-svc hard delete by org. */

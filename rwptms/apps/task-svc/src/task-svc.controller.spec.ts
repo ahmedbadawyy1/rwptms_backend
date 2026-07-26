@@ -6,6 +6,7 @@ import { TaskSvcService } from './task-svc.service';
 import { TaskService } from './services/task.service';
 import { IssueService } from './services/issue.service';
 import { IssueActivityService } from './services/issue-activity.service';
+import { TaskRecurrenceCron } from './task-recurrence.cron';
 import {
   Issue,
   IssueComment,
@@ -82,9 +83,19 @@ describe('TaskSvcController', () => {
       controllers: [TaskSvcController],
       providers: [
         TaskSvcService,
-        TaskService,
+        {
+          provide: TaskService,
+          useValue: {
+            assertProjectMembership: jest.fn().mockResolvedValue(undefined),
+            findOneOrThrow: jest.fn(),
+          },
+        },
         { provide: IssueService, useValue: mockIssueService },
         { provide: IssueActivityService, useValue: mockActivityService },
+        {
+          provide: TaskRecurrenceCron,
+          useValue: { spawnRecurringIssues: jest.fn() },
+        },
         { provide: getDataSourceToken(), useValue: mockDataSource },
         { provide: getRepositoryToken(Issue), useValue: mockRepo },
         { provide: getRepositoryToken(IssueComment), useValue: mockRepo },
@@ -118,6 +129,10 @@ describe('TaskSvcController', () => {
           },
         },
         { provide: 'EVENT_CLIENT', useValue: { emit: jest.fn() } },
+        {
+          provide: 'USER_SERVICE',
+          useValue: { send: jest.fn(() => of({})) },
+        },
       ],
     }).compile();
 

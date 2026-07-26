@@ -62,6 +62,31 @@ export class EventsController {
       .emit('task:status_changed', event);
   }
 
+  /** Canonical status event from task-svc; also fan-out as task:status_changed for board clients. */
+  @EventPattern('issue.status_changed')
+  handleIssueStatusChanged(
+    @Payload()
+    event: {
+      projectId?: string;
+      issueId?: string;
+      orgId?: string;
+      fromStatus?: string;
+      toStatus?: string;
+      userId?: string;
+    },
+  ): void {
+    if (!event?.projectId) return;
+    this.gateway.server
+      .to(`project:${event.projectId}`)
+      .emit('issue:status_changed', event);
+    this.gateway.server.to(`project:${event.projectId}`).emit('task:status_changed', {
+      ...event,
+      taskId: event.issueId,
+      projectId: event.projectId,
+      status: event.toStatus,
+    });
+  }
+
   @EventPattern('task.comment_added')
   handleTaskCommentAdded(@Payload() event: { projectId: string }): void {
     if (!event?.projectId) return;

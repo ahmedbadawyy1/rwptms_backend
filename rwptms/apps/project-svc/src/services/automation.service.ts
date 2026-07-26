@@ -261,14 +261,36 @@ export class AutomationService {
       }
       case 'notify':
       case 'notify_sprint_assignees': {
+        const audience =
+          (cfg as { audience?: string }).audience ?? 'assignees';
+        const targetUserIds: string[] = [];
+        const assigneeId = issue.assigneeId ?? issue.assignee_id;
+        if (
+          audience === 'assignees' ||
+          audience === 'assignee' ||
+          rule.actionType === 'notify_sprint_assignees'
+        ) {
+          if (assigneeId) targetUserIds.push(String(assigneeId));
+        }
+        if (
+          audience === 'lead' ||
+          audience === 'project_lead' ||
+          audience === 'all'
+        ) {
+          if (project.leadId) targetUserIds.push(project.leadId);
+        }
+        if (audience === 'all' && assigneeId) {
+          targetUserIds.push(String(assigneeId));
+        }
         this.eventClient.emit('automation.notify', {
           orgId: job.orgId,
           projectId: project.id,
           issueId: issue.id,
           sprintId: job.sprintId,
-          audience: (cfg as { audience?: string }).audience ?? 'assignees',
+          audience,
           title: (cfg as { title?: string }).title ?? rule.name,
           ruleName: rule.name,
+          targetUserIds: [...new Set(targetUserIds.filter(Boolean))],
         });
         break;
       }

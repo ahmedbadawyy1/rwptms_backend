@@ -1060,11 +1060,10 @@ export class NotifSvcController {
       userId: string;
       assigneeId?: string;
       orgId?: string;
+      projectId?: string;
     },
   ) {
-    const targetIds = [payload.assigneeId, payload.userId].filter(
-      Boolean,
-    ) as string[];
+    const targetIds = [payload.assigneeId].filter(Boolean) as string[];
     const uniq = [...new Set(targetIds)].filter((id) => id !== payload.userId);
     if (payload.orgId) {
       for (const uid of uniq) {
@@ -1079,6 +1078,91 @@ export class NotifSvcController {
         );
       }
     }
+  }
+
+  @EventPattern('automation.notify')
+  async onAutomationNotify(
+    @Payload()
+    payload: {
+      orgId: string;
+      projectId?: string;
+      issueId?: string;
+      sprintId?: string;
+      audience?: string;
+      title?: string;
+      ruleName?: string;
+      targetUserIds?: string[];
+    },
+  ) {
+    if (!payload?.orgId) return;
+    const targets = [...new Set((payload.targetUserIds ?? []).filter(Boolean))];
+    if (!targets.length) return;
+    const title =
+      payload.title?.trim() ||
+      payload.ruleName?.trim() ||
+      'Automation notification';
+    for (const uid of targets) {
+      await this.notifService.create(
+        uid,
+        payload.orgId,
+        'automation',
+        title,
+        payload.ruleName ? `Rule: ${payload.ruleName}` : null,
+        payload.issueId ? 'task' : 'project',
+        payload.issueId ?? payload.projectId ?? null,
+      );
+    }
+  }
+
+  @EventPattern('task.mentioned')
+  async onTaskMentioned(
+    @Payload()
+    payload: {
+      taskId: string;
+      commentId?: string;
+      userId: string;
+      mentionedUserId: string;
+      orgId: string;
+      projectId?: string;
+    },
+  ) {
+    if (!payload?.orgId || !payload.mentionedUserId) return;
+    if (payload.mentionedUserId === payload.userId) return;
+    await this.notifService.create(
+      payload.mentionedUserId,
+      payload.orgId,
+      'task_comment',
+      'You were mentioned on a task',
+      null,
+      'task',
+      payload.taskId,
+    );
+  }
+
+  @EventPattern('task.watcher_notified')
+  async onTaskWatcherNotified(
+    @Payload()
+    payload: {
+      taskId: string;
+      watcherUserId: string;
+      userId: string;
+      orgId: string;
+      reason?: string;
+    },
+  ) {
+    if (!payload?.orgId || !payload.watcherUserId) return;
+    if (payload.watcherUserId === payload.userId) return;
+    await this.notifService.create(
+      payload.watcherUserId,
+      payload.orgId,
+      'task_comment',
+      payload.reason === 'comment'
+        ? 'Watched task has a new comment'
+        : 'Watched task updated',
+      null,
+      'task',
+      payload.taskId,
+    );
   }
 
   @EventPattern('kpi.alert_triggered')
@@ -1681,18 +1765,21 @@ export class NotifSvcController {
     @Payload()
     payload: {
       taskId: string;
-      assigneeId: string;
+      assigneeId?: string;
+      userId?: string;
       managerId?: string;
-      orgId: string;
+      orgId?: string;
+      organizationId?: string;
     },
   ) {
-    const pref = await this.notifService.getOrCreatePreferences(
-      payload.assigneeId,
-    );
+    const assigneeId = payload.assigneeId ?? payload.userId;
+    const orgId = payload.orgId ?? payload.organizationId;
+    if (!assigneeId || !orgId) return;
+    const pref = await this.notifService.getOrCreatePreferences(assigneeId);
     if (pref.inAppEnabled && pref.taskOverdue) {
       await this.notifService.create(
-        payload.assigneeId,
-        payload.orgId,
+        assigneeId,
+        orgId,
         'task_overdue',
         'Task overdue',
         null,
@@ -1707,7 +1794,7 @@ export class NotifSvcController {
       if (managerPref.inAppEnabled && managerPref.taskOverdue) {
         await this.notifService.create(
           payload.managerId,
-          payload.orgId,
+          orgId,
           'task_overdue',
           'Task overdue (team)',
           null,

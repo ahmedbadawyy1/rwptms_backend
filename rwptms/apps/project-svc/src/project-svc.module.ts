@@ -23,6 +23,8 @@ import {
   Workflow,
   ProjectFieldDefinition,
   ProjectTemplate,
+  ProjectMilestone,
+  ProjectRisk,
 } from './entities';
 import { ProjectService } from './services/project.service';
 import { ColumnService } from './services/column.service';
@@ -58,6 +60,8 @@ import { ProjectPermissionService } from './services/project-permission.service'
           Workflow,
           ProjectFieldDefinition,
           ProjectTemplate,
+          ProjectMilestone,
+          ProjectRisk,
         ],
         autoLoadEntities: true,
         /** Use migrations (`pnpm migration:run:project-svc`). Set DATABASE_SYNC=true only for local experiments. */
@@ -83,6 +87,8 @@ import { ProjectPermissionService } from './services/project-permission.service'
       Workflow,
       ProjectFieldDefinition,
       ProjectTemplate,
+      ProjectMilestone,
+      ProjectRisk,
     ]),
   ],
   controllers: [ProjectSvcController, AutomationEventsController, ProjectPhaseBController],

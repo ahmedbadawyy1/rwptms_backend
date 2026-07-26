@@ -336,6 +336,199 @@ export class ProjectReportsService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Phase 2 — composite health score 0–100 from delivery, overdue, blockers, risks, milestones.
+   */
+  async health(projectId: string): Promise<{
+    score: number;
+    grade: 'healthy' | 'watch' | 'at_risk' | 'critical';
+    factors: Array<{ key: string; label: string; score: number; weight: number; detail: string }>;
+    summary: {
+      totalIssues: number;
+      doneIssues: number;
+      overdueIssues: number;
+      blockedIssues: number;
+      openRisks: number;
+      highRisks: number;
+      missedMilestones: number;
+      upcomingMilestones: number;
+    };
+  }> {
+    const key = this.cacheKey('project_health', projectId, {});
+    return this.cached(key, async () => {
+      const { rows: issueRows } = await this.tasksPool.query<{
+        total: string;
+        done: string;
+        overdue: string;
+      }>(
+        `SELECT
+           COUNT(*)::int AS total,
+           COUNT(*) FILTER (
+             WHERE LOWER(status) IN ('done', 'closed', 'resolved', 'cancelled')
+           )::int AS done,
+           COUNT(*) FILTER (
+             WHERE due_date IS NOT NULL
+               AND due_date < CURRENT_DATE
+               AND LOWER(status) NOT IN ('done', 'closed', 'resolved', 'cancelled')
+           )::int AS overdue
+         FROM issues
+         WHERE project_id = $1 AND deleted_at IS NULL`,
+        [projectId],
+      );
+      const totalIssues = Number(issueRows[0]?.total ?? 0);
+      const doneIssues = Number(issueRows[0]?.done ?? 0);
+      const overdueIssues = Number(issueRows[0]?.overdue ?? 0);
+
+      const { rows: blockedRows } = await this.tasksPool.query<{ cnt: string }>(
+        `SELECT COUNT(DISTINCT i.id)::int AS cnt
+         FROM issues i
+         INNER JOIN issue_links l ON (
+           (l.link_type = 'is_blocked_by' AND l.source_id = i.id)
+           OR (l.link_type = 'blocks' AND l.target_id = i.id)
+         )
+         INNER JOIN issues blocker ON blocker.id = CASE
+           WHEN l.link_type = 'is_blocked_by' THEN l.target_id
+           ELSE l.source_id
+         END
+         WHERE i.project_id = $1
+           AND i.deleted_at IS NULL
+           AND LOWER(i.status) NOT IN ('done', 'closed', 'resolved', 'cancelled')
+           AND blocker.deleted_at IS NULL
+           AND LOWER(blocker.status) NOT IN ('done', 'closed', 'resolved', 'cancelled')`,
+        [projectId],
+      );
+      const blockedIssues = Number(blockedRows[0]?.cnt ?? 0);
+
+      let openRisks = 0;
+      let highRisks = 0;
+      let missedMilestones = 0;
+      let upcomingMilestones = 0;
+      try {
+        const { rows: riskRows } = await this.projectsPool.query<{
+          open_cnt: string;
+          high_cnt: string;
+        }>(
+          `SELECT
+             COUNT(*) FILTER (WHERE status IN ('open', 'mitigating'))::int AS open_cnt,
+             COUNT(*) FILTER (
+               WHERE status IN ('open', 'mitigating')
+                 AND (probability IN ('high', 'critical') OR impact IN ('high', 'critical'))
+             )::int AS high_cnt
+           FROM project_risks
+           WHERE project_id = $1`,
+          [projectId],
+        );
+        openRisks = Number(riskRows[0]?.open_cnt ?? 0);
+        highRisks = Number(riskRows[0]?.high_cnt ?? 0);
+      } catch {
+        /* table may not exist until migration */
+      }
+      try {
+        const { rows: msRows } = await this.projectsPool.query<{
+          missed: string;
+          upcoming: string;
+        }>(
+          `SELECT
+             COUNT(*) FILTER (WHERE status = 'missed')::int AS missed,
+             COUNT(*) FILTER (
+               WHERE status = 'planned'
+                 AND target_date IS NOT NULL
+                 AND target_date <= CURRENT_DATE + INTERVAL '14 days'
+             )::int AS upcoming
+           FROM project_milestones
+           WHERE project_id = $1`,
+          [projectId],
+        );
+        missedMilestones = Number(msRows[0]?.missed ?? 0);
+        upcomingMilestones = Number(msRows[0]?.upcoming ?? 0);
+      } catch {
+        /* table may not exist until migration */
+      }
+
+      const completionPct =
+        totalIssues === 0 ? 100 : Math.round((doneIssues / totalIssues) * 100);
+      const overdueScore =
+        totalIssues === 0
+          ? 100
+          : Math.max(0, 100 - Math.round((overdueIssues / totalIssues) * 200));
+      const blockedScore =
+        totalIssues === 0
+          ? 100
+          : Math.max(0, 100 - Math.round((blockedIssues / totalIssues) * 250));
+      const riskScore = Math.max(0, 100 - openRisks * 8 - highRisks * 12);
+      const milestoneScore = Math.max(
+        0,
+        100 - missedMilestones * 25 - upcomingMilestones * 5,
+      );
+
+      const factors = [
+        {
+          key: 'completion',
+          label: 'Delivery progress',
+          score: completionPct,
+          weight: 0.3,
+          detail: `${doneIssues}/${totalIssues} done`,
+        },
+        {
+          key: 'overdue',
+          label: 'Schedule adherence',
+          score: overdueScore,
+          weight: 0.25,
+          detail: `${overdueIssues} overdue`,
+        },
+        {
+          key: 'blocked',
+          label: 'Dependency health',
+          score: blockedScore,
+          weight: 0.2,
+          detail: `${blockedIssues} blocked`,
+        },
+        {
+          key: 'risks',
+          label: 'Risk posture',
+          score: riskScore,
+          weight: 0.15,
+          detail: `${openRisks} open (${highRisks} high)`,
+        },
+        {
+          key: 'milestones',
+          label: 'Milestone status',
+          score: milestoneScore,
+          weight: 0.1,
+          detail: `${missedMilestones} missed, ${upcomingMilestones} due soon`,
+        },
+      ];
+
+      const score = Math.round(
+        factors.reduce((sum, f) => sum + f.score * f.weight, 0),
+      );
+      const grade =
+        score >= 80
+          ? ('healthy' as const)
+          : score >= 60
+            ? ('watch' as const)
+            : score >= 40
+              ? ('at_risk' as const)
+              : ('critical' as const);
+
+      return {
+        score,
+        grade,
+        factors,
+        summary: {
+          totalIssues,
+          doneIssues,
+          overdueIssues,
+          blockedIssues,
+          openRisks,
+          highRisks,
+          missedMilestones,
+          upcomingMilestones,
+        },
+      };
+    });
+  }
+
   /** Nightly job — §8 CFD source data. */
   async insertIssueStatusSnapshots(): Promise<void> {
     try {

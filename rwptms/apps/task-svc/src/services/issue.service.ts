@@ -44,6 +44,8 @@ export type CreateIssueDto = {
   tags?: string[];
   parentTaskId?: string;
   issueType?: string;
+  /** Parent epic in the same project (issueType=epic). */
+  epicId?: string | null;
   /** JP-074 */
   versionId?: string | null;
   /** Optional sprint assignment; validated against project sprints */
@@ -70,6 +72,8 @@ export type UpdateIssueDto = {
   tags?: string[];
   parentTaskId?: string | null;
   issueType?: string;
+  /** Set null to clear epic link */
+  epicId?: string | null;
   /** JP-074 — set null to clear */
   versionId?: string | null;
   /** Set null to return issue to product backlog */
@@ -82,6 +86,9 @@ export type UpdateIssueDto = {
   role?: string;
   customFields?: Record<string, unknown>;
   startDate?: string;
+  /** Snapshot plan dates for Gantt planned-vs-actual */
+  baselineStartDate?: string | null;
+  baselineDueDate?: string | null;
 };
 
 @Injectable()
@@ -203,6 +210,55 @@ export class IssueService {
       throw new RpcException({
         code: 'VALIDATION_ERROR',
         message: 'Sprint not found for this project',
+      });
+    }
+  }
+
+  /** Ensures epicId references an epic issue in the same project/org. */
+  async assertEpicInProject(
+    epicId: string,
+    projectId: string,
+    orgId: string,
+  ): Promise<Issue> {
+    const epic = await this.taskService.findOneOrThrow(epicId, orgId, projectId);
+    if (String(epic.issueType) !== 'epic') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'epicId must reference an issue of type epic',
+      });
+    }
+    if (epic.projectId !== projectId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Epic must belong to the same project',
+      });
+    }
+    return epic;
+  }
+
+  /**
+   * Professional / Jira-like: one level of subtasks only.
+   * Parent must be story | task | bug (not epic, not another subtask).
+   */
+  assertValidSubtaskParent(parent: Issue): void {
+    const t = String(parent.issueType).toLowerCase();
+    if (t === 'epic') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Epic cannot be assigned as subtask parent',
+      });
+    }
+    if (t === 'subtask') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message:
+          'Subtask cannot be nested under another subtask; parent must be a story, task, or bug',
+      });
+    }
+    if (!['story', 'task', 'bug'].includes(t)) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Subtask parent must be a story, task, or bug',
       });
     }
   }
@@ -471,12 +527,7 @@ export class IssueService {
           message: 'Subtask parent must belong to same project',
         });
       }
-      if (String(parentIssue.issueType) === 'epic') {
-        throw new RpcException({
-          code: 'VALIDATION_ERROR',
-          message: 'Epic cannot be assigned as subtask parent',
-        });
-      }
+      this.assertValidSubtaskParent(parentIssue);
     }
     if ((dto.issueType ?? 'task') === 'subtask' && !dto.parentTaskId) {
       throw new RpcException({
@@ -489,6 +540,21 @@ export class IssueService {
         code: 'VALIDATION_ERROR',
         message: 'Epic cannot be created as subtask',
       });
+    }
+    if ((dto.issueType ?? 'task') === 'epic' && dto.epicId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Epic cannot be linked under another epic',
+      });
+    }
+
+    let epicId: string | null = null;
+    if (dto.epicId) {
+      await this.assertEpicInProject(dto.epicId, dto.projectId, dto.orgId);
+      epicId = dto.epicId;
+    } else if ((dto.issueType ?? 'task') === 'subtask' && parentIssue?.epicId) {
+      // Inherit initiative from parent work item (Jira-like).
+      epicId = parentIssue.epicId;
     }
 
     let sprintId: string | null = null;
@@ -554,7 +620,7 @@ export class IssueService {
         priority: toIssuePriority(dto.priority),
         assigneeId: dto.assigneeId ?? null,
         reporterId: dto.userId,
-        epicId: null,
+        epicId,
         versionId,
         parentId: parentIssue?.id ?? dto.parentTaskId ?? null,
         sprintId,
@@ -666,6 +732,8 @@ export class IssueService {
       ['priority', 'priority'],
       ['dueDate', 'dueDate'],
       ['startDate', 'startDate'],
+      ['baselineStartDate', 'baselineStartDate'],
+      ['baselineDueDate', 'baselineDueDate'],
       ['parentId', 'parentTaskId'],
       ['issueType', 'issueType'],
     ];
@@ -691,12 +759,7 @@ export class IssueService {
             message: 'Subtask parent must belong to same project',
           });
         }
-        if (String(parentIssue.issueType) === 'epic') {
-          throw new RpcException({
-            code: 'VALIDATION_ERROR',
-            message: 'Epic cannot be assigned as subtask parent',
-          });
-        }
+        this.assertValidSubtaskParent(parentIssue);
         updates.parentId = parentIssue.id;
       }
     }
@@ -713,6 +776,42 @@ export class IssueService {
         code: 'VALIDATION_ERROR',
         message: 'Epic cannot be assigned as subtask',
       });
+    }
+    // Re-validate parent when converting to / staying as subtask
+    if (nextIssueType === 'subtask' && nextParentId) {
+      const parent =
+        parentIssue ??
+        (await this.taskService.findOneOrThrow(nextParentId, dto.orgId));
+      this.assertValidSubtaskParent(parent);
+      if (
+        dto.epicId === undefined &&
+        parent.epicId &&
+        !(updates.epicId !== undefined)
+      ) {
+        // Keep initiative aligned when attaching under a parent with an epic
+        if (!issue.epicId) updates.epicId = parent.epicId;
+      }
+    }
+
+    if (dto.epicId !== undefined) {
+      if (dto.epicId === null || dto.epicId === '') {
+        updates.epicId = null;
+      } else {
+        if (nextIssueType === 'epic') {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'Epic cannot be linked under another epic',
+          });
+        }
+        if (dto.epicId === issue.id) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'Issue cannot be its own epic',
+          });
+        }
+        await this.assertEpicInProject(dto.epicId, issue.projectId, dto.orgId);
+        updates.epicId = dto.epicId;
+      }
     }
 
     if (dto.estimatedHours !== undefined) {
@@ -940,6 +1039,12 @@ export class IssueService {
           message: 'Epic cannot be assigned as subtask',
         });
       }
+      if (nextIssueType === 'subtask' && nextParentId) {
+        const p =
+          parentIssue ??
+          (await this.taskService.findOneOrThrow(nextParentId, dto.orgId));
+        this.assertValidSubtaskParent(p);
+      }
       if (dto.estimatedHours !== undefined) {
         const sec = hoursToSeconds(dto.estimatedHours);
         updatePayload.originalEst = sec;
@@ -1034,6 +1139,16 @@ export class IssueService {
       orgId: dto.orgId,
       fromStatus: from,
       toStatus: to,
+      userId: dto.userId,
+    });
+    this.emit('task.status_changed', {
+      taskId: dto.id,
+      issueId: dto.id,
+      projectId: issue.projectId,
+      orgId: dto.orgId,
+      fromStatus: from,
+      toStatus: to,
+      status: to,
       userId: dto.userId,
     });
     this.emit('issue.updated', {
@@ -1160,6 +1275,16 @@ export class IssueService {
       orgId,
       fromStatus: from,
       toStatus: to,
+      userId,
+    });
+    this.emit('task.status_changed', {
+      taskId: id,
+      issueId: id,
+      projectId: issue.projectId,
+      orgId,
+      fromStatus: from,
+      toStatus: to,
+      status: to,
       userId,
     });
     this.emit('issue.updated', {
@@ -1335,7 +1460,7 @@ export class IssueService {
     return active?.id ?? null;
   }
 
-  /** JP-073 — epics in project with child counts (issues where epic_id = epic). */
+  /** JP-073 — epics in project with child counts, date roll-up, weighted progress. */
   async listEpicsForProject(projectId: string): Promise<Array<Record<string, unknown>>> {
     const epics = await this.issueRepo.find({
       where: { projectId, issueType: 'epic', deletedAt: IsNull() },
@@ -1346,17 +1471,198 @@ export class IssueService {
       const raw = await this.issueRepo
         .createQueryBuilder('i')
         .select('COUNT(*)', 'cnt')
-        .addSelect('COALESCE(SUM(i.story_points),0)', 'pts')
+        .addSelect(
+          `COUNT(*) FILTER (WHERE LOWER(i.status) IN ('done','cancelled','closed','resolved'))`,
+          'done_cnt',
+        )
+        .addSelect(
+          `COALESCE(SUM(i.story_points) FILTER (WHERE i.issue_type <> 'subtask'),0)`,
+          'pts',
+        )
+        .addSelect(
+          `COALESCE(SUM(i.story_points) FILTER (
+             WHERE i.issue_type <> 'subtask'
+               AND LOWER(i.status) IN ('done','cancelled','closed','resolved')
+           ),0)`,
+          'pts_done',
+        )
+        .addSelect(`MIN(i.start_date)`, 'min_start')
+        .addSelect(`MAX(i.due_date)`, 'max_due')
+        .addSelect(
+          `MIN(COALESCE(i.start_date, i.due_date))`,
+          'min_any',
+        )
+        .addSelect(
+          `MAX(COALESCE(i.due_date, i.start_date))`,
+          'max_any',
+        )
         .where('i.epic_id = :eid', { eid: e.id })
         .andWhere('i.deleted_at IS NULL')
-        .getRawOne<{ cnt: string; pts: string }>();
+        .getRawOne<{
+          cnt: string;
+          done_cnt: string;
+          pts: string;
+          pts_done: string;
+          min_start: string | null;
+          max_due: string | null;
+          min_any: string | null;
+          max_any: string | null;
+        }>();
+
+      const childCount = Number(raw?.cnt ?? 0);
+      const doneCount = Number(raw?.done_cnt ?? 0);
+      const storyPointsSum = Number(raw?.pts ?? 0);
+      const storyPointsDone = Number(raw?.pts_done ?? 0);
+
+      const rolledStart =
+        (raw?.min_start as string | null) ??
+        (raw?.min_any as string | null) ??
+        null;
+      const rolledDue =
+        (raw?.max_due as string | null) ??
+        (raw?.max_any as string | null) ??
+        null;
+
+      const explicitStart = e.startDate ?? null;
+      const explicitDue = e.dueDate ?? null;
+      const startDate = explicitStart ?? rolledStart;
+      const dueDate = explicitDue ?? rolledDue;
+
+      let dateSource: 'explicit' | 'rolled_up' | 'none' = 'none';
+      if (explicitStart || explicitDue) {
+        dateSource =
+          (!explicitStart && !!rolledStart) || (!explicitDue && !!rolledDue)
+            ? 'rolled_up'
+            : 'explicit';
+      } else if (rolledStart || rolledDue) {
+        dateSource = 'rolled_up';
+      }
+
+      let progressPct = 0;
+      if (storyPointsSum > 0) {
+        progressPct = Math.round((storyPointsDone / storyPointsSum) * 100);
+      } else if (childCount > 0) {
+        progressPct = Math.round((doneCount / childCount) * 100);
+      } else if (
+        ['done', 'closed', 'resolved', 'cancelled'].includes(
+          String(e.status).toLowerCase(),
+        )
+      ) {
+        progressPct = 100;
+      }
+
+      const status = String(e.status);
+      const statusLower = status.toLowerCase();
+      const statusCategory =
+        ['done', 'closed', 'resolved', 'cancelled'].includes(statusLower)
+          ? 'done'
+          : ['in_progress', 'in progress', 'review', 'in_review', 'testing'].includes(
+                statusLower,
+              )
+            ? 'in_progress'
+            : 'todo';
+
       out.push({
         ...this.toTaskLike(e),
-        childIssueCount: Number(raw?.cnt ?? 0),
-        childStoryPointsTotal: Number(raw?.pts ?? 0),
+        name: e.title,
+        childIssueCount: childCount,
+        childCount,
+        doneCount,
+        openCount: Math.max(0, childCount - doneCount),
+        childStoryPointsTotal: storyPointsSum,
+        storyPointsSum,
+        storyPointsDone,
+        progressPct,
+        statusCategory,
+        explicitStartDate: explicitStart,
+        explicitDueDate: explicitDue,
+        rolledStartDate: rolledStart,
+        rolledDueDate: rolledDue,
+        startDate,
+        dueDate,
+        dateSource,
       });
     }
     return out;
+  }
+
+  async getEpicWithRollup(
+    epicId: string,
+    orgId: string,
+  ): Promise<Record<string, unknown>> {
+    const epic = await this.taskService.findOneOrThrow(epicId, orgId);
+    if (String(epic.issueType) !== 'epic') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Issue is not an epic',
+      });
+    }
+    const list = await this.listEpicsForProject(epic.projectId);
+    const found = list.find((row) => String(row.id) === epicId);
+    return found ?? { ...this.toTaskLike(epic), name: epic.title };
+  }
+
+  async listEpicChildren(params: {
+    epicId: string;
+    orgId: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    data: Record<string, unknown>[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const epic = await this.taskService.findOneOrThrow(params.epicId, params.orgId);
+    if (String(epic.issueType) !== 'epic') {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Issue is not an epic',
+      });
+    }
+    const page = Math.max(1, params.page ?? 1);
+    const limit = Math.max(1, Math.min(params.limit ?? 50, 100));
+    const [issues, total] = await this.issueRepo.findAndCount({
+      where: {
+        epicId: params.epicId,
+        organizationId: params.orgId,
+        deletedAt: IsNull(),
+      },
+      order: { rank: 'ASC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return {
+      data: issues.map((i) => this.toTaskLike(i)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 },
+    };
+  }
+
+  /** Returns issue ids that have an open blocker (source blocks target, source not done). */
+  async blockedFlags(
+    issueIds: string[],
+    orgId: string,
+  ): Promise<Record<string, boolean>> {
+    const result: Record<string, boolean> = {};
+    for (const id of issueIds) result[id] = false;
+    if (!issueIds.length) return result;
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT DISTINCT l.target_id AS id
+      FROM issue_links l
+      INNER JOIN issues src ON src.id = l.source_id
+      INNER JOIN issues tgt ON tgt.id = l.target_id
+      WHERE l.link_type = 'blocks'
+        AND l.target_id = ANY($1::uuid[])
+        AND tgt.organization_id = $2
+        AND src.deleted_at IS NULL
+        AND LOWER(src.status) NOT IN ('done', 'cancelled')
+      `,
+      [issueIds, orgId],
+    );
+    for (const row of rows as Array<{ id: string }>) {
+      result[row.id] = true;
+    }
+    return result;
   }
 
   /**

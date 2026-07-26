@@ -32,6 +32,11 @@ import {
 } from './services/issue-link.utils';
 import { rankBetween } from './services/rank.utils';
 import { TaskRecurrenceCron } from './task-recurrence.cron';
+import {
+  buildGanttTree,
+  issueToGanttBar,
+  normalizeBlockEdges,
+} from './services/gantt.utils';
 
 type CreatePayload = {
   userId: string;
@@ -44,14 +49,17 @@ type CreatePayload = {
   assigneeId?: string;
   priority?: string;
   dueDate?: string;
+  startDate?: string;
   estimatedHours?: number;
   tags?: string[];
   parentTaskId?: string;
   issueType?: string;
+  epicId?: string | null;
   /** JP-074 — fix version / release id */
   versionId?: string | null;
   sprintId?: string | null;
   storyPoints?: number | null;
+  customFields?: Record<string, unknown>;
   authRole?: string;
 };
 
@@ -65,17 +73,20 @@ type UpdatePayload = {
   assigneeId?: string | null;
   priority?: string;
   dueDate?: string;
+  startDate?: string;
   estimatedHours?: number;
   tags?: string[];
   parentTaskId?: string | null;
   issueType?: string;
+  epicId?: string | null;
   versionId?: string | null;
   sprintId?: string | null;
   storyPoints?: number | null;
   resolution?: string | null;
+  customFields?: Record<string, unknown>;
   authRole?: string;
-  status?: IssueWorkflowStatus;
   role?: string;
+  status?: IssueWorkflowStatus;
 };
 
 type ChangeStatusPayload = {
@@ -140,6 +151,7 @@ export class TaskSvcController {
     private readonly issueActivityService: IssueActivityService,
     private readonly recurrenceCron: TaskRecurrenceCron,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
+    @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
   ) {}
 
@@ -164,6 +176,10 @@ export class TaskSvcController {
       inBacklog?: boolean;
       /** Single label must be present in issue.labels */
       label?: string;
+      /** Filter by issue type: epic|story|task|bug|subtask */
+      issueType?: string;
+      /** Filter children of an epic */
+      epicId?: string;
       page?: number;
       limit?: number;
       authRole?: string;
@@ -213,6 +229,12 @@ export class TaskSvcController {
       qb.andWhere('i.status = :status', { status: payload.status });
     if (payload.priority)
       qb.andWhere('i.priority = :priority', { priority: payload.priority });
+    if (payload.issueType?.trim())
+      qb.andWhere('i.issue_type = :issueType', {
+        issueType: payload.issueType.trim(),
+      });
+    if (payload.epicId?.trim())
+      qb.andWhere('i.epic_id = :epicId', { epicId: payload.epicId.trim() });
     if (payload.inBacklog === true) {
       qb.andWhere('i.sprint_id IS NULL');
     } else if (payload.sprintId) {
@@ -228,8 +250,16 @@ export class TaskSvcController {
       .take(limit)
       .getManyAndCount();
 
+    const data = issues.map((i) => this.issueService.toTaskLike(i, columns));
+    const blocked = await this.issueService.blockedFlags(
+      issues.map((i) => i.id),
+      payload.orgId,
+    );
     return {
-      data: issues.map((i) => this.issueService.toTaskLike(i, columns)),
+      data: data.map((row) => ({
+        ...row,
+        isBlocked: Boolean(blocked[String(row.id)]),
+      })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
@@ -282,6 +312,73 @@ export class TaskSvcController {
     );
     const data = await this.issueService.listEpicsForProject(payload.projectId);
     return { data, meta: { total: data.length } };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_EPIC)
+  async getEpic(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      epicId: string;
+      authRole?: string;
+    },
+  ) {
+    const epic = await this.taskService.findOneOrThrow(payload.epicId, payload.orgId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      epic.projectId,
+      payload.authRole,
+    );
+    return this.issueService.getEpicWithRollup(payload.epicId, payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_EPIC_CHILDREN)
+  async listEpicChildren(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      epicId: string;
+      page?: number;
+      limit?: number;
+      authRole?: string;
+    },
+  ) {
+    const epic = await this.taskService.findOneOrThrow(payload.epicId, payload.orgId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      epic.projectId,
+      payload.authRole,
+    );
+    return this.issueService.listEpicChildren({
+      epicId: payload.epicId,
+      orgId: payload.orgId,
+      page: payload.page,
+      limit: payload.limit,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.BLOCKED_FLAGS)
+  async blockedFlags(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      issueIds: string[];
+      authRole?: string;
+    },
+  ) {
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+    return this.issueService.blockedFlags(payload.issueIds ?? [], payload.orgId);
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.LIST_ISSUE_ACTIVITY)
@@ -376,7 +473,8 @@ export class TaskSvcController {
       payload.orgId,
       payload.authRole,
     );
-    const [comments, attachments, history, links] = await Promise.all([
+    const [comments, attachments, history, links, watchers, blockingLinks] =
+      await Promise.all([
       this.commentRepo.find({
         where: { issueId: payload.id },
         order: { createdAt: 'ASC' },
@@ -390,16 +488,28 @@ export class TaskSvcController {
         order: { changedAt: 'DESC' },
       }),
       this.linkRepo.find({
+        where: [
+          { targetId: payload.id },
+          { sourceId: payload.id },
+        ],
+      }),
+      this.watcherRepo.find({ where: { issueId: payload.id } }),
+      this.linkRepo.find({
         where: { targetId: payload.id, linkType: 'blocks' },
       }),
     ]);
 
-    const dependencies = links.map((l) => ({
+    const dependencies = blockingLinks.map((l) => ({
       id: l.id,
       taskId: l.targetId,
       dependsOnId: l.sourceId,
       createdAt: l.createdAt,
     }));
+
+    const blockedMap = await this.issueService.blockedFlags(
+      [payload.id],
+      payload.orgId,
+    );
 
     return {
       ...this.issueService.toTaskLike(issue, columns),
@@ -414,6 +524,18 @@ export class TaskSvcController {
       })),
       history,
       dependencies,
+      links: links.map((l) => ({
+        id: l.id,
+        sourceId: l.sourceId,
+        targetId: l.targetId,
+        linkType: l.linkType,
+        createdAt: l.createdAt,
+      })),
+      watchers: watchers.map((w) => ({
+        userId: w.userId,
+        issueId: w.issueId,
+      })),
+      isBlocked: Boolean(blockedMap[payload.id]),
     };
   }
 
@@ -776,7 +898,10 @@ export class TaskSvcController {
     void this.issueActivityService.record(id, payload.userId, 'deleted', {
       key: issue.key,
     });
-    this.emit('time.close_open_sessions', { taskId: id });
+    this.emit('time.close_open_sessions', {
+      taskId: id,
+      orgId: payload.orgId,
+    });
     const columns = await this.taskService.getColumnsForProject(
       issue.projectId,
       payload.userId,
@@ -871,6 +996,9 @@ export class TaskSvcController {
       taskId,
       commentId: comment.id,
       userId: payload.userId,
+      assigneeId: issue.assigneeId ?? undefined,
+      orgId: payload.orgId,
+      projectId: issue.projectId,
     });
     this.emit('issue.commented', {
       issueId: taskId,
@@ -894,8 +1022,44 @@ export class TaskSvcController {
       commentId: comment.id,
       userId: payload.userId,
     });
+
+    // @mentions: @[uuid] or @uuid patterns
+    const mentionIds = [
+      ...content.matchAll(/@\[([0-9a-f-]{36})\]/gi),
+      ...content.matchAll(/@([0-9a-f-]{36})\b/gi),
+    ].map((m) => m[1].toLowerCase());
+    const uniqueMentions = [...new Set(mentionIds)].filter(
+      (id) => id !== payload.userId.toLowerCase(),
+    );
+    for (const mentionedUserId of uniqueMentions) {
+      this.emit('task.mentioned', {
+        taskId,
+        commentId: comment.id,
+        userId: payload.userId,
+        mentionedUserId,
+        orgId: payload.orgId,
+        projectId: issue.projectId,
+      });
+    }
+
+    // Notify watchers (excluding commenter); de-dupe with assignee via notif consumer
+    const watchers = await this.watcherRepo.find({ where: { issueId: taskId } });
+    for (const w of watchers) {
+      if (w.userId === payload.userId) continue;
+      this.emit('task.watcher_notified', {
+        taskId,
+        commentId: comment.id,
+        userId: payload.userId,
+        watcherUserId: w.userId,
+        orgId: payload.orgId,
+        projectId: issue.projectId,
+        reason: 'comment',
+      });
+    }
+
     void this.issueActivityService.record(taskId, payload.userId, 'comment_added', {
       commentId: comment.id,
+      mentionCount: uniqueMentions.length,
     });
     return { ...comment, taskId: comment.issueId };
   }
@@ -2088,7 +2252,33 @@ export class TaskSvcController {
     await this.watcherRepo.save(
       this.watcherRepo.create({ issueId: id, userId: watchUserId }),
     );
+    this.emit('issue.watcher_added', {
+      issueId: id,
+      projectId: issue.projectId,
+      orgId: payload.orgId,
+      userId: payload.userId,
+      watchUserId,
+    });
     return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_WATCHERS)
+  async listWatchers(@Payload() payload: IdPayload) {
+    const id = payload.taskId ?? payload.id;
+    if (!id)
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'issue id required',
+      });
+    const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      issue.projectId,
+      payload.authRole,
+    );
+    const rows = await this.watcherRepo.find({ where: { issueId: id } });
+    return { data: rows.map((w) => ({ userId: w.userId, issueId: w.issueId })) };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.REMOVE_WATCHER)
@@ -2232,49 +2422,53 @@ export class TaskSvcController {
       authRole?: string;
     },
   ) {
-    if (!payload.issueIds?.length)
-      return { updated: 0 };
+    if (!payload.issueIds?.length) return { updated: 0 };
     let n = 0;
+    const failures: Array<{ id: string; code: string; message: string }> = [];
     for (const id of payload.issueIds) {
-      const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
-      await this.taskService.assertProjectMembership(
-        payload.userId,
-        payload.orgId,
-        issue.projectId,
-        payload.authRole,
-      );
-      await this.issueService.assertIssueNotInCompletedSprint(
-        issue,
-        payload.userId,
-        payload.orgId,
-        payload.authRole,
-      );
-      const u: Partial<Issue> = {};
-      if (payload.updates.status !== undefined)
-        u.status = payload.updates.status;
-      if (payload.updates.assigneeId !== undefined)
-        u.assigneeId = payload.updates.assigneeId;
-      if (payload.updates.sprintId !== undefined) {
-        const sid = payload.updates.sprintId;
-        if (sid === null || sid === '') {
-          u.sprintId = null;
-        } else {
-          await this.issueService.assertSprintInProject(
-            sid,
-            issue.projectId,
-            payload.userId,
-            payload.orgId,
-            payload.authRole,
-          );
-          u.sprintId = sid;
+      try {
+        const issue = await this.taskService.findOneOrThrow(id, payload.orgId);
+        const updates = payload.updates ?? {};
+        if (
+          updates.status === undefined &&
+          updates.assigneeId === undefined &&
+          updates.sprintId === undefined
+        ) {
+          continue;
         }
-      }
-      if (Object.keys(u).length) {
-        await this.issueRepo.update(id, u as QueryDeepPartialEntity<Issue>);
+        await this.issueService.updateIssue({
+          id,
+          userId: payload.userId,
+          orgId: payload.orgId,
+          projectId: issue.projectId,
+          authRole: payload.authRole,
+          ...(updates.status !== undefined
+            ? { status: updates.status as IssueWorkflowStatus }
+            : {}),
+          ...(updates.assigneeId !== undefined
+            ? { assigneeId: updates.assigneeId }
+            : {}),
+          ...(updates.sprintId !== undefined
+            ? { sprintId: updates.sprintId }
+            : {}),
+        });
         n++;
+      } catch (err: unknown) {
+        const asRpc = err as {
+          error?: { code?: string; message?: string };
+          message?: string;
+        };
+        const nested = asRpc?.error;
+        failures.push({
+          id,
+          code: String(nested?.code ?? 'BULK_UPDATE_FAILED'),
+          message: String(
+            nested?.message ?? asRpc?.message ?? (err instanceof Error ? err.message : 'Update failed'),
+          ),
+        });
       }
     }
-    return { updated: n };
+    return { updated: n, failures };
   }
 
   @MessagePattern(NATS_PATTERNS.TASK.RANK_ISSUE)
@@ -2489,36 +2683,411 @@ export class TaskSvcController {
       projectId?: string;
       from?: string;
       to?: string;
+      /** When true (default for project scope), include undated issues for hierarchy */
+      includeUndated?: boolean;
       authRole?: string;
     },
   ) {
+    const includeUndated =
+      payload.includeUndated !== false && !!payload.projectId;
+
     const qb = this.issueRepo
       .createQueryBuilder('i')
       .where('i.organization_id = :orgId', { orgId: payload.orgId })
-      .andWhere('i.deleted_at IS NULL')
-      .andWhere('(i.start_date IS NOT NULL OR i.due_date IS NOT NULL)');
+      .andWhere('i.deleted_at IS NULL');
     if (payload.projectId) {
       qb.andWhere('i.project_id = :projectId', { projectId: payload.projectId });
+      await this.taskService.assertProjectMembership(
+        payload.userId,
+        payload.orgId,
+        payload.projectId,
+        payload.authRole,
+      );
     }
+    if (!includeUndated) {
+      qb.andWhere('(i.start_date IS NOT NULL OR i.due_date IS NOT NULL)');
+    }
+    // Date window: keep undated (when includeUndated) OR anything that overlaps [from, to]
     if (payload.from) {
-      qb.andWhere('COALESCE(i.due_date, i.start_date) >= :from', { from: payload.from });
+      qb.andWhere(
+        `(
+          (i.start_date IS NULL AND i.due_date IS NULL AND i.baseline_start_date IS NULL AND i.baseline_due_date IS NULL)
+          OR COALESCE(i.due_date, i.baseline_due_date, i.start_date, i.baseline_start_date) >= :from
+        )`,
+        { from: payload.from },
+      );
     }
     if (payload.to) {
-      qb.andWhere('COALESCE(i.start_date, i.due_date) <= :to', { to: payload.to });
+      qb.andWhere(
+        `(
+          (i.start_date IS NULL AND i.due_date IS NULL AND i.baseline_start_date IS NULL AND i.baseline_due_date IS NULL)
+          OR COALESCE(i.start_date, i.baseline_start_date, i.due_date, i.baseline_due_date) <= :to
+        )`,
+        { to: payload.to },
+      );
     }
     const issues = await qb.orderBy('i.start_date', 'ASC', 'NULLS LAST').getMany();
-    return {
-      data: issues.map((i) => ({
-        id: i.id,
-        key: i.key,
-        title: i.title,
-        projectId: i.projectId,
-        startDate: i.startDate,
-        dueDate: i.dueDate,
-        status: i.status,
-        assigneeId: i.assigneeId,
-        priority: i.priority,
+    const issueIds = issues.map((i) => i.id);
+    const idSet = new Set(issueIds);
+    const links =
+      issueIds.length === 0
+        ? []
+        : await this.linkRepo.find({
+            where: [
+              { sourceId: In(issueIds) },
+              { targetId: In(issueIds) },
+            ],
+          });
+    const dependencies = normalizeBlockEdges(
+      links.map((l) => ({
+        sourceId: l.sourceId,
+        targetId: l.targetId,
+        linkType: String(l.linkType),
       })),
+      idSet,
+    );
+
+    const assigneeIds = [
+      ...new Set(
+        issues.map((i) => i.assigneeId).filter((id): id is string => !!id),
+      ),
+    ];
+    let assigneeMap: Record<
+      string,
+      { displayName: string; email: string | null }
+    > = {};
+    if (assigneeIds.length > 0) {
+      assigneeMap = await firstValueFrom(
+        this.userClient.send(NATS_PATTERNS.USER.RESOLVE_MEMBER_DISPLAY, {
+          orgId: payload.orgId,
+          ids: assigneeIds,
+        }),
+      ).catch(() => ({}));
+    }
+
+    const data = issues.map((i) => issueToGanttBar(i, undefined, assigneeMap));
+    const tree = payload.projectId
+      ? buildGanttTree(issues, assigneeMap)
+      : data.map((b) => ({ ...b }));
+
+    let milestones: Array<{
+      id: string;
+      name: string;
+      targetDate: string | null;
+      status: string;
+      kind: 'milestone';
+    }> = [];
+    let versions: Array<{
+      id: string;
+      name: string;
+      startDate: string | null;
+      releaseDate: string | null;
+      status: string;
+      kind: 'version';
+    }> = [];
+    if (payload.projectId) {
+      const [msRaw, verRaw] = await Promise.all([
+        firstValueFrom(
+          this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_MILESTONES, {
+            userId: payload.userId,
+            orgId: payload.orgId,
+            projectId: payload.projectId,
+            authRole: payload.authRole,
+          }),
+        ).catch(() => [] as unknown[]),
+        firstValueFrom(
+          this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_VERSIONS, {
+            userId: payload.userId,
+            orgId: payload.orgId,
+            projectId: payload.projectId,
+            authRole: payload.authRole,
+          }),
+        ).catch(() => [] as unknown[]),
+      ]);
+      const msRows = Array.isArray(msRaw) ? msRaw : [];
+      milestones = msRows
+        .map((m) => {
+          const row = m as {
+            id: string;
+            name: string;
+            targetDate?: string | null;
+            status?: string;
+          };
+          return {
+            id: row.id,
+            name: row.name,
+            targetDate: row.targetDate ?? null,
+            status: row.status ?? 'planned',
+            kind: 'milestone' as const,
+          };
+        })
+        .filter((m) => {
+          if (!m.targetDate) return true;
+          if (payload.from && m.targetDate < payload.from) return false;
+          if (payload.to && m.targetDate > payload.to) return false;
+          return true;
+        });
+      const verRows = Array.isArray(verRaw) ? verRaw : [];
+      versions = verRows
+        .map((v) => {
+          const row = v as {
+            id: string;
+            name: string;
+            startDate?: string | null;
+            releaseDate?: string | null;
+            status?: string;
+          };
+          return {
+            id: row.id,
+            name: row.name,
+            startDate: row.startDate ?? null,
+            releaseDate: row.releaseDate ?? null,
+            status: row.status ?? 'unreleased',
+            kind: 'version' as const,
+          };
+        })
+        .filter((v) => {
+          const start = v.startDate;
+          const end = v.releaseDate;
+          if (!start && !end) return true;
+          if (payload.from && end && end < payload.from) return false;
+          if (payload.to && start && start > payload.to) return false;
+          return true;
+        });
+    }
+
+    return {
+      data,
+      tree,
+      dependencies,
+      milestones,
+      versions,
+      meta: {
+        projectId: payload.projectId ?? null,
+        from: payload.from ?? null,
+        to: payload.to ?? null,
+        issueCount: data.length,
+        hierarchical: !!payload.projectId,
+        milestoneCount: milestones.length,
+        versionCount: versions.length,
+      },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_LINKS_AMONG)
+  async listLinksAmong(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      issueIds: string[];
+      authRole?: string;
+    },
+  ) {
+    const ids = (payload.issueIds ?? []).filter(Boolean);
+    if (ids.length === 0) return { dependencies: [] as ReturnType<typeof normalizeBlockEdges> };
+    const links = await this.linkRepo.find({
+      where: [{ sourceId: In(ids) }, { targetId: In(ids) }],
+    });
+    const idSet = new Set(ids);
+    return {
+      dependencies: normalizeBlockEdges(
+        links.map((l) => ({
+          sourceId: l.sourceId,
+          targetId: l.targetId,
+          linkType: String(l.linkType),
+        })),
+        idSet,
+      ),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.CAPTURE_BASELINES)
+  async captureBaselines(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      projectId: string;
+      issueIds?: string[];
+      authRole?: string;
+    },
+  ) {
+    if (!payload.projectId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'projectId is required',
+      });
+    }
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('i.project_id = :projectId', { projectId: payload.projectId })
+      .andWhere('i.deleted_at IS NULL');
+    if (payload.issueIds?.length) {
+      qb.andWhere('i.id IN (:...ids)', { ids: payload.issueIds });
+    }
+    const issues = await qb.getMany();
+    let updated = 0;
+    for (const issue of issues) {
+      if (!issue.startDate && !issue.dueDate) continue;
+      issue.baselineStartDate = issue.startDate;
+      issue.baselineDueDate = issue.dueDate;
+      await this.issueRepo.save(issue);
+      updated += 1;
+    }
+    return { projectId: payload.projectId, updated };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.GET_CRITICAL_PATH)
+  async getCriticalPath(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    if (!payload.projectId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'projectId is required',
+      });
+    }
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+
+    const issues = await this.issueRepo.find({
+      where: {
+        organizationId: payload.orgId,
+        projectId: payload.projectId,
+        deletedAt: IsNull(),
+      },
+    });
+    const open = issues.filter((i) => i.status !== 'done' && i.status !== 'cancelled');
+    const nodes = open.length > 0 ? open : issues;
+    const ids = new Set(nodes.map((n) => n.id));
+    const links = await this.linkRepo.find({
+      where: [{ sourceId: In([...ids]) }, { targetId: In([...ids]) }],
+    });
+
+    type Edge = { from: string; to: string };
+    const edges: Edge[] = [];
+    for (const l of links) {
+      const type = String(l.linkType);
+      if (type === 'blocks' && ids.has(l.sourceId) && ids.has(l.targetId)) {
+        edges.push({ from: l.sourceId, to: l.targetId });
+      } else if (
+        type === 'is_blocked_by' &&
+        ids.has(l.sourceId) &&
+        ids.has(l.targetId)
+      ) {
+        edges.push({ from: l.targetId, to: l.sourceId });
+      }
+    }
+
+    const durationDays = (issue: Issue): number => {
+      if (issue.startDate && issue.dueDate) {
+        const a = Date.parse(issue.startDate);
+        const b = Date.parse(issue.dueDate);
+        if (!Number.isNaN(a) && !Number.isNaN(b) && b >= a) {
+          return Math.max(1, Math.round((b - a) / 86_400_000) + 1);
+        }
+      }
+      if (issue.originalEst != null && issue.originalEst > 0) {
+        return Math.max(1, Math.ceil(issue.originalEst / 3600 / 8));
+      }
+      if (issue.storyPoints != null && issue.storyPoints > 0) {
+        return Math.max(1, Math.ceil(issue.storyPoints));
+      }
+      return 1;
+    };
+
+    const adj = new Map<string, string[]>();
+    const indeg = new Map<string, number>();
+    for (const n of nodes) {
+      adj.set(n.id, []);
+      indeg.set(n.id, 0);
+    }
+    for (const e of edges) {
+      if (!adj.has(e.from) || !adj.has(e.to)) continue;
+      adj.get(e.from)!.push(e.to);
+      indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+    }
+
+    const dur = new Map(nodes.map((n) => [n.id, durationDays(n)]));
+    const earliest = new Map<string, number>();
+    const pred = new Map<string, string | null>();
+    for (const n of nodes) {
+      earliest.set(n.id, dur.get(n.id) ?? 1);
+      pred.set(n.id, null);
+    }
+
+    const queue = nodes.filter((n) => (indeg.get(n.id) ?? 0) === 0).map((n) => n.id);
+    const seen = new Set<string>();
+    while (queue.length) {
+      const u = queue.shift()!;
+      if (seen.has(u)) continue;
+      seen.add(u);
+      for (const v of adj.get(u) ?? []) {
+        const cand = (earliest.get(u) ?? 0) + (dur.get(v) ?? 1);
+        if (cand > (earliest.get(v) ?? 0)) {
+          earliest.set(v, cand);
+          pred.set(v, u);
+        }
+        indeg.set(v, (indeg.get(v) ?? 1) - 1);
+        if ((indeg.get(v) ?? 0) <= 0) queue.push(v);
+      }
+    }
+
+    let endId: string | null = null;
+    let maxLen = -1;
+    for (const n of nodes) {
+      const len = earliest.get(n.id) ?? 0;
+      if (len > maxLen) {
+        maxLen = len;
+        endId = n.id;
+      }
+    }
+
+    const pathIds: string[] = [];
+    let cur: string | null = endId;
+    const guard = new Set<string>();
+    while (cur && !guard.has(cur)) {
+      guard.add(cur);
+      pathIds.unshift(cur);
+      cur = pred.get(cur) ?? null;
+    }
+
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    return {
+      projectId: payload.projectId,
+      totalDurationDays: maxLen < 0 ? 0 : maxLen,
+      path: pathIds.map((id) => {
+        const i = byId.get(id)!;
+        return {
+          id: i.id,
+          key: i.key,
+          title: i.title,
+          status: i.status,
+          startDate: i.startDate,
+          dueDate: i.dueDate,
+          durationDays: dur.get(id) ?? 1,
+          earliestFinishDays: earliest.get(id) ?? 0,
+        };
+      }),
+      edges,
     };
   }
 

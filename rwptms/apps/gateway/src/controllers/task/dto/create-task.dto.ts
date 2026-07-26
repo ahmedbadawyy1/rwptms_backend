@@ -85,6 +85,23 @@ export class CreateTaskDto {
   @IsUUID()
   parentTaskId?: string;
 
+  @ApiPropertyOptional({
+    enum: ['epic', 'story', 'task', 'bug', 'subtask'],
+    example: 'task',
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(['epic', 'story', 'task', 'bug', 'subtask'])
+  issueType?: string;
+
+  @ApiPropertyOptional({
+    example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    description: 'Parent epic in the same project.',
+  })
+  @IsOptional()
+  @IsUUID()
+  epicId?: string;
+
   /** JP-074 — fix version / release */
   @ApiPropertyOptional({ example: 'f2c6432b-3ff8-4f96-a8b7-5f8960d7e54f' })
   @IsOptional()
@@ -102,4 +119,17 @@ export class CreateTaskDto {
   @Type(() => Number)
   @IsNumber()
   storyPoints?: number;
+
+  @ApiPropertyOptional({ example: '2026-05-01', description: 'Planned start date' })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description: 'Custom field values keyed by fieldKey',
+  })
+  @IsOptional()
+  customFields?: Record<string, unknown>;
 }

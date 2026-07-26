@@ -109,9 +109,180 @@ export class CreateVersionDto {
   @IsDateString()
   releaseDate?: string;
 
-  @ApiPropertyOptional({ example: 'planned' })
+  @ApiPropertyOptional({ example: '2026-04-01' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ example: 'unreleased' })
   @IsOptional()
   @IsString()
   status?: string;
+}
+
+export class UpdateVersionDto {
+  @ApiPropertyOptional({ example: 'v1.4.1' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string | null;
+
+  @ApiPropertyOptional({ example: '2026-06-30' })
+  @IsOptional()
+  @IsDateString()
+  releaseDate?: string | null;
+
+  @ApiPropertyOptional({ example: '2026-04-01' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string | null;
+
+  @ApiPropertyOptional({ example: 'released' })
+  @IsOptional()
+  @IsString()
+  status?: string;
+}
+
+export class CreateMilestoneDto {
+  @ApiProperty({ example: 'Beta launch' })
+  @IsString()
+  @MinLength(1)
+  name!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional({ example: '2026-08-15' })
+  @IsOptional()
+  @IsDateString()
+  targetDate?: string;
+
+  @ApiPropertyOptional({ example: 'planned', enum: ['planned', 'at_risk', 'achieved', 'missed', 'cancelled'] })
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional({ example: 0 })
+  @IsOptional()
+  sortOrder?: number;
+}
+
+export class UpdateMilestoneDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  targetDate?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  sortOrder?: number;
+}
+
+export class CreateRiskDto {
+  @ApiProperty({ example: 'Vendor API delay' })
+  @IsString()
+  @MinLength(1)
+  title!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional({ example: 'medium', enum: ['low', 'medium', 'high', 'critical'] })
+  @IsOptional()
+  @IsString()
+  probability?: string;
+
+  @ApiPropertyOptional({ example: 'high', enum: ['low', 'medium', 'high', 'critical'] })
+  @IsOptional()
+  @IsString()
+  impact?: string;
+
+  @ApiPropertyOptional({ example: 'open', enum: ['open', 'mitigating', 'closed'] })
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  ownerUserId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  mitigation?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  relatedIssueId?: string;
+}
+
+export class UpdateRiskDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  title?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  probability?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  impact?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  ownerUserId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  mitigation?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  relatedIssueId?: string | null;
 }
 

@@ -512,6 +512,7 @@ export class TimeSvcController {
       this.emit('time.close_open_sessions', {
         taskId: ts.taskId,
         userId: session.userId,
+        orgId: options?.orgId ?? session.organizationId,
       });
     }
 
@@ -3024,6 +3025,62 @@ export class TimeSvcController {
         endedAt: new Date(),
         durationSecs,
       });
+    }
+  }
+
+  /**
+   * Close open/paused task timers (checkout + task archive).
+   * Prefer ending with duration + worklog sync when orgId is present.
+   */
+  @EventPattern('time.close_open_sessions')
+  async onCloseOpenSessions(
+    @Payload()
+    payload: {
+      taskId?: string;
+      userId?: string;
+      orgId?: string;
+    },
+  ) {
+    if (!payload?.taskId && !payload?.userId) return;
+    const where: {
+      taskId?: string;
+      userId?: string;
+      status: SessionStatus;
+    }[] = [];
+    const base: { taskId?: string; userId?: string } = {};
+    if (payload.taskId) base.taskId = payload.taskId;
+    if (payload.userId) base.userId = payload.userId;
+    where.push({ ...base, status: 'active' });
+    where.push({ ...base, status: 'paused' });
+
+    const sessions = await this.taskSessionRepo.find({ where });
+    const now = new Date();
+    for (const session of sessions) {
+      const durationSecs = this.sessionMetrics.computeTaskSessionDuration(
+        session,
+        now,
+      );
+      await this.taskSessionRepo.update(session.id, {
+        status: 'ended',
+        endedAt: now,
+        durationSecs,
+      });
+      this.emit('time.task_session_ended', {
+        taskId: session.taskId,
+        userId: session.userId,
+        orgId: payload.orgId,
+        taskSessionId: session.id,
+        durationSecs,
+      });
+      if (payload.orgId) {
+        await this.syncTimerWorklog({
+          userId: session.userId,
+          orgId: payload.orgId,
+          taskId: session.taskId,
+          durationSecs,
+          endedAt: now,
+        });
+      }
     }
   }
 

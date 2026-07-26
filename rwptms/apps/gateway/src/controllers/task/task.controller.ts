@@ -9,6 +9,7 @@ import {
   Inject,
   Param,
   Patch,
+  ParseUUIDPipe,
   Post,
   Put,
   Query,
@@ -285,6 +286,8 @@ export class TaskController {
   @ApiQuery({ name: 'sprintId', required: false })
   @ApiQuery({ name: 'inBacklog', required: false, description: 'true/false' })
   @ApiQuery({ name: 'label', required: false })
+  @ApiQuery({ name: 'issueType', required: false })
+  @ApiQuery({ name: 'epicId', required: false })
   @ApiQuery({ name: 'page', required: false, example: '1' })
   @ApiQuery({ name: 'limit', required: false, example: '25' })
   @ApiQuery({ name: 'archived', required: false, description: 'true/false' })
@@ -297,6 +300,8 @@ export class TaskController {
     @Query('sprintId') sprintId?: string,
     @Query('inBacklog') inBacklog?: string,
     @Query('label') label?: string,
+    @Query('issueType') issueType?: string,
+    @Query('epicId') epicId?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('archived') archived?: string,
@@ -314,6 +319,8 @@ export class TaskController {
         sprintId,
         inBacklog: inBacklog === 'true' || inBacklog === '1',
         label,
+        issueType,
+        epicId,
         page: page != null ? Number(page) : undefined,
         limit: limit != null ? Number(limit) : undefined,
         archived: archived === 'true' || archived === '1',
@@ -392,15 +399,23 @@ export class TaskController {
 
   @Get('schedule')
   @AllowsApiKey('tasks:read')
-  @ApiOperation({ summary: 'Gantt/calendar schedule data for issues in date range' })
+  @ApiOperation({
+    summary: 'Gantt schedule: hierarchical tree, dependencies, milestones, baselines',
+  })
   @ApiQuery({ name: 'projectId', required: false })
   @ApiQuery({ name: 'from', required: false, example: '2026-07-01' })
   @ApiQuery({ name: 'to', required: false, example: '2026-07-31' })
+  @ApiQuery({
+    name: 'includeUndated',
+    required: false,
+    description: 'Default true when projectId set — include issues without dates for hierarchy',
+  })
   async getSchedule(
     @CurrentUser() user: IAuthUser,
     @Query('projectId') projectId: string | undefined,
     @Query('from') from: string | undefined,
     @Query('to') to: string | undefined,
+    @Query('includeUndated') includeUndated: string | undefined,
     @Req() req?: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -411,6 +426,65 @@ export class TaskController {
         projectId,
         from,
         to,
+        includeUndated:
+          includeUndated === undefined
+            ? undefined
+            : includeUndated === 'true' || includeUndated === '1',
+      }),
+    );
+    return wrapResponse(data, undefined, req ? this.reqId(req) : undefined);
+  }
+
+  @Post('baselines/capture')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Copy current start/due into baseline fields (planned snapshot)',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['projectId'],
+      properties: {
+        projectId: { type: 'string', format: 'uuid' },
+        issueIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+      },
+    },
+  })
+  async captureBaselines(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { projectId: string; issueIds?: string[] },
+    @Req() req?: { requestId?: string },
+  ) {
+    if (!body?.projectId) {
+      throw new BadRequestException('projectId is required');
+    }
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.CAPTURE_BASELINES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: body.projectId,
+        issueIds: body.issueIds,
+      }),
+    );
+    return wrapResponse(data, undefined, req ? this.reqId(req) : undefined);
+  }
+
+  @Get('critical-path')
+  @AllowsApiKey('tasks:read')
+  @ApiOperation({ summary: 'Critical path (longest dependency chain) for a project' })
+  @ApiQuery({ name: 'projectId', required: true })
+  async getCriticalPath(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_CRITICAL_PATH, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId,
       }),
     );
     return wrapResponse(data, undefined, req ? this.reqId(req) : undefined);
@@ -1300,6 +1374,29 @@ export class TaskController {
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/watchers')
+  @ApiOperation({ summary: 'List issue watchers' })
+  async listWatchers(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST_WATCHERS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        issueId: id,
+        id,
+      }),
+    );
+    return wrapResponse(
+      (data as { data?: unknown }).data ?? data,
+      undefined,
+      this.reqId(req),
+    );
   }
 
   @Delete(':id/watchers/:watchUserId')

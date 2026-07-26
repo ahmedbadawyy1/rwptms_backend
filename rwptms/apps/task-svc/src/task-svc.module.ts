@@ -88,6 +88,19 @@ import { TaskRecurrenceCron } from './task-recurrence.cron';
       inject: [ConfigService],
     },
     {
+      provide: 'USER_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
+    {
       provide: 'EVENT_CLIENT',
       useFactory: (config: ConfigService) =>
         ClientProxyFactory.create({

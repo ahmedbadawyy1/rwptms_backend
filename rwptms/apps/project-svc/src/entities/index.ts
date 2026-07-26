@@ -13,3 +13,5 @@ export * from './workflow.entity';
 export * from './sprint-snapshot.entity';
 export * from './project-field-definition.entity';
 export * from './project-template.entity';
+export * from './project-milestone.entity';
+export * from './project-risk.entity';

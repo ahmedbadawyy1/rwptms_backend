@@ -167,7 +167,9 @@ export class ReportSvcCron {
         this.eventClient.emit('task.overdue', {
           taskId: t.taskId,
           userId: t.userId,
+          assigneeId: t.userId,
           organizationId: org.id,
+          orgId: org.id,
         });
       }
     }

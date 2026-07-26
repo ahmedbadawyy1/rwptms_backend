@@ -67,6 +67,25 @@ export class UpdateTaskDto {
   @IsUUID()
   parentTaskId?: string | null;
 
+  @ApiPropertyOptional({
+    enum: ['epic', 'story', 'task', 'bug', 'subtask'],
+    example: 'story',
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(['epic', 'story', 'task', 'bug', 'subtask'])
+  issueType?: string;
+
+  /** Set null to clear epic link */
+  @ApiPropertyOptional({
+    example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsUUID()
+  epicId?: string | null;
+
   /** JP-074 — set null to clear fix version */
   @ApiPropertyOptional({
     example: 'f2c6432b-3ff8-4f96-a8b7-5f8960d7e54f',
@@ -92,4 +111,34 @@ export class UpdateTaskDto {
   @Type(() => Number)
   @IsNumber()
   storyPoints?: number | null;
+
+  @ApiPropertyOptional({ example: '2026-05-01' })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-05-01',
+    description: 'Baseline (planned) start for Gantt planned-vs-actual',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  baselineStartDate?: string | null;
+
+  @ApiPropertyOptional({
+    example: '2026-05-15',
+    description: 'Baseline (planned) due for Gantt planned-vs-actual',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  baselineDueDate?: string | null;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+  })
+  @IsOptional()
+  customFields?: Record<string, unknown>;
 }

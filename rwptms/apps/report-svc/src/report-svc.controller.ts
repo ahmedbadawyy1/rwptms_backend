@@ -2191,6 +2191,20 @@ export class ReportSvcController {
     return this.projectReports.leadTime(payload.projectId);
   }
 
+  @MessagePattern(NATS_PATTERNS.REPORT.PROJECT_HEALTH)
+  async projectHealth(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.assertProjectView(payload);
+    return this.projectReports.health(payload.projectId);
+  }
+
   @MessagePattern(NATS_PATTERNS.REPORT.EXPORT_ORG_DATA)
   async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
     assertNatsInternalCaller(payload.callerService, ['compliance-svc']);

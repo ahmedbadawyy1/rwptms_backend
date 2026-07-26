@@ -87,6 +87,13 @@ export class Issue {
   @Column({ name: 'start_date', type: 'date', nullable: true })
   startDate!: string | null;
 
+  /** Snapshot of plan for Gantt planned-vs-actual. */
+  @Column({ name: 'baseline_start_date', type: 'date', nullable: true })
+  baselineStartDate!: string | null;
+
+  @Column({ name: 'baseline_due_date', type: 'date', nullable: true })
+  baselineDueDate!: string | null;
+
   @Column({ name: 'recurrence_rule', type: 'jsonb', nullable: true })
   recurrenceRule!: Record<string, unknown> | null;
 

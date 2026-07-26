@@ -30,8 +30,11 @@ import {
   Sprint,
   SprintSnapshot,
   Workflow,
+  ProjectMilestone,
+  ProjectRisk,
 } from './entities';
 import { ProjectTemplate } from './entities/project-template.entity';
+import { ProjectLabel } from './entities/project-label.entity';
 import { ProjectStatus, SprintStatus } from './constants/enums';
 import { deriveKeyFromName } from './utils/derive-project-key';
 import { ProjectPermissionService } from './services/project-permission.service';
@@ -74,6 +77,12 @@ export class ProjectSvcController {
     private readonly keySeqRepo: Repository<ProjectKeySequence>,
     @InjectRepository(ProjectTemplate)
     private readonly templateRepo: Repository<ProjectTemplate>,
+    @InjectRepository(ProjectLabel)
+    private readonly labelRepo: Repository<ProjectLabel>,
+    @InjectRepository(ProjectMilestone)
+    private readonly milestoneRepo: Repository<ProjectMilestone>,
+    @InjectRepository(ProjectRisk)
+    private readonly riskRepo: Repository<ProjectRisk>,
     private readonly projectService: ProjectService,
     private readonly columnService: ColumnService,
     private readonly automationSeed: AutomationSeedService,
@@ -1137,11 +1146,12 @@ export class ProjectSvcController {
       authRole?: string;
     },
   ) {
-    await this.projectService.assertViewAccess(
+    await this.projectPermission.assertCapabilityAsync(
       payload.userId,
       payload.projectId,
       payload.orgId,
       payload.authRole,
+      'members:manage',
     );
     const existing = await this.projectMemberRepo.findOne({
       where: { projectId: payload.projectId, userId: payload.memberUserId },
@@ -1169,11 +1179,12 @@ export class ProjectSvcController {
       authRole?: string;
     },
   ) {
-    await this.projectService.assertViewAccess(
+    await this.projectPermission.assertCapabilityAsync(
       payload.userId,
       payload.projectId,
       payload.orgId,
       payload.authRole,
+      'members:manage',
     );
     await this.projectMemberRepo.delete({
       projectId: payload.projectId,
@@ -1569,16 +1580,174 @@ export class ProjectSvcController {
     if (!sprint) {
       throw new RpcException({ code: 'NOT_FOUND', message: 'Sprint not found' });
     }
-    await this.projectService.assertViewAccess(
+    await this.projectPermission.assertCapabilityAsync(
       payload.userId,
       sprint.projectId,
       payload.orgId,
       payload.authRole,
+      'sprint:manage',
     );
     sprint.isArchived = true;
     sprint.archivedAt = new Date();
     await this.sprintRepo.save(sprint);
+    this.eventClient.emit('sprint.archived', {
+      projectId: sprint.projectId,
+      sprintId: sprint.id,
+      orgId: payload.orgId,
+      actorUserId: payload.userId,
+    });
     return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CANCEL_SPRINT)
+  async cancelSprint(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      sprintId: string;
+      authRole?: string;
+    },
+  ) {
+    const sprint = await this.sprintRepo.findOne({ where: { id: payload.sprintId } });
+    if (!sprint) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Sprint not found' });
+    }
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      sprint.projectId,
+      payload.orgId,
+      payload.authRole,
+      'sprint:manage',
+    );
+    if (sprint.status === SprintStatus.Completed) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Completed sprint cannot be cancelled',
+      });
+    }
+    sprint.status = SprintStatus.Cancelled;
+    const saved = await this.sprintRepo.save(sprint);
+    this.eventClient.emit('sprint.cancelled', {
+      projectId: saved.projectId,
+      sprintId: saved.id,
+      orgId: payload.orgId,
+      actorUserId: payload.userId,
+    });
+    return saved;
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_LABELS)
+  async listLabels(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.labelRepo.find({
+      where: { projectId: payload.projectId },
+      order: { name: 'ASC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_LABEL)
+  async createLabel(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      name: string;
+      color?: string | null;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const name = payload.name?.trim();
+    if (!name) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Label name required',
+      });
+    }
+    return this.labelRepo.save(
+      this.labelRepo.create({
+        projectId: payload.projectId,
+        name: name.slice(0, 100),
+        color: payload.color ?? null,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_LABEL)
+  async updateLabel(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      labelId: string;
+      name?: string;
+      color?: string | null;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const label = await this.labelRepo.findOne({
+      where: { id: payload.labelId, projectId: payload.projectId },
+    });
+    if (!label) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Label not found' });
+    }
+    if (payload.name !== undefined) label.name = payload.name.trim().slice(0, 100);
+    if (payload.color !== undefined) label.color = payload.color;
+    return this.labelRepo.save(label);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_LABEL)
+  async deleteLabel(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      labelId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const result = await this.labelRepo.delete({
+      id: payload.labelId,
+      projectId: payload.projectId,
+    });
+    return { success: (result.affected ?? 0) > 0 };
   }
 
   @MessagePattern(NATS_PATTERNS.PROJECT.LIST_EPICS)
@@ -1602,6 +1771,64 @@ export class ProjectSvcController {
         userId: payload.userId,
         orgId: payload.orgId,
         projectId: payload.projectId,
+        authRole: payload.authRole,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_EPIC)
+  async getEpic(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      epicId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.GET_EPIC, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        epicId: payload.epicId,
+        authRole: payload.authRole,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_EPIC_CHILDREN)
+  async listEpicChildren(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      epicId: string;
+      page?: number;
+      limit?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return firstValueFrom(
+      this.taskClient.send(NATS_PATTERNS.TASK.LIST_EPIC_CHILDREN, {
+        userId: payload.userId,
+        orgId: payload.orgId,
+        epicId: payload.epicId,
+        page: payload.page,
+        limit: payload.limit,
         authRole: payload.authRole,
       }),
     );
@@ -1761,15 +1988,17 @@ export class ProjectSvcController {
       name: string;
       description?: string;
       releaseDate?: string;
+      startDate?: string;
       status?: string;
       authRole?: string;
     },
   ) {
-    await this.projectService.assertViewAccess(
+    await this.projectPermission.assertCapabilityAsync(
       payload.userId,
       payload.projectId,
       payload.orgId,
       payload.authRole,
+      'board:configure',
     );
     return this.versionRepo.save(
       this.versionRepo.create({
@@ -1777,9 +2006,72 @@ export class ProjectSvcController {
         name: payload.name,
         description: payload.description ?? null,
         releaseDate: payload.releaseDate ?? null,
+        startDate: payload.startDate ?? null,
         status: payload.status ?? 'unreleased',
       }),
     );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_VERSION)
+  async updateVersion(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      versionId: string;
+      name?: string;
+      description?: string | null;
+      releaseDate?: string | null;
+      startDate?: string | null;
+      status?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const version = await this.versionRepo.findOne({
+      where: { id: payload.versionId, projectId: payload.projectId },
+    });
+    if (!version) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Version not found' });
+    }
+    if (payload.name !== undefined) version.name = payload.name.trim().slice(0, 150);
+    if (payload.description !== undefined) version.description = payload.description;
+    if (payload.releaseDate !== undefined) version.releaseDate = payload.releaseDate;
+    if (payload.startDate !== undefined) version.startDate = payload.startDate;
+    if (payload.status !== undefined) version.status = payload.status;
+    return this.versionRepo.save(version);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_VERSION)
+  async deleteVersion(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      versionId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const result = await this.versionRepo.delete({
+      id: payload.versionId,
+      projectId: payload.projectId,
+    });
+    return { success: (result.affected ?? 0) > 0 };
   }
 
   @MessagePattern(NATS_PATTERNS.PROJECT.ALLOCATE_ISSUE_KEY)
@@ -2026,9 +2318,614 @@ export class ProjectSvcController {
       key: payload.key,
       type: 'kanban',
     });
+
+    const projectId = (project as { id: string }).id;
+    const board = await this.getDefaultBoard(projectId);
+
+    // Apply template columns when provided (replace default board columns).
+    const templateCols = Array.isArray(template.defaultColumns)
+      ? (template.defaultColumns as Array<{
+          name?: string;
+          position?: number;
+          color?: string;
+          isDoneCol?: boolean;
+          mappedStatusIds?: string[];
+        }>)
+      : [];
+    if (board && templateCols.length > 0) {
+      await this.columnRepo.delete({ projectId, boardId: board.id });
+      const savedCols = await this.columnRepo.save(
+        templateCols.map((c, idx) =>
+          this.columnRepo.create({
+            projectId,
+            boardId: board.id,
+            name: String(c.name ?? `Column ${idx + 1}`).slice(0, 100),
+            position: c.position ?? idx + 1,
+            color: c.color ?? '#6B7280',
+            isDoneCol: Boolean(c.isDoneCol),
+            mappedStatusIds: Array.isArray(c.mappedStatusIds)
+              ? c.mappedStatusIds
+              : [],
+          }),
+        ),
+      );
+      board.columns = savedCols.map((c) => ({
+        id: c.id,
+        name: c.name,
+        position: c.position,
+        color: c.color,
+        isDoneCol: c.isDoneCol,
+        mappedStatusIds: c.mappedStatusIds,
+      }));
+      await this.boardRepo.save(board);
+    }
+
+    // Seed project labels from default_issue_types when they look like label names.
+    const types = Array.isArray(template.defaultIssueTypes)
+      ? template.defaultIssueTypes
+      : [];
+    for (const t of types) {
+      const name =
+        typeof t === 'string'
+          ? t
+          : String((t as { name?: string; label?: string })?.name ?? (t as { label?: string })?.label ?? '');
+      const trimmed = name.trim();
+      if (!trimmed) continue;
+      const knownTypes = new Set(['epic', 'story', 'task', 'bug', 'subtask']);
+      if (knownTypes.has(trimmed.toLowerCase())) continue;
+      const existing = await this.labelRepo.findOne({
+        where: { projectId, name: trimmed.slice(0, 100) },
+      });
+      if (!existing) {
+        await this.labelRepo.save(
+          this.labelRepo.create({
+            projectId,
+            name: trimmed.slice(0, 100),
+            color: null,
+          }),
+        );
+      }
+    }
+
+    this.eventClient.emit('project.created', {
+      projectId,
+      orgId: payload.orgId,
+      userId: payload.userId,
+      templateId: template.id,
+      templateSlug: template.slug,
+    });
+
     return {
       project,
-      template: { slug: template.slug, name: template.name },
+      template: {
+        slug: template.slug,
+        name: template.name,
+        appliedColumns: templateCols.length,
+      },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_MILESTONES)
+  async listMilestones(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.milestoneRepo.find({
+      where: { projectId: payload.projectId, organizationId: payload.orgId },
+      order: { sortOrder: 'ASC', targetDate: 'ASC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_MILESTONE)
+  async createMilestone(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      name: string;
+      description?: string;
+      targetDate?: string;
+      status?: string;
+      sortOrder?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const name = payload.name?.trim();
+    if (!name) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Milestone name required',
+      });
+    }
+    return this.milestoneRepo.save(
+      this.milestoneRepo.create({
+        organizationId: payload.orgId,
+        projectId: payload.projectId,
+        name: name.slice(0, 200),
+        description: payload.description ?? null,
+        targetDate: payload.targetDate ?? null,
+        status: payload.status ?? 'planned',
+        sortOrder: payload.sortOrder ?? 0,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_MILESTONE)
+  async updateMilestone(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      milestoneId: string;
+      name?: string;
+      description?: string | null;
+      targetDate?: string | null;
+      status?: string;
+      sortOrder?: number;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const milestone = await this.milestoneRepo.findOne({
+      where: {
+        id: payload.milestoneId,
+        projectId: payload.projectId,
+        organizationId: payload.orgId,
+      },
+    });
+    if (!milestone) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Milestone not found' });
+    }
+    if (payload.name !== undefined) milestone.name = payload.name.trim().slice(0, 200);
+    if (payload.description !== undefined) milestone.description = payload.description;
+    if (payload.targetDate !== undefined) milestone.targetDate = payload.targetDate;
+    if (payload.status !== undefined) milestone.status = payload.status;
+    if (payload.sortOrder !== undefined) milestone.sortOrder = payload.sortOrder;
+    return this.milestoneRepo.save(milestone);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_MILESTONE)
+  async deleteMilestone(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      milestoneId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const result = await this.milestoneRepo.delete({
+      id: payload.milestoneId,
+      projectId: payload.projectId,
+      organizationId: payload.orgId,
+    });
+    return { success: (result.affected ?? 0) > 0 };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.LIST_RISKS)
+  async listRisks(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+    return this.riskRepo.find({
+      where: { projectId: payload.projectId, organizationId: payload.orgId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.CREATE_RISK)
+  async createRisk(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      title: string;
+      description?: string;
+      probability?: string;
+      impact?: string;
+      status?: string;
+      ownerUserId?: string;
+      mitigation?: string;
+      relatedIssueId?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const title = payload.title?.trim();
+    if (!title) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Risk title required',
+      });
+    }
+    return this.riskRepo.save(
+      this.riskRepo.create({
+        organizationId: payload.orgId,
+        projectId: payload.projectId,
+        title: title.slice(0, 300),
+        description: payload.description ?? null,
+        probability: payload.probability ?? 'medium',
+        impact: payload.impact ?? 'medium',
+        status: payload.status ?? 'open',
+        ownerUserId: payload.ownerUserId ?? null,
+        mitigation: payload.mitigation ?? null,
+        relatedIssueId: payload.relatedIssueId ?? null,
+      }),
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.UPDATE_RISK)
+  async updateRisk(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      riskId: string;
+      title?: string;
+      description?: string | null;
+      probability?: string;
+      impact?: string;
+      status?: string;
+      ownerUserId?: string | null;
+      mitigation?: string | null;
+      relatedIssueId?: string | null;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const risk = await this.riskRepo.findOne({
+      where: {
+        id: payload.riskId,
+        projectId: payload.projectId,
+        organizationId: payload.orgId,
+      },
+    });
+    if (!risk) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Risk not found' });
+    }
+    if (payload.title !== undefined) risk.title = payload.title.trim().slice(0, 300);
+    if (payload.description !== undefined) risk.description = payload.description;
+    if (payload.probability !== undefined) risk.probability = payload.probability;
+    if (payload.impact !== undefined) risk.impact = payload.impact;
+    if (payload.status !== undefined) risk.status = payload.status;
+    if (payload.ownerUserId !== undefined) risk.ownerUserId = payload.ownerUserId;
+    if (payload.mitigation !== undefined) risk.mitigation = payload.mitigation;
+    if (payload.relatedIssueId !== undefined) risk.relatedIssueId = payload.relatedIssueId;
+    return this.riskRepo.save(risk);
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.DELETE_RISK)
+  async deleteRisk(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      riskId: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectPermission.assertCapabilityAsync(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+      'board:configure',
+    );
+    const result = await this.riskRepo.delete({
+      id: payload.riskId,
+      projectId: payload.projectId,
+      organizationId: payload.orgId,
+    });
+    return { success: (result.affected ?? 0) > 0 };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_ROADMAP)
+  async getRoadmap(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      from?: string;
+      to?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+
+    const [versions, milestones, epicsRaw] = await Promise.all([
+      this.versionRepo.find({
+        where: { projectId: payload.projectId },
+        order: { releaseDate: 'ASC' },
+      }),
+      this.milestoneRepo.find({
+        where: { projectId: payload.projectId, organizationId: payload.orgId },
+        order: { targetDate: 'ASC', sortOrder: 'ASC' },
+      }),
+      firstValueFrom(
+        this.taskClient.send(NATS_PATTERNS.TASK.LIST_EPICS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          projectId: payload.projectId,
+          authRole: payload.authRole,
+        }),
+      ).catch(() => [] as unknown[]),
+    ]);
+
+    const epics = Array.isArray(epicsRaw)
+      ? epicsRaw
+      : Array.isArray((epicsRaw as { data?: unknown[] })?.data)
+        ? (epicsRaw as { data: unknown[] }).data
+        : [];
+
+    const inRange = (
+      start: string | null | undefined,
+      end: string | null | undefined,
+    ): boolean => {
+      // Undated initiatives always stay on the roadmap (Jira-style).
+      if (!start && !end) return true;
+      if (payload.from && end && end < payload.from) return false;
+      if (payload.to && start && start > payload.to) return false;
+      if (payload.from && !end && start && start < payload.from) return false;
+      if (payload.to && !start && end && end > payload.to) return false;
+      return true;
+    };
+
+    const epicRows = epics
+      .map((e) => {
+        const row = e as {
+          id: string;
+          key?: string;
+          title?: string;
+          status?: string;
+          statusCategory?: string;
+          startDate?: string | null;
+          dueDate?: string | null;
+          dateSource?: string;
+          explicitStartDate?: string | null;
+          explicitDueDate?: string | null;
+          rolledStartDate?: string | null;
+          rolledDueDate?: string | null;
+          childCount?: number;
+          doneCount?: number;
+          storyPointsSum?: number;
+          storyPointsDone?: number;
+          progressPct?: number;
+        };
+        return {
+          id: row.id,
+          key: row.key ?? null,
+          title: row.title ?? null,
+          status: row.status ?? null,
+          statusCategory: row.statusCategory ?? 'todo',
+          startDate: row.startDate ?? null,
+          dueDate: row.dueDate ?? null,
+          dateSource: (row.dateSource ?? 'none') as
+            | 'explicit'
+            | 'rolled_up'
+            | 'none',
+          explicitStartDate: row.explicitStartDate ?? null,
+          explicitDueDate: row.explicitDueDate ?? null,
+          rolledStartDate: row.rolledStartDate ?? null,
+          rolledDueDate: row.rolledDueDate ?? null,
+          childCount: row.childCount ?? 0,
+          doneCount: row.doneCount ?? 0,
+          storyPointsSum: row.storyPointsSum ?? 0,
+          storyPointsDone: row.storyPointsDone ?? 0,
+          progressPct: row.progressPct ?? 0,
+          kind: 'epic' as const,
+        };
+      })
+      .filter((e) => inRange(e.startDate, e.dueDate));
+
+    const epicIds = epicRows.map((e) => e.id);
+    let dependencies: Array<{ fromId: string; toId: string; linkType: 'blocks' }> =
+      [];
+    if (epicIds.length >= 2) {
+      const linkRes = await firstValueFrom(
+        this.taskClient.send(NATS_PATTERNS.TASK.LIST_LINKS_AMONG, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          issueIds: epicIds,
+          authRole: payload.authRole,
+        }),
+      ).catch(() => ({ dependencies: [] as typeof dependencies }));
+      dependencies =
+        (linkRes as { dependencies?: typeof dependencies })?.dependencies ?? [];
+    }
+
+    const versionRows = versions
+      .filter((v) => inRange(v.startDate, v.releaseDate))
+      .map((v) => ({
+        id: v.id,
+        name: v.name,
+        description: v.description,
+        startDate: v.startDate,
+        releaseDate: v.releaseDate,
+        status: v.status,
+        kind: 'version' as const,
+      }));
+
+    const milestoneRows = milestones
+      .filter((m) => {
+        if (!m.targetDate) return true;
+        if (payload.from && m.targetDate < payload.from) return false;
+        if (payload.to && m.targetDate > payload.to) return false;
+        return true;
+      })
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        description: m.description,
+        targetDate: m.targetDate,
+        status: m.status,
+        sortOrder: m.sortOrder,
+        kind: 'milestone' as const,
+      }));
+
+    return {
+      projectId: payload.projectId,
+      from: payload.from ?? null,
+      to: payload.to ?? null,
+      epics: epicRows,
+      versions: versionRows,
+      milestones: milestoneRows,
+      dependencies,
+      meta: {
+        epicCount: epicRows.length,
+        versionCount: versionRows.length,
+        milestoneCount: milestoneRows.length,
+        dependencyCount: dependencies.length,
+      },
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.PROJECT.GET_CAPACITY)
+  async getCapacity(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      projectId: string;
+      sprintId?: string;
+      authRole?: string;
+    },
+  ) {
+    await this.projectService.assertViewAccess(
+      payload.userId,
+      payload.projectId,
+      payload.orgId,
+      payload.authRole,
+    );
+
+    let sprint: Sprint | null = null;
+    if (payload.sprintId) {
+      sprint = await this.sprintRepo.findOne({
+        where: { id: payload.sprintId, projectId: payload.projectId },
+      });
+    } else {
+      sprint = await this.sprintRepo.findOne({
+        where: {
+          projectId: payload.projectId,
+          status: SprintStatus.Active,
+        },
+        order: { startDate: 'DESC' },
+      });
+    }
+
+    const members = await this.projectMemberRepo.find({
+      where: { projectId: payload.projectId },
+    });
+
+    let sprintStats: {
+      issueCount?: number;
+      completedIssueCount?: number;
+      totalStoryPoints?: number;
+      completedStoryPoints?: number;
+    } | null = null;
+    if (sprint) {
+      sprintStats = await firstValueFrom(
+        this.taskClient.send(NATS_PATTERNS.TASK.SPRINT_STATS, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          projectId: payload.projectId,
+          sprintId: sprint.id,
+          authRole: payload.authRole,
+        }),
+      ).catch(() => null);
+    }
+
+    const capacityPoints = sprint?.capacity ?? null;
+    const committedPoints = sprintStats?.totalStoryPoints ?? 0;
+    const remainingCapacity =
+      capacityPoints != null ? Math.max(0, capacityPoints - committedPoints) : null;
+
+    return {
+      projectId: payload.projectId,
+      sprint: sprint
+        ? {
+            id: sprint.id,
+            name: sprint.name,
+            status: sprint.status,
+            startDate: sprint.startDate,
+            endDate: sprint.endDate,
+            capacity: sprint.capacity,
+          }
+        : null,
+      memberCount: members.length,
+      capacityPoints,
+      committedPoints,
+      remainingCapacity,
+      utilizationPct:
+        capacityPoints != null && capacityPoints > 0
+          ? Math.round((committedPoints / capacityPoints) * 1000) / 10
+          : null,
+      sprintStats,
     };
   }
 }

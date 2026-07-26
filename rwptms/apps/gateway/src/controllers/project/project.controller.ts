@@ -50,6 +50,11 @@ import {
   CreateSprintDto,
   UpdateBoardDto,
   CreateVersionDto,
+  UpdateVersionDto,
+  CreateMilestoneDto,
+  UpdateMilestoneDto,
+  CreateRiskDto,
+  UpdateRiskDto,
   TeamMembersPreviewRequestDto,
   UpdateProjectOwnershipDto,
   ProjectCollectionResponseDto,
@@ -83,6 +88,7 @@ export class ProjectController {
   constructor(
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('REPORT_SERVICE') private readonly reportClient: ClientProxy,
   ) {}
 
   private reqId(req: { requestId?: string }) {
@@ -307,6 +313,44 @@ export class ProjectController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('sprints/:sprintId/cancel')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
+  @ApiOperation({ summary: 'Cancel sprint' })
+  async cancelSprint(
+    @CurrentUser() user: IAuthUser,
+    @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CANCEL_SPRINT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        sprintId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('sprints/:sprintId/archive')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
+  @ApiOperation({ summary: 'Archive sprint' })
+  async archiveSprint(
+    @CurrentUser() user: IAuthUser,
+    @Param('sprintId', new ParseUUIDPipe({ version: '4' })) sprintId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.ARCHIVE_SPRINT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        sprintId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get(':id/sprints')
   @RequiresFeature(FeatureKey.PM_SCRUM)
   @ApiOperation({ summary: 'List sprints for project' })
@@ -359,7 +403,7 @@ export class ProjectController {
 
   @Get(':id/epics')
   @RequiresFeature(FeatureKey.PM_EPICS)
-  @ApiOperation({ summary: 'List epics (placeholder until task-svc aggregates)' })
+  @ApiOperation({ summary: 'List epics with roll-up counts and story points' })
   @ApiResponse({
     status: 200,
     description: 'Epic collection',
@@ -376,6 +420,348 @@ export class ProjectController {
         orgId: user.orgId,
         projectId: id,
         authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/epics/:epicId')
+  @RequiresFeature(FeatureKey.PM_EPICS)
+  @ApiOperation({ summary: 'Get epic with roll-up (childCount, doneCount, storyPointsSum)' })
+  async getEpic(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('epicId', new ParseUUIDPipe({ version: '4' })) epicId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_EPIC, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        epicId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/epics/:epicId/children')
+  @RequiresFeature(FeatureKey.PM_EPICS)
+  @ApiOperation({ summary: 'List issues under an epic' })
+  async listEpicChildren(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('epicId', new ParseUUIDPipe({ version: '4' })) epicId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_EPIC_CHILDREN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        epicId,
+        page: page != null ? Number(page) : undefined,
+        limit: limit != null ? Number(limit) : undefined,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(
+      (data as { data?: unknown }).data ?? data,
+      (data as { meta?: IPaginationMeta }).meta,
+      this.reqId(req ?? {}),
+    );
+  }
+
+  @Get(':id/labels')
+  @ApiOperation({ summary: 'List project labels' })
+  async listLabels(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_LABELS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/labels')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create project label' })
+  async createLabel(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() body: { name: string; color?: string | null },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_LABEL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+        name: body.name,
+        color: body.color,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/labels/:labelId')
+  @ApiOperation({ summary: 'Update project label' })
+  async updateLabel(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('labelId', new ParseUUIDPipe({ version: '4' })) labelId: string,
+    @Body() body: { name?: string; color?: string | null },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_LABEL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        labelId,
+        authRole: user.role,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/labels/:labelId')
+  @ApiOperation({ summary: 'Delete project label' })
+  async deleteLabel(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('labelId', new ParseUUIDPipe({ version: '4' })) labelId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_LABEL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        labelId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/reports/burndown')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
+  @ApiOperation({ summary: 'Sprint burndown chart (report-svc)' })
+  async projectBurndown(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('sprintId') sprintId: string,
+    @Query('metric') metric?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        authRole: user.role,
+      }),
+    );
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PROJECT_BURNDOWN, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        sprintId,
+        metric,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
+  }
+
+  @Get(':id/reports/velocity')
+  @RequiresFeature(FeatureKey.PM_SCRUM)
+  @ApiOperation({ summary: 'Velocity chart (report-svc)' })
+  async projectVelocity(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('lastN') lastN?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        authRole: user.role,
+      }),
+    );
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PROJECT_VELOCITY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        lastN: lastN != null ? Number(lastN) : 5,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
+  }
+
+  @Get(':id/reports/cfd')
+  @RequiresFeature(FeatureKey.CORE_PM)
+  @ApiOperation({ summary: 'Cumulative flow diagram (report-svc)' })
+  async projectCfd(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('daysBack') daysBack?: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        authRole: user.role,
+      }),
+    );
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PROJECT_CFD, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        daysBack: daysBack != null ? Number(daysBack) : 30,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
+  }
+
+  @Get(':id/reports/workload')
+  @RequiresFeature(FeatureKey.CORE_PM)
+  @ApiOperation({ summary: 'Project workload (report-svc)' })
+  async projectWorkload(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        authRole: user.role,
+      }),
+    );
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PROJECT_WORKLOAD, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
+  }
+
+  @Get(':id/views')
+  @ApiOperation({ summary: 'List saved issue views (scoped by projectId in filter)' })
+  async listProjectViews(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const rows = (await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.LIST_SAVED_VIEWS, {
+        orgId: user.orgId,
+        userId: user.userId,
+        entityType: 'issue',
+      }),
+    )) as Array<{ filterJson?: Record<string, unknown> }>;
+    const filtered = (rows ?? []).filter(
+      (v) => String(v.filterJson?.projectId ?? '') === id,
+    );
+    return wrapResponse(filtered, undefined, this.reqId(req));
+  }
+
+  @Post(':id/views')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create saved issue view for project' })
+  async createProjectView(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body()
+    body: {
+      name: string;
+      filterJson?: Record<string, unknown>;
+      isShared?: boolean;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.CREATE_SAVED_VIEW, {
+        orgId: user.orgId,
+        userId: user.userId,
+        name: body.name,
+        entityType: 'issue',
+        filterJson: { ...(body.filterJson ?? {}), projectId: id },
+        isShared: body.isShared ?? false,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/views/:viewId')
+  @ApiOperation({ summary: 'Update saved issue view' })
+  async updateProjectView(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('viewId', new ParseUUIDPipe({ version: '4' })) viewId: string,
+    @Body()
+    body: {
+      name?: string;
+      filterJson?: Record<string, unknown>;
+      isShared?: boolean;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.UPDATE_SAVED_VIEW, {
+        orgId: user.orgId,
+        userId: user.userId,
+        viewId,
+        name: body.name,
+        isShared: body.isShared,
+        filterJson: body.filterJson
+          ? { ...body.filterJson, projectId: id }
+          : undefined,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/views/:viewId')
+  @ApiOperation({ summary: 'Delete saved issue view' })
+  async deleteProjectView(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) _id: string,
+    @Param('viewId', new ParseUUIDPipe({ version: '4' })) viewId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.DELETE_SAVED_VIEW, {
+        orgId: user.orgId,
+        userId: user.userId,
+        viewId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -470,6 +856,290 @@ export class ProjectController {
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/versions/:versionId')
+  @ApiOperation({ summary: 'Update version / release' })
+  @ApiBody({ type: UpdateVersionDto })
+  async updateVersion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('versionId', new ParseUUIDPipe({ version: '4' })) versionId: string,
+    @Body() body: UpdateVersionDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_VERSION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        versionId,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/versions/:versionId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete version' })
+  async deleteVersion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('versionId', new ParseUUIDPipe({ version: '4' })) versionId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_VERSION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        versionId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/milestones')
+  @ApiOperation({ summary: 'List project milestones' })
+  async listMilestones(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_MILESTONES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/milestones')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create milestone' })
+  @ApiBody({ type: CreateMilestoneDto })
+  async createMilestone(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() body: CreateMilestoneDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_MILESTONE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/milestones/:milestoneId')
+  @ApiOperation({ summary: 'Update milestone' })
+  @ApiBody({ type: UpdateMilestoneDto })
+  async updateMilestone(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('milestoneId', new ParseUUIDPipe({ version: '4' })) milestoneId: string,
+    @Body() body: UpdateMilestoneDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_MILESTONE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        milestoneId,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/milestones/:milestoneId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete milestone' })
+  async deleteMilestone(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('milestoneId', new ParseUUIDPipe({ version: '4' })) milestoneId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_MILESTONE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        milestoneId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/risks')
+  @ApiOperation({ summary: 'List project risks' })
+  async listRisks(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_RISKS, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/risks')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create risk' })
+  @ApiBody({ type: CreateRiskDto })
+  async createRisk(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() body: CreateRiskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_RISK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/risks/:riskId')
+  @ApiOperation({ summary: 'Update risk' })
+  @ApiBody({ type: UpdateRiskDto })
+  async updateRisk(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('riskId', new ParseUUIDPipe({ version: '4' })) riskId: string,
+    @Body() body: UpdateRiskDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_RISK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        riskId,
+        ...body,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/risks/:riskId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete risk' })
+  async deleteRisk(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('riskId', new ParseUUIDPipe({ version: '4' })) riskId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_RISK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        riskId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/roadmap')
+  @ApiOperation({ summary: 'Roadmap timeline (epics + versions + milestones)' })
+  @ApiQuery({ name: 'from', required: false })
+  @ApiQuery({ name: 'to', required: false })
+  async getRoadmap(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_ROADMAP, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        from,
+        to,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/capacity')
+  @ApiOperation({ summary: 'Sprint capacity vs committed story points' })
+  @ApiQuery({ name: 'sprintId', required: false })
+  async getCapacity(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('sprintId') sprintId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_CAPACITY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        sprintId,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/reports/health')
+  @RequiresFeature(FeatureKey.CORE_PM)
+  @ApiOperation({ summary: 'Project health score (report-svc)' })
+  async projectHealth(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() req?: { requestId?: string },
+  ) {
+    await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.GET_BY_ID, {
+        userId: user.userId,
+        orgId: user.orgId,
+        id,
+        authRole: user.role,
+      }),
+    );
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PROJECT_HEALTH, {
+        userId: user.userId,
+        orgId: user.orgId,
+        projectId: id,
+        authRole: user.role,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req ?? {}));
   }
 
   @Get(':id/stats')
@@ -896,9 +1566,11 @@ export class ProjectController {
 
   @Post(':id/members')
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Add project member' })
+  @ApiOperation({
+    summary: 'Add project member',
+    description:
+      'Requires project capability members:manage (project admin/manager) or org_admin.',
+  })
   @ApiResponse({
     status: 201,
     description: 'Added',
@@ -924,9 +1596,11 @@ export class ProjectController {
   }
 
   @Delete(':id/members/:memberUserId')
-  @UseGuards(RolesGuard)
-  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Remove project member' })
+  @ApiOperation({
+    summary: 'Remove project member',
+    description:
+      'Requires project capability members:manage (project admin/manager) or org_admin.',
+  })
   @ApiResponse({
     status: 200,
     description: 'Removed',
@@ -1050,6 +1724,25 @@ export class ProjectController {
     @Param('id') id: string,
     @Req() req: { requestId?: string },
   ) {
+    return this.listFieldsInternal(user, id, req);
+  }
+
+  /** Alias — portal may call field-definitions; canonical path is /fields */
+  @Get(':id/field-definitions')
+  @ApiOperation({ summary: 'Alias of GET …/fields' })
+  async listFieldDefinitionsAlias(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.listFieldsInternal(user, id, req);
+  }
+
+  private async listFieldsInternal(
+    user: IAuthUser,
+    id: string,
+    req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_FIELD_DEFINITIONS, {
         userId: user.userId,
@@ -1078,6 +1771,43 @@ export class ProjectController {
       position?: number;
     },
     @Req() req: { requestId?: string },
+  ) {
+    return this.createFieldInternal(user, id, body, req);
+  }
+
+  @Post(':id/field-definitions')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Alias of POST …/fields' })
+  async createFieldDefinitionsAlias(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      fieldKey: string;
+      label: string;
+      type: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    return this.createFieldInternal(user, id, body, req);
+  }
+
+  private async createFieldInternal(
+    user: IAuthUser,
+    id: string,
+    body: {
+      fieldKey: string;
+      label: string;
+      type: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.CREATE_FIELD_DEFINITION, {
@@ -1109,6 +1839,43 @@ export class ProjectController {
     },
     @Req() req: { requestId?: string },
   ) {
+    return this.updateFieldInternal(user, id, fieldId, body, req);
+  }
+
+  @Patch(':id/field-definitions/:fieldId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Alias of PATCH …/fields/:fieldId' })
+  async updateFieldDefinitionsAlias(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Body()
+    body: {
+      label?: string;
+      type?: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    @Req() req: { requestId?: string },
+  ) {
+    return this.updateFieldInternal(user, id, fieldId, body, req);
+  }
+
+  private async updateFieldInternal(
+    user: IAuthUser,
+    id: string,
+    fieldId: string,
+    body: {
+      label?: string;
+      type?: string;
+      options?: unknown[];
+      required?: boolean;
+      position?: number;
+    },
+    req: { requestId?: string },
+  ) {
     const data = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_FIELD_DEFINITION, {
         userId: user.userId,
@@ -1131,6 +1898,28 @@ export class ProjectController {
     @Param('id') id: string,
     @Param('fieldId') fieldId: string,
     @Req() req: { requestId?: string },
+  ) {
+    return this.deleteFieldInternal(user, id, fieldId, req);
+  }
+
+  @Delete(':id/field-definitions/:fieldId')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Alias of DELETE …/fields/:fieldId' })
+  async deleteFieldDefinitionsAlias(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.deleteFieldInternal(user, id, fieldId, req);
+  }
+
+  private async deleteFieldInternal(
+    user: IAuthUser,
+    id: string,
+    fieldId: string,
+    req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.projectClient.send(NATS_PATTERNS.PROJECT.DELETE_FIELD_DEFINITION, {
@@ -1171,6 +1960,46 @@ export class ProjectController {
         authRole: user.role,
         projectId: id,
         ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/automations')
+  @ApiOperation({ summary: 'List automation rules for a project' })
+  async listAutomations(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.LIST_AUTOMATION_RULES, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/automations/:ruleId')
+  @ApiOperation({ summary: 'Toggle or update automation rule (isActive)' })
+  async updateAutomation(
+    @CurrentUser() user: IAuthUser,
+    @Param('id') id: string,
+    @Param('ruleId') ruleId: string,
+    @Body() body: { isActive: boolean },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.projectClient.send(NATS_PATTERNS.PROJECT.UPDATE_AUTOMATION_RULE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId: id,
+        ruleId,
+        isActive: body.isActive,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

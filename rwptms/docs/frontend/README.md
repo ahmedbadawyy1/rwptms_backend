@@ -23,6 +23,10 @@ This folder is the **single entry point** for building:
    - **[02-TASKIO-PLATFORM-ADMIN-PORTAL.md](./02-TASKIO-PLATFORM-ADMIN-PORTAL.md)** — Route map
 5. **Customer workspace portal:**
    - [01-CUSTOMER-WORKSPACE-PORTAL.md](./01-CUSTOMER-WORKSPACE-PORTAL.md) — Route map, roles
+   - **[08-PM-PHASE-0-1-PORTAL-HANDOFF.md](./08-PM-PHASE-0-1-PORTAL-HANDOFF.md)** — **Send to FE for PM:** Phase 0–1 APIs (epics roll-up, labels, mentions, agile charts, automations, saved views, WS fixes) + screen specs + QA checklist
+   - **[09-PM-PHASE-2-PORTAL-HANDOFF.md](./09-PM-PHASE-2-PORTAL-HANDOFF.md)** — **Send to FE for planning:** roadmap, milestones, risks, Gantt/schedule, critical path, capacity, project health
+   - **[10-PM-SUBTASKS-PORTAL-HANDOFF.md](./10-PM-SUBTASKS-PORTAL-HANDOFF.md)** — **Send to FE for hierarchy:** create subtasks only from parent panel; board/backlog/Gantt rules (cleaner than Jira)
+   - **[11-PM-PORTAL-COMPLETENESS.md](./11-PM-PORTAL-COMPLETENESS.md)** — **FE Done checklist** for Phases 0–2 (hierarchy, fields URL, roadmap/gantt, known non-bugs)
    - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — **Send to FE for billing:** portfolio Pricing, portal Settings → Billing, Stripe Checkout/Portal redirects (Professional → `team`), JWT refresh, payment-failure UX
    - **[06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md](./06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md)** — Phased plan: usage meters, quota locks, upgrade UX (inside workspace)
 6. Open **per-service docs** under [`apps/`](./apps/) — each has `customer-portal.md` + `platform-admin-portal.md`.

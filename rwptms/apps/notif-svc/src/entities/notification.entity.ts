@@ -15,6 +15,7 @@ export const NOTIFICATION_TYPES = [
   'report_ready',
   'daily_summary',
   'system_alert',
+  'automation',
   'leave_request_submitted',
   'leave_request_reviewed',
   'leave_request_deleted',

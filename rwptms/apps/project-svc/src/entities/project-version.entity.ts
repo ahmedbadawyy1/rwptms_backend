@@ -6,6 +6,7 @@ import {
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 import { Project } from './project.entity';
 
@@ -31,9 +32,15 @@ export class ProjectVersion {
   @Column({ name: 'release_date', type: 'date', nullable: true })
   releaseDate!: string | null;
 
+  @Column({ name: 'start_date', type: 'date', nullable: true })
+  startDate!: string | null;
+
   @Column({ type: 'varchar', length: 30, default: 'unreleased' })
   status!: string;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updatedAt!: Date;
 }

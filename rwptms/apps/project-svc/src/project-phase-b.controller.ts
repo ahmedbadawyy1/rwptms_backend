@@ -148,13 +148,72 @@ export class ProjectPhaseBController {
       where: { id: payload.projectId, organizationId: payload.orgId },
     });
     if (!project) throw new RpcException({ code: 'NOT_FOUND', message: 'Project not found' });
+
+    const allowedTriggers = new Set([
+      'issue_created',
+      'issue_updated',
+      'status_changed',
+      'issue_status_changed',
+      'assignee_changed',
+      'issue_overdue',
+      'sprint_started',
+      'sprint_completed',
+    ]);
+    const allowedActions = new Set([
+      'notify',
+      'notify_sprint_assignees',
+      'assign_project_lead',
+      'change_status',
+      'close_child_issues',
+    ]);
+    const allowedConditions = new Set([
+      'always',
+      'issue_type',
+      'priority_in',
+      'status_is',
+    ]);
+
+    if (!payload.name?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'Automation rule name is required',
+      });
+    }
+    if (!allowedTriggers.has(String(payload.triggerType))) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: `Unsupported triggerType. Allowed: ${[...allowedTriggers].join(', ')}`,
+      });
+    }
+    if (!allowedActions.has(String(payload.actionType))) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: `Unsupported actionType. Allowed: ${[...allowedActions].join(', ')}`,
+      });
+    }
+    if (!allowedConditions.has(String(payload.conditionType ?? 'always'))) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: `Unsupported conditionType. Allowed: ${[...allowedConditions].join(', ')}`,
+      });
+    }
+    if (
+      payload.actionType === 'change_status' &&
+      !(payload.actionConfig as { status?: string } | undefined)?.status
+    ) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'change_status requires actionConfig.status',
+      });
+    }
+
     return this.ruleRepo.save(
       this.ruleRepo.create({
         projectId: payload.projectId,
-        name: payload.name,
+        name: payload.name.trim(),
         triggerType: payload.triggerType,
         triggerConfig: payload.triggerConfig ?? {},
-        conditionType: payload.conditionType,
+        conditionType: payload.conditionType ?? 'always',
         conditionConfig: payload.conditionConfig ?? {},
         actionType: payload.actionType,
         actionConfig: payload.actionConfig ?? {},
