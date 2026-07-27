@@ -4,16 +4,22 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { TimeSvcController } from './time-svc.controller';
+import { TimesheetController } from './timesheet.controller';
 import {
   AttendanceDispute,
   AttendanceDisputeAudit,
   HolidayCalendar,
   LeaveRequest,
   LocationPolicy,
+  RateCard,
   SessionReconciliationLog,
   Shift,
   ShiftAssignment,
   TaskSession,
+  TimesheetAudit,
+  TimesheetEntry,
+  TimesheetPeriod,
+  TimesheetPolicy,
   WorkModePolicy,
   WorkSession,
   WorkSessionBreak,
@@ -21,6 +27,7 @@ import {
 import { TimezoneService } from './services/timezone.service';
 import { SessionMetricsService } from './services/session-metrics.service';
 import { WorkforcePolicyService } from './services/workforce-policy.service';
+import { TimesheetService } from './services/timesheet.service';
 
 @Module({
   imports: [
@@ -46,6 +53,11 @@ import { WorkforcePolicyService } from './services/workforce-policy.service';
           AttendanceDispute,
           AttendanceDisputeAudit,
           SessionReconciliationLog,
+          TimesheetPeriod,
+          TimesheetEntry,
+          TimesheetAudit,
+          TimesheetPolicy,
+          RateCard,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -65,13 +77,19 @@ import { WorkforcePolicyService } from './services/workforce-policy.service';
       AttendanceDispute,
       AttendanceDisputeAudit,
       SessionReconciliationLog,
+      TimesheetPeriod,
+      TimesheetEntry,
+      TimesheetAudit,
+      TimesheetPolicy,
+      RateCard,
     ]),
   ],
-  controllers: [TimeSvcController],
+  controllers: [TimeSvcController, TimesheetController],
   providers: [
     TimezoneService,
     SessionMetricsService,
     WorkforcePolicyService,
+    TimesheetService,
     {
       provide: 'EVENT_CLIENT',
       useFactory: (config: ConfigService) =>

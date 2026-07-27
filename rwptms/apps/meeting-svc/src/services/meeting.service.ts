@@ -758,11 +758,27 @@ export class MeetingService {
       });
     }
 
-    await ensureLivekitRoom(
-      this.livekit,
-      meeting.livekitRoom,
-      this.maxParticipants(meeting),
-    );
+    try {
+      await ensureLivekitRoom(
+        this.livekit,
+        meeting.livekitRoom,
+        this.maxParticipants(meeting),
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        code === 'SERVICE_UNAVAILABLE' ||
+        /LiveKit is unavailable|ECONNREFUSED|fetch failed/i.test(msg)
+      ) {
+        throw new RpcException({
+          code: 'SERVICE_UNAVAILABLE',
+          message:
+            'LiveKit media server is not running. Start it with: docker compose up -d livekit',
+        });
+      }
+      throw err;
+    }
 
     if (meeting.status === 'scheduled') {
       meeting.status = 'live';

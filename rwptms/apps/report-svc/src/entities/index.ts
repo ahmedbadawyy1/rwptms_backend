@@ -25,3 +25,4 @@ export {
 } from './standup-summary.entity';
 export { SavedView } from './saved-view.entity';
 export { DashboardWidget } from './dashboard-widget.entity';
+export { ProductivityPrivacySetting, PRODUCTIVITY_PRIVACY_MODES, type ProductivityPrivacyMode } from './productivity-privacy-setting.entity';

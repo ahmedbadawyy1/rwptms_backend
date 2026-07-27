@@ -21,6 +21,7 @@ import {
   IssueAttachment,
   IssueWatcher,
   Worklog,
+  WorklogPeriodLock,
 } from './entities';
 import type { IssueWorkflowStatus, IssueLinkType } from './constants/issue.enums';
 import { TaskService } from './services/task.service';
@@ -143,6 +144,8 @@ export class TaskSvcController {
     @InjectRepository(IssueAttachment)
     private readonly attachmentRepo: Repository<IssueAttachment>,
     @InjectRepository(Worklog) private readonly worklogRepo: Repository<Worklog>,
+    @InjectRepository(WorklogPeriodLock)
+    private readonly worklogLockRepo: Repository<WorklogPeriodLock>,
     @InjectRepository(IssueWatcher)
     private readonly watcherRepo: Repository<IssueWatcher>,
     private readonly dataSource: DataSource,
@@ -3118,5 +3121,171 @@ export class TaskSvcController {
   async spawnRecurringIssuesManual(): Promise<{ spawned: boolean }> {
     await this.recurrenceCron.spawnRecurringIssues();
     return { spawned: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_WORKLOGS_RANGE)
+  async listWorklogsRange(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      authRole?: string;
+      targetUserId?: string;
+      from: string;
+      to: string;
+    },
+  ) {
+    if (!payload.from || !payload.to) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'from and to are required',
+      });
+    }
+    const targetUserId = payload.targetUserId ?? payload.userId;
+    const elevated = ['manager', 'org_admin', 'super_admin'].includes(
+      (payload.authRole ?? '').trim().toLowerCase(),
+    );
+    if (targetUserId !== payload.userId && !elevated) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Cannot list another user worklogs',
+      });
+    }
+    const rows = await this.worklogRepo
+      .createQueryBuilder('w')
+      .innerJoin(Issue, 'i', 'i.id = w.issue_id')
+      .where('i.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('w.user_id = :uid', { uid: targetUserId })
+      .andWhere('w.logged_date >= :from', { from: payload.from })
+      .andWhere('w.logged_date <= :to', { to: payload.to })
+      .select([
+        'w.id AS id',
+        'w.issue_id AS "issueId"',
+        'i.project_id AS "projectId"',
+        'w.user_id AS "userId"',
+        'w.time_spent AS "timeSpent"',
+        'w.logged_date AS "loggedDate"',
+        'w.comment AS comment',
+        'w.source AS source',
+      ])
+      .orderBy('w.logged_date', 'ASC')
+      .getRawMany();
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        issueId: r.issueId,
+        projectId: r.projectId,
+        userId: r.userId,
+        timeSpent: Number(r.timeSpent) || 0,
+        loggedDate: String(r.loggedDate).slice(0, 10),
+        comment: r.comment ?? null,
+        source: r.source ?? 'manual',
+      })),
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.FREEZE_WORKLOG_PERIOD)
+  async freezeWorklogPeriod(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId: string;
+      from: string;
+      to: string;
+      periodId: string;
+      callerService?: string;
+    },
+  ) {
+    assertNatsInternalCaller(payload.callerService, ['time-svc']);
+    const existing = await this.worklogLockRepo.findOne({
+      where: {
+        organizationId: payload.orgId,
+        timesheetPeriodId: payload.periodId,
+      },
+    });
+    if (existing) return { success: true, id: existing.id };
+    const saved = await this.worklogLockRepo.save(
+      this.worklogLockRepo.create({
+        organizationId: payload.orgId,
+        userId: payload.userId,
+        fromDate: payload.from,
+        toDate: payload.to,
+        timesheetPeriodId: payload.periodId,
+      }),
+    );
+    return { success: true, id: saved.id };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.UNFREEZE_WORKLOG_PERIOD)
+  async unfreezeWorklogPeriod(
+    @Payload()
+    payload: {
+      orgId: string;
+      userId?: string;
+      periodId: string;
+      callerService?: string;
+    },
+  ) {
+    assertNatsInternalCaller(payload.callerService, ['time-svc']);
+    await this.worklogLockRepo.delete({
+      organizationId: payload.orgId,
+      timesheetPeriodId: payload.periodId,
+    });
+    return { success: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.TASK.LIST_ISSUE_ESTIMATES)
+  async listIssueEstimates(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      authRole?: string;
+      projectId: string;
+      from?: string;
+      to?: string;
+      userIdFilter?: string;
+    },
+  ) {
+    if (!payload.projectId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'projectId is required',
+      });
+    }
+    await this.taskService.assertProjectMembership(
+      payload.userId,
+      payload.orgId,
+      payload.projectId,
+      payload.authRole,
+    );
+    const qb = this.issueRepo
+      .createQueryBuilder('i')
+      .where('i.organization_id = :orgId', { orgId: payload.orgId })
+      .andWhere('i.project_id = :pid', { pid: payload.projectId })
+      .andWhere('i.archived_at IS NULL');
+    if (payload.userIdFilter) {
+      qb.andWhere('i.assignee_id = :aid', { aid: payload.userIdFilter });
+    }
+    const issues = await qb
+      .select([
+        'i.id AS id',
+        'i.key AS key',
+        'i.title AS title',
+        'i.assignee_id AS "assigneeId"',
+        'i.original_est AS "originalEst"',
+        'i.time_logged AS "timeLogged"',
+      ])
+      .getRawMany();
+    return {
+      items: issues.map((r) => ({
+        id: r.id,
+        key: r.key,
+        title: r.title,
+        assigneeId: r.assigneeId,
+        originalEstSeconds: Number(r.originalEst) || 0,
+        timeLoggedSeconds: Number(r.timeLogged) || 0,
+      })),
+    };
   }
 }

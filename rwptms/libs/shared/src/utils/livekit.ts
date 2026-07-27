@@ -138,6 +138,22 @@ export async function ensureLivekitRoom(
     if (/already exists|already exist|duplicate|409|exists/i.test(msg)) {
       return;
     }
+    const cause = (err as { cause?: { code?: string; message?: string } })
+      ?.cause;
+    const causeMsg = cause?.message ?? '';
+    const code = cause?.code ?? '';
+    if (
+      code === 'ECONNREFUSED' ||
+      /ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET/i.test(
+        `${msg} ${causeMsg}`,
+      )
+    ) {
+      const unavailable = new Error(
+        'LiveKit is unavailable. Start it with: docker compose up -d livekit',
+      );
+      (unavailable as Error & { code?: string }).code = 'SERVICE_UNAVAILABLE';
+      throw unavailable;
+    }
     throw err;
   }
 }

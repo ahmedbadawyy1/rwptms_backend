@@ -17,7 +17,9 @@ import { ReportExportProcessor } from './services/report-export.processor';
 import { ProductivityExportDataService } from './services/productivity-export-data.service';
 import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ProjectReportsService } from './services/project-reports.service';
+import { TimeIntelligenceService } from './services/time-intelligence.service';
 import { NATS_PATTERNS } from '@rwptms/shared';
+import { StandupSummary } from './entities';
 
 describe('ReportSvcController managerDashboard', () => {
   let controller: ReportSvcController;
@@ -53,12 +55,22 @@ describe('ReportSvcController managerDashboard', () => {
         { provide: getRepositoryToken(KpiThreshold), useValue: {} },
         { provide: getRepositoryToken(KpiAlert), useValue: {} },
         { provide: getRepositoryToken(ReportExport), useValue: {} },
+        { provide: getRepositoryToken(StandupSummary), useValue: {} },
         { provide: ReportGeneratorService, useValue: {} },
         { provide: KpiEvaluatorService, useValue: {} },
         { provide: ReportExportProcessor, useValue: {} },
         { provide: ProductivityExportDataService, useValue: {} },
         { provide: OrgDailyDigestService, useValue: {} },
         { provide: ProjectReportsService, useValue: {} },
+        {
+          provide: TimeIntelligenceService,
+          useValue: {
+            getPrivacy: jest.fn().mockResolvedValue({
+              organizationId: 'org-1',
+              mode: 'full',
+            }),
+          },
+        },
         { provide: 'TIME_SERVICE', useValue: { send: timeSend } },
         { provide: 'AGENT_SERVICE', useValue: { send: jest.fn() } },
         { provide: 'TASK_SERVICE', useValue: { send: jest.fn() } },

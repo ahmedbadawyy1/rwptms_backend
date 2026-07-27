@@ -12,7 +12,7 @@ import { firstValueFrom } from 'rxjs';
 import { RpcException } from '@nestjs/microservices';
 import type { ProjectCapabilityResource } from '@rwptms/shared';
 import { NATS_PATTERNS } from '@rwptms/shared';
-import { Issue, Worklog } from '../entities';
+import { Issue, Worklog, WorklogPeriodLock } from '../entities';
 import type { IssueWorkflowStatus } from '../constants/issue.enums';
 import { WORKLOG_SOURCES } from '../constants/issue.enums';
 import { TaskService } from './task.service';
@@ -97,6 +97,8 @@ export class IssueService {
     private readonly dataSource: DataSource,
     @InjectRepository(Issue) private readonly issueRepo: Repository<Issue>,
     @InjectRepository(Worklog) private readonly worklogRepo: Repository<Worklog>,
+    @InjectRepository(WorklogPeriodLock)
+    private readonly worklogLockRepo: Repository<WorklogPeriodLock>,
     private readonly taskService: TaskService,
     private readonly stateMachine: TaskStateMachineService,
     private readonly issueSequenceService: IssueSequenceService,
@@ -1831,6 +1833,23 @@ export class IssueService {
       });
     }
 
+    const loggedDate =
+      params.loggedDate ?? new Date().toISOString().slice(0, 10);
+    const locked = await this.worklogLockRepo
+      .createQueryBuilder('l')
+      .where('l.organization_id = :orgId', { orgId: params.orgId })
+      .andWhere('l.user_id = :userId', { userId: params.userId })
+      .andWhere('l.from_date <= :d', { d: loggedDate })
+      .andWhere('l.to_date >= :d', { d: loggedDate })
+      .getOne();
+    if (locked) {
+      throw new RpcException({
+        code: 'TIMESHEET_LOCKED',
+        message:
+          'Worklogs are locked for this date because the timesheet period is approved',
+      });
+    }
+
     let created!: Worklog;
     await this.dataSource.transaction(async (manager) => {
       const wl = manager.getRepository(Worklog);
@@ -1840,8 +1859,7 @@ export class IssueService {
           issueId: params.issueId,
           userId: params.userId,
           timeSpent: params.timeSpent,
-          loggedDate:
-            params.loggedDate ?? new Date().toISOString().slice(0, 10),
+          loggedDate,
           comment: params.comment ?? null,
           source,
         }),

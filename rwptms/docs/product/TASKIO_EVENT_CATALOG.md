@@ -129,6 +129,63 @@ Emitted by `project-svc` cancel/archive sprint handlers.
 
 ---
 
+## Timesheets (Phase 3)
+
+### `timesheet.submitted`
+
+| Field | Type | Required |
+|-------|------|----------|
+| `periodId` | uuid | yes |
+| `userId` | uuid | yes |
+| `orgId` | uuid | yes |
+| `periodStart` | date | yes |
+| `periodEnd` | date | yes |
+| `totalSeconds` | number | yes |
+
+- **Producers:** `time-svc` submit
+- **Consumers:** `notif-svc` → managers (`timesheet_submitted`)
+
+### `timesheet.approved` / `timesheet.rejected`
+
+| Field | Type | Required |
+|-------|------|----------|
+| `periodId` | uuid | yes |
+| `userId` | uuid | yes |
+| `orgId` | uuid | yes |
+| `reviewedBy` | uuid | yes |
+| `managerNote` | string | no |
+| `periodStart` / `periodEnd` | date | yes |
+
+- **Producers:** `time-svc` approve/reject
+- **Consumers:** `notif-svc` (`timesheet_reviewed`); approve also triggers task-svc freeze via NATS
+
+### `timesheet.reopened`
+
+| Field | Type | Required |
+|-------|------|----------|
+| `periodId` | uuid | yes |
+| `userId` | uuid | yes |
+| `orgId` | uuid | yes |
+| `reopenedBy` | uuid | yes |
+| `reason` | string | yes |
+
+- **Producers:** `time-svc` reopen
+- **Consumers:** `notif-svc` (`timesheet_reopened`); task-svc unfreeze
+
+### `timesheet.reminder`
+
+| Field | Type | Required |
+|-------|------|----------|
+| `periodId` | uuid | yes |
+| `userId` | uuid | yes |
+| `orgId` | uuid | yes |
+| `dueWeekday` | number | yes |
+
+- **Producers:** `time-svc` daily cron
+- **Consumers:** `notif-svc` (`timesheet_reminder`)
+
+---
+
 ## Contract testing
 
 - Unit/integration tests should assert producer payloads include the required fields above.

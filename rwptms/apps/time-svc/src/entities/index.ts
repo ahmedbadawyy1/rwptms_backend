@@ -10,3 +10,8 @@ export * from './work-mode-policy.entity';
 export * from './attendance-dispute.entity';
 export * from './attendance-dispute-audit.entity';
 export * from './session-reconciliation-log.entity';
+export * from './timesheet-period.entity';
+export * from './timesheet-entry.entity';
+export * from './timesheet-audit.entity';
+export * from './timesheet-policy.entity';
+export * from './rate-card.entity';

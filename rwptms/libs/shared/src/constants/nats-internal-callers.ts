@@ -12,6 +12,7 @@ export const NATS_INTERNAL_CALLERS = [
   'user-svc',
   'auth-svc',
   'report-svc',
+  'time-svc',
 ] as const;
 
 export type NatsInternalCaller = (typeof NATS_INTERNAL_CALLERS)[number];

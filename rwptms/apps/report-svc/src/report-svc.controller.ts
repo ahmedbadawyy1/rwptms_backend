@@ -36,6 +36,7 @@ import { ReportExportProcessor } from './services/report-export.processor';
 import { ProductivityExportDataService } from './services/productivity-export-data.service';
 import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ProjectReportsService } from './services/project-reports.service';
+import { TimeIntelligenceService } from './services/time-intelligence.service';
 type ReportQuery = {
   userId: string;
   orgId: string;
@@ -86,6 +87,7 @@ export class ReportSvcController {
     private readonly orgDailyDigest: OrgDailyDigestService,
     @Inject('PROJECT_SERVICE') private readonly projectClient: ClientProxy,
     private readonly projectReports: ProjectReportsService,
+    private readonly timeIntelligence: TimeIntelligenceService,
     private readonly config: ConfigService,
   ) {}
 
@@ -1614,7 +1616,46 @@ export class ReportSvcController {
           isLateToday: report?.isLate ?? false,
         };
       });
-    return { employees: result };
+    const privacy = await this.timeIntelligence.getPrivacy(orgId);
+    if (privacy.mode === 'off') {
+      return {
+        employees: [],
+        privacyMode: 'off',
+        message: 'Individual productivity dashboard is disabled by org policy',
+      };
+    }
+    if (privacy.mode === 'aggregate') {
+      const scores = result
+        .map((e) => e.productivityPctToday)
+        .filter((v): v is number => typeof v === 'number');
+      const avg =
+        scores.length > 0
+          ? Math.round(
+              (scores.reduce((a, b) => a + b, 0) / scores.length) * 10,
+            ) / 10
+          : null;
+      return {
+        privacyMode: 'aggregate',
+        employeeCount: result.length,
+        activeCount: result.filter((e) => e.status !== 'offline').length,
+        avgProductivityPctToday: avg,
+        employees: result.map((e) => ({
+          userId: e.userId,
+          name: e.name,
+          avatar: e.avatar,
+          status: e.status,
+          productivityPctToday: null,
+          tasksCompletedToday: null,
+          checkinTime: e.checkinTime,
+          attendanceStatus: e.attendanceStatus,
+          overtimeSecsToday: null,
+          isLateToday: null,
+          currentApp: null,
+          activeTabUrl: null,
+        })),
+      };
+    }
+    return { employees: result, privacyMode: 'full' };
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.EMPLOYEE_DASHBOARD)
@@ -2203,6 +2244,75 @@ export class ReportSvcController {
   ) {
     await this.assertProjectView(payload);
     return this.projectReports.health(payload.projectId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PLANNED_VS_ACTUAL)
+  async plannedVsActual(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      authRole?: string;
+      projectId: string;
+      from: string;
+      to: string;
+      filterUserId?: string;
+    },
+  ) {
+    return this.timeIntelligence.plannedVsActual(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.UTILIZATION)
+  async utilization(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      authRole?: string;
+      from: string;
+      to: string;
+      filterUserId?: string;
+    },
+  ) {
+    return this.timeIntelligence.utilization(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.BILLABLE_BY_PROJECT)
+  async billableByProject(
+    @Payload()
+    payload: {
+      userId: string;
+      orgId: string;
+      authRole?: string;
+      from: string;
+      to: string;
+      projectId?: string;
+    },
+  ) {
+    return this.timeIntelligence.billableByProject(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PRODUCTIVITY_PRIVACY_GET)
+  async getProductivityPrivacy(
+    @Payload() payload: { orgId: string },
+  ) {
+    return this.timeIntelligence.getPrivacy(payload.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.REPORT.PRODUCTIVITY_PRIVACY_UPDATE)
+  async updateProductivityPrivacy(
+    @Payload()
+    payload: {
+      orgId: string;
+      authRole?: string;
+      mode: 'full' | 'aggregate' | 'off';
+    },
+  ) {
+    return this.timeIntelligence.updatePrivacy(
+      payload.orgId,
+      payload.authRole,
+      payload.mode,
+    );
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.EXPORT_ORG_DATA)

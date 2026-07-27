@@ -27,6 +27,7 @@ This folder is the **single entry point** for building:
    - **[09-PM-PHASE-2-PORTAL-HANDOFF.md](./09-PM-PHASE-2-PORTAL-HANDOFF.md)** — **Send to FE for planning:** roadmap, milestones, risks, Gantt/schedule, critical path, capacity, project health
    - **[10-PM-SUBTASKS-PORTAL-HANDOFF.md](./10-PM-SUBTASKS-PORTAL-HANDOFF.md)** — **Send to FE for hierarchy:** create subtasks only from parent panel; board/backlog/Gantt rules (cleaner than Jira)
    - **[11-PM-PORTAL-COMPLETENESS.md](./11-PM-PORTAL-COMPLETENESS.md)** — **FE Done checklist** for Phases 0–2 (hierarchy, fields URL, roadmap/gantt, known non-bugs)
+   - **[12-TIME-PHASE-3-PORTAL-HANDOFF.md](./12-TIME-PHASE-3-PORTAL-HANDOFF.md)** — **Send to FE for time:** timesheets submit/approve, rate cards, utilization, planned vs actual, privacy modes
    - **[07-PORTFOLIO-AND-PAYMENT-PAGES.md](./07-PORTFOLIO-AND-PAYMENT-PAGES.md)** — **Send to FE for billing:** portfolio Pricing, portal Settings → Billing, Stripe Checkout/Portal redirects (Professional → `team`), JWT refresh, payment-failure UX
    - **[06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md](./06-CUSTOMER-SAAS-IMPLEMENTATION-PLAN.md)** — Phased plan: usage meters, quota locks, upgrade UX (inside workspace)
 6. Open **per-service docs** under [`apps/`](./apps/) — each has `customer-portal.md` + `platform-admin-portal.md`.

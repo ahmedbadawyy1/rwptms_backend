@@ -14,6 +14,7 @@ import {
   StandupSummary,
   SavedView,
   DashboardWidget,
+  ProductivityPrivacySetting,
 } from './entities';
 import { ReportSvcController } from './report-svc.controller';
 import { ReportViewsController } from './report-views.controller';
@@ -25,6 +26,7 @@ import { ProductivityExportDataService } from './services/productivity-export-da
 import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ReportSvcCron } from './report-svc.cron';
 import { ProjectReportsService } from './services/project-reports.service';
+import { TimeIntelligenceService } from './services/time-intelligence.service';
 
 @Module({
   imports: [
@@ -47,6 +49,7 @@ import { ProjectReportsService } from './services/project-reports.service';
           StandupSummary,
           SavedView,
           DashboardWidget,
+          ProductivityPrivacySetting,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -63,6 +66,7 @@ import { ProjectReportsService } from './services/project-reports.service';
       StandupSummary,
       SavedView,
       DashboardWidget,
+      ProductivityPrivacySetting,
     ]),
   ],
   controllers: [ReportSvcController, ReportViewsController],
@@ -75,6 +79,7 @@ import { ProjectReportsService } from './services/project-reports.service';
     ReportExportProcessor,
     ReportSvcCron,
     ProjectReportsService,
+    TimeIntelligenceService,
     {
       provide: 'REDIS',
       useFactory: (config: ConfigService) => {

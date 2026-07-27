@@ -1312,4 +1312,132 @@ export class ReportController {
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
+
+  @Get('planned-vs-actual')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Planned vs actual hours by issue' })
+  @ApiQuery({ name: 'projectId', required: true })
+  @ApiQuery({ name: 'from', required: true })
+  @ApiQuery({ name: 'to', required: true })
+  @ApiQuery({ name: 'userId', required: false })
+  async plannedVsActual(
+    @CurrentUser() user: IAuthUser,
+    @Query('projectId') projectId: string,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('userId') filterUserId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PLANNED_VS_ACTUAL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        projectId,
+        from,
+        to,
+        filterUserId: filterUserId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('utilization')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Approved hours utilization and cost' })
+  @ApiQuery({ name: 'from', required: true })
+  @ApiQuery({ name: 'to', required: true })
+  @ApiQuery({ name: 'userId', required: false })
+  async utilization(
+    @CurrentUser() user: IAuthUser,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('userId') filterUserId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.UTILIZATION, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        from,
+        to,
+        filterUserId: filterUserId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('billable-by-project')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Billable vs non-billable approved hours by project' })
+  @ApiQuery({ name: 'from', required: true })
+  @ApiQuery({ name: 'to', required: true })
+  @ApiQuery({ name: 'projectId', required: false })
+  async billableByProject(
+    @CurrentUser() user: IAuthUser,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('projectId') projectId: string | undefined,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.BILLABLE_BY_PROJECT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        authRole: user.role,
+        from,
+        to,
+        projectId: projectId?.trim(),
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('productivity-privacy')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Get productivity privacy mode' })
+  async getProductivityPrivacy(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PRODUCTIVITY_PRIVACY_GET, {
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('productivity-privacy')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Update productivity privacy mode' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['full', 'aggregate', 'off'] },
+      },
+    },
+  })
+  async updateProductivityPrivacy(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { mode: 'full' | 'aggregate' | 'off' },
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.reportClient.send(NATS_PATTERNS.REPORT.PRODUCTIVITY_PRIVACY_UPDATE, {
+        orgId: user.orgId,
+        authRole: user.role,
+        mode: body.mode,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
 }

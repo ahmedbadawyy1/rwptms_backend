@@ -238,6 +238,12 @@ export const NATS_PATTERNS = {
     ASSIGN_ISSUE: 'task.assign_issue',
     ADD_WORKLOG: 'task.add_worklog',
     LIST_WORKLOGS: 'task.list_worklogs',
+    /** Phase 3 — worklogs in date range for timesheet rebuild */
+    LIST_WORKLOGS_RANGE: 'task.list_worklogs_range',
+    FREEZE_WORKLOG_PERIOD: 'task.freeze_worklog_period',
+    UNFREEZE_WORKLOG_PERIOD: 'task.unfreeze_worklog_period',
+    /** Planned vs actual / estimate rollups for report-svc */
+    LIST_ISSUE_ESTIMATES: 'task.list_issue_estimates',
     ADD_WATCHER: 'task.add_watcher',
     REMOVE_WATCHER: 'task.remove_watcher',
     LIST_WATCHERS: 'task.list_watchers',
@@ -327,6 +333,26 @@ export const NATS_PATTERNS = {
     /** Same productivity math as today summary, for one calendar `date` (YYYY-MM-DD) in user timezone. */
     SUMMARY_FOR_DATE: 'time.summary_for_date',
     GET_BREAKS: 'time.get_breaks',
+    /** Phase 3 — timesheets */
+    TIMESHEET_CURRENT: 'time.timesheet.current',
+    TIMESHEET_LIST: 'time.timesheet.list',
+    TIMESHEET_GET: 'time.timesheet.get',
+    TIMESHEET_REBUILD: 'time.timesheet.rebuild',
+    TIMESHEET_UPDATE_ENTRY: 'time.timesheet.update_entry',
+    TIMESHEET_SUBMIT: 'time.timesheet.submit',
+    TIMESHEET_APPROVE: 'time.timesheet.approve',
+    TIMESHEET_REJECT: 'time.timesheet.reject',
+    TIMESHEET_REOPEN: 'time.timesheet.reopen',
+    TIMESHEET_PENDING: 'time.timesheet.pending',
+    TIMESHEET_AUDIT: 'time.timesheet.audit',
+    TIMESHEET_EXPORT: 'time.timesheet.export',
+    TIMESHEET_POLICY_GET: 'time.timesheet_policy.get',
+    TIMESHEET_POLICY_UPDATE: 'time.timesheet_policy.update',
+    RATE_CARD_LIST: 'time.rate_card.list',
+    RATE_CARD_UPSERT: 'time.rate_card.upsert',
+    RATE_CARD_DELETE: 'time.rate_card.delete',
+    /** Internal: approved timesheet entries for report-svc */
+    TIMESHEET_APPROVED_SLICE: 'time.timesheet.approved_slice',
     /** GDPR export: time-svc contribution (compliance-svc). */
     EXPORT_ORG_DATA: 'time.export_org_data',
     /** GDPR delete: time-svc hard delete by org (compliance-svc). */
@@ -428,6 +454,12 @@ export const NATS_PATTERNS = {
     PROJECT_LEAD_TIME: 'report.project.lead_time',
     /** Phase 2 — composite project health score */
     PROJECT_HEALTH: 'report.project.health',
+    /** Phase 3 — hours intelligence */
+    PLANNED_VS_ACTUAL: 'report.planned_vs_actual',
+    UTILIZATION: 'report.utilization',
+    BILLABLE_BY_PROJECT: 'report.billable_by_project',
+    PRODUCTIVITY_PRIVACY_GET: 'report.productivity_privacy.get',
+    PRODUCTIVITY_PRIVACY_UPDATE: 'report.productivity_privacy.update',
     /** GDPR export: report-svc contribution. */
     EXPORT_ORG_DATA: 'report.export_org_data',
     /** GDPR delete: report-svc hard delete by org. */

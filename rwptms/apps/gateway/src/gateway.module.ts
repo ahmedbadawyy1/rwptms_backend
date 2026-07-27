@@ -8,6 +8,7 @@ import { UserController } from './controllers/user/user.controller';
 import { ProjectController } from './controllers/project/project.controller';
 import { TaskController } from './controllers/task/task.controller';
 import { TimeController } from './controllers/time/time.controller';
+import { TimesheetHttpController } from './controllers/time/timesheet.controller';
 import { AgentController } from './controllers/agent/agent.controller';
 import { ActivityController } from './controllers/activity/activity.controller';
 import { AppClassificationsController } from './controllers/app-classifications/app-classifications.controller';
@@ -85,6 +86,7 @@ import { QuotaGuard } from '@rwptms/shared';
     ProjectController,
     TaskController,
     TimeController,
+    TimesheetHttpController,
     AgentController,
     ActivityController,
     AppClassificationsController,

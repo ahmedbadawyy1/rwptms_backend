@@ -117,7 +117,7 @@ export class NotifSvcController {
   private async notifyManagersPendingReview(input: {
     orgId: string;
     employeeUserId: string;
-    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceType: 'leave_request' | 'attendance_dispute' | 'timesheet_period';
     referenceId: string;
     notificationType: NotificationType;
     title: string;
@@ -193,7 +193,7 @@ export class NotifSvcController {
     orgId: string;
     employeeUserId: string;
     actorUserId: string;
-    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceType: 'leave_request' | 'attendance_dispute' | 'timesheet_period';
     referenceId: string;
     notificationType: NotificationType;
     title: string;
@@ -258,10 +258,10 @@ export class NotifSvcController {
     orgId: string;
     employeeUserId: string;
     reviewerUserId: string;
-    referenceType: 'leave_request' | 'attendance_dispute';
+    referenceType: 'leave_request' | 'attendance_dispute' | 'timesheet_period';
     referenceId: string;
     notificationType: NotificationType;
-    status: 'approved' | 'rejected';
+    status: 'approved' | 'rejected' | 'reopened';
     title: string;
     body: string;
     emailSubject: string;
@@ -606,6 +606,210 @@ export class NotifSvcController {
         deletedAt: payload.deletedAt ?? null,
       },
     });
+  }
+
+  @EventPattern('timesheet.submitted')
+  async onTimesheetSubmitted(
+    @Payload()
+    payload: {
+      periodId: string;
+      userId: string;
+      orgId: string;
+      periodStart?: string;
+      periodEnd?: string;
+      totalSeconds?: number;
+    },
+  ): Promise<void> {
+    if (!payload.orgId || !payload.periodId || !payload.userId) return;
+    const employeeName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.userId,
+    );
+    const range =
+      payload.periodStart && payload.periodEnd
+        ? `${payload.periodStart} – ${payload.periodEnd}`
+        : 'this week';
+    await this.notifyManagersPendingReview({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      referenceType: 'timesheet_period',
+      referenceId: payload.periodId,
+      notificationType: 'timesheet_submitted',
+      title: 'Timesheet pending review',
+      body: `${employeeName} submitted a timesheet (${range})`,
+      emailSubject: 'Timesheet pending your review',
+      emailSummaryLine: `submitted a timesheet (${range}) that needs your review.`,
+      reviewUrlPath: `timesheets/pending?periodId=${payload.periodId}`,
+      data: {
+        periodStart: payload.periodStart ?? null,
+        periodEnd: payload.periodEnd ?? null,
+        totalSeconds: payload.totalSeconds ?? null,
+      },
+    });
+  }
+
+  @EventPattern('timesheet.approved')
+  async onTimesheetApproved(
+    @Payload()
+    payload: {
+      periodId: string;
+      userId: string;
+      orgId: string;
+      reviewedBy: string;
+      managerNote?: string | null;
+      periodStart?: string;
+      periodEnd?: string;
+    },
+  ): Promise<void> {
+    await this.onTimesheetReviewed({ ...payload, status: 'approved' });
+  }
+
+  @EventPattern('timesheet.rejected')
+  async onTimesheetRejected(
+    @Payload()
+    payload: {
+      periodId: string;
+      userId: string;
+      orgId: string;
+      reviewedBy: string;
+      managerNote?: string | null;
+      periodStart?: string;
+      periodEnd?: string;
+    },
+  ): Promise<void> {
+    await this.onTimesheetReviewed({ ...payload, status: 'rejected' });
+  }
+
+  private async onTimesheetReviewed(payload: {
+    periodId: string;
+    userId: string;
+    orgId: string;
+    reviewedBy: string;
+    status: 'approved' | 'rejected';
+    managerNote?: string | null;
+    periodStart?: string;
+    periodEnd?: string;
+  }): Promise<void> {
+    if (
+      !payload.orgId ||
+      !payload.periodId ||
+      !payload.userId ||
+      !payload.reviewedBy
+    ) {
+      return;
+    }
+    const reviewerName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.reviewedBy,
+    );
+    const range =
+      payload.periodStart && payload.periodEnd
+        ? `${payload.periodStart} – ${payload.periodEnd}`
+        : 'your timesheet';
+    const approved = payload.status === 'approved';
+    await this.notifyEmployeeRequestReviewed({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      reviewerUserId: payload.reviewedBy,
+      referenceType: 'timesheet_period',
+      referenceId: payload.periodId,
+      notificationType: 'timesheet_reviewed',
+      status: payload.status,
+      title: approved
+        ? 'Your timesheet was approved'
+        : 'Your timesheet was rejected',
+      body: approved
+        ? `${reviewerName} approved your timesheet (${range})`
+        : `${reviewerName} rejected your timesheet (${range})`,
+      emailSubject: approved
+        ? 'Your timesheet was approved'
+        : 'Your timesheet was rejected',
+      emailSummaryLine: approved
+        ? `${reviewerName} approved your timesheet (${range}).`
+        : `${reviewerName} rejected your timesheet (${range}).`,
+      detailUrlPath: `timesheets?periodId=${payload.periodId}`,
+      data: {
+        periodStart: payload.periodStart ?? null,
+        periodEnd: payload.periodEnd ?? null,
+        managerNote: payload.managerNote ?? null,
+      },
+    });
+  }
+
+  @EventPattern('timesheet.reopened')
+  async onTimesheetReopened(
+    @Payload()
+    payload: {
+      periodId: string;
+      userId: string;
+      orgId: string;
+      reopenedBy: string;
+      reason?: string;
+      periodStart?: string;
+      periodEnd?: string;
+    },
+  ): Promise<void> {
+    if (
+      !payload.orgId ||
+      !payload.periodId ||
+      !payload.userId ||
+      !payload.reopenedBy
+    ) {
+      return;
+    }
+    const actorName = await this.resolveSubmitterName(
+      payload.orgId,
+      payload.reopenedBy,
+    );
+    await this.notifyEmployeeRequestReviewed({
+      orgId: payload.orgId,
+      employeeUserId: payload.userId,
+      reviewerUserId: payload.reopenedBy,
+      referenceType: 'timesheet_period',
+      referenceId: payload.periodId,
+      notificationType: 'timesheet_reopened',
+      status: 'reopened',
+      title: 'Your timesheet was reopened',
+      body: `${actorName} reopened your timesheet for edits`,
+      emailSubject: 'Your timesheet was reopened',
+      emailSummaryLine: `${actorName} reopened your timesheet for edits.`,
+      detailUrlPath: `timesheets?periodId=${payload.periodId}`,
+      data: {
+        reason: payload.reason ?? null,
+        periodStart: payload.periodStart ?? null,
+        periodEnd: payload.periodEnd ?? null,
+      },
+    });
+  }
+
+  @EventPattern('timesheet.reminder')
+  async onTimesheetReminder(
+    @Payload()
+    payload: {
+      periodId: string;
+      userId: string;
+      orgId: string;
+      periodStart?: string;
+      periodEnd?: string;
+      dueWeekday?: number;
+    },
+  ): Promise<void> {
+    if (!payload.orgId || !payload.periodId || !payload.userId) return;
+    await this.notifService.create(
+      payload.userId,
+      payload.orgId,
+      'timesheet_reminder',
+      'Submit your timesheet',
+      'Your weekly timesheet is due. Please submit it today.',
+      'timesheet_period',
+      payload.periodId,
+      {
+        periodStart: payload.periodStart ?? null,
+        periodEnd: payload.periodEnd ?? null,
+        dueWeekday: payload.dueWeekday ?? null,
+        urlPath: `timesheets?periodId=${payload.periodId}`,
+      },
+    );
   }
 
   @EventPattern('attendance.dispute_created')
