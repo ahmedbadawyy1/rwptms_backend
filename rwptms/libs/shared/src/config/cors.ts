@@ -1,4 +1,10 @@
-import { getConfigValue, isProductionEnv, type ConfigLike } from './env';
+import {
+  getConfigCsv,
+  getConfigValue,
+  isProductionEnv,
+  parseCsvList,
+  type ConfigLike,
+} from './env';
 
 export type CorsOriginCallback = (
   err: Error | null,
@@ -8,6 +14,19 @@ export type CorsOriginCallback = (
 export type CorsOriginOption =
   | true
   | ((origin: string | undefined, callback: CorsOriginCallback) => void);
+
+/**
+ * Strip scheme / path / trailing dots so env values like
+ * `https://taskio.digital/` still become a usable host zone.
+ */
+export function normalizeCorsBaseHost(raw: string): string | undefined {
+  let host = raw.trim().toLowerCase();
+  if (!host) return undefined;
+  host = host.replace(/^https?:\/\//i, '');
+  host = host.split('/')[0] ?? host;
+  host = host.replace(/\.+$/, '');
+  return host || undefined;
+}
 
 /**
  * Apex + one subdomain label under a base host.
@@ -22,20 +41,61 @@ export function buildCorsBaseHostPattern(
   baseHost: string,
   allowHttp = false,
 ): RegExp {
-  const escaped = baseHost
-    .trim()
-    .toLowerCase()
-    .replace(/\./g, '\\.');
+  const normalized = normalizeCorsBaseHost(baseHost);
+  if (!normalized) {
+    throw new Error('CORS base host must be a non-empty hostname');
+  }
+  const escaped = normalized.replace(/\./g, '\\.');
   const scheme = allowHttp ? 'https?' : 'https';
   return new RegExp(`^${scheme}:\\/\\/([a-z0-9-]+\\.)?${escaped}$`, 'i');
 }
 
-/** Prefer CORS_BASE_HOST; fall back to ROOT_DOMAIN (tenant SaaS zone). */
+/**
+ * Resolve one or more CORS host zones.
+ * Prefer comma-separated CORS_BASE_HOST; always include ROOT_DOMAIN when set.
+ *
+ * Production: CORS_BASE_HOST=taskio.digital
+ * Staging:    CORS_BASE_HOST=staging.taskio.digital
+ * Both zones (single gateway): CORS_BASE_HOST=taskio.digital,staging.taskio.digital
+ */
+export function resolveCorsBaseHosts(config?: ConfigLike): string[] {
+  const fromEnv = getConfigCsv(config, 'CORS_BASE_HOST');
+  const root = getConfigValue(config, 'ROOT_DOMAIN');
+  const hosts = [...fromEnv];
+  if (root) hosts.push(root);
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of hosts) {
+    const host = normalizeCorsBaseHost(raw);
+    if (!host || seen.has(host)) continue;
+    seen.add(host);
+    out.push(host);
+  }
+  return out;
+}
+
+/** @deprecated Prefer resolveCorsBaseHosts — kept for callers that need a single host. */
 export function resolveCorsBaseHost(config?: ConfigLike): string | undefined {
-  return (
-    getConfigValue(config, 'CORS_BASE_HOST') ??
-    getConfigValue(config, 'ROOT_DOMAIN')
-  );
+  return resolveCorsBaseHosts(config)[0];
+}
+
+/** Exact origins from CORS_ORIGINS (and WS_CORS_ORIGINS as fallback for Socket.IO envs). */
+export function resolveCorsExactOrigins(config?: ConfigLike): Set<string> {
+  const origins = [
+    ...getConfigCsv(config, 'CORS_ORIGINS'),
+    ...getConfigCsv(config, 'WS_CORS_ORIGINS'),
+  ];
+  const set = new Set<string>();
+  for (const raw of origins) {
+    const origin = raw.trim().replace(/\/+$/, '');
+    if (origin === '*') {
+      // Reflecting "*" with credentials is invalid; treat as allow-all via zone check only.
+      continue;
+    }
+    if (origin) set.add(origin);
+  }
+  return set;
 }
 
 /** Apex localhost, tenant subdomains (str.localhost), and 127.0.0.1 / ::1. */
@@ -54,32 +114,46 @@ const PRIVATE_LAN_ORIGIN =
  *
  * - No Origin → allow (same-origin / non-browser)
  * - Non-production → allow localhost / *.localhost / 127.0.0.1 / ::1 / private LAN
- * - Otherwise → https://{baseHost} or https://{slug}.{baseHost}
+ * - Exact match against CORS_ORIGINS / WS_CORS_ORIGINS when set
+ * - Otherwise → https://{baseHost} or https://{slug}.{baseHost} for each zone
  *   (http allowed for the base-host zone only in non-production)
  *
- * Staging can set CORS_BASE_HOST=staging.taskio.digital.
- * Production should use a narrow base host (ideally validated org slugs later),
- * not an overly wide zone with credentials: true.
+ * Staging:  CORS_BASE_HOST=staging.taskio.digital
+ * Production: CORS_BASE_HOST=taskio.digital (or ROOT_DOMAIN=taskio.digital)
  */
 export function createCorsOriginDelegate(options?: {
   config?: ConfigLike;
+  /** Single host or comma-separated hosts (overrides env). */
   baseHost?: string;
+  /** Extra exact origins (merged with CORS_ORIGINS from env). */
+  exactOrigins?: string[];
   isProduction?: boolean;
 }): CorsOriginOption {
   const isProduction =
     options?.isProduction ?? isProductionEnv(options?.config);
-  const baseHost =
-    options?.baseHost?.trim() || resolveCorsBaseHost(options?.config);
 
-  if (isProduction && !baseHost) {
+  const baseHosts =
+    options?.baseHost !== undefined
+      ? parseCsvList(options.baseHost)
+          .map(normalizeCorsBaseHost)
+          .filter((h): h is string => Boolean(h))
+      : resolveCorsBaseHosts(options?.config);
+
+  const exactOrigins = resolveCorsExactOrigins(options?.config);
+  for (const raw of options?.exactOrigins ?? []) {
+    const origin = raw.trim().replace(/\/+$/, '');
+    if (origin) exactOrigins.add(origin);
+  }
+
+  if (isProduction && baseHosts.length === 0 && exactOrigins.size === 0) {
     throw new Error(
-      'CORS_BASE_HOST or ROOT_DOMAIN must be set in production (CORS_ORIGINS is no longer used).',
+      'CORS_BASE_HOST, ROOT_DOMAIN, or CORS_ORIGINS must be set in production.',
     );
   }
 
-  const pattern = baseHost
-    ? buildCorsBaseHostPattern(baseHost, !isProduction)
-    : null;
+  const patterns = baseHosts.map((host) =>
+    buildCorsBaseHostPattern(host, !isProduction),
+  );
 
   return (origin, callback) => {
     if (!origin) {
@@ -90,10 +164,14 @@ export function createCorsOriginDelegate(options?: {
       return callback(null, true);
     }
 
-    if (pattern?.test(origin)) {
+    if (exactOrigins.has(origin) || exactOrigins.has(origin.replace(/\/+$/, ''))) {
       return callback(null, true);
     }
 
-    return callback(new Error('Not allowed by CORS'), false);
+    if (patterns.some((pattern) => pattern.test(origin))) {
+      return callback(null, true);
+    }
+
+    return callback(null, false);
   };
 }
