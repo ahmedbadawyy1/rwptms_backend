@@ -42,6 +42,18 @@ export class OrganizationDto {
   @ApiProperty({ example: true })
   isActive!: boolean;
 
+  @ApiProperty({
+    example: false,
+    description: 'When true, check-in is blocked unless the desktop agent is running.',
+  })
+  requireAgentForCheckin!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description: 'When true, stopping the desktop agent auto-checks out an open work session.',
+  })
+  autoCheckoutOnAgentStop!: boolean;
+
   @ApiProperty({ example: '2026-04-16T10:00:00.000Z' })
   createdAt!: string;
 

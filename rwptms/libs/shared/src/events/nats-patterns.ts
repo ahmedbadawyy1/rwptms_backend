@@ -367,6 +367,8 @@ export const NATS_PATTERNS = {
     SESSION_SYNC: 'agent.session_sync',
     ACTIVITY_BATCH: 'agent.activity_batch',
     HEARTBEAT: 'agent.heartbeat',
+    PRESENCE_OFFLINE: 'agent.presence_offline',
+    IS_ONLINE: 'agent.is_online',
     LIST_ACTIVITY: 'agent.list_activity',
     GET_TODAY_ACTIVITY: 'agent.get_today_activity',
     GET_APP_USAGE: 'agent.get_app_usage',

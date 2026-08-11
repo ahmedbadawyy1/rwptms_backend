@@ -43,6 +43,9 @@ export class EventsController {
       userId: string;
       status: string;
       currentApp?: string | null;
+      agentRunning?: boolean;
+      lastHeartbeatAt?: string | null;
+      checkedIn?: boolean;
     },
   ): void {
     if (!event?.orgId || !event?.userId) return;
@@ -50,6 +53,9 @@ export class EventsController {
       userId: event.userId,
       status: event.status,
       currentApp: event.currentApp,
+      agentRunning: event.agentRunning,
+      lastHeartbeatAt: event.lastHeartbeatAt,
+      checkedIn: event.checkedIn,
       ts: Date.now(),
     });
   }

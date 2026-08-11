@@ -125,6 +125,14 @@ The signature must match the canonical payload:
 
 **Response:** `IApiResponse<{ ok: boolean }>`
 
+`currentApp` and `workSessionId` are optional so the agent can send a presence ping while logged in but not checked in.
+
+## POST /v1/agent/presence/offline
+
+Marks the desktop agent as stopped: clears the Redis heartbeat, updates `last_seen_at`, and emits `employee.status` (`agentRunning: false`) plus `agent.stopped`. Call on quit, logout, or process exit.
+
+**Response:** `IApiResponse<{ ok: boolean; agentRunning: false }>`
+
 ---
 
 ## Real-time: connect to WebSocket (Socket.io)

@@ -377,11 +377,17 @@ export class UserSvcController {
       'workStartTime',
       'workEndTime',
       'workDays',
+      'requireAgentForCheckin',
+      'autoCheckoutOnAgentStop',
     ] as const;
     for (const k of allowed) {
       const v = (dto as Record<string, unknown>)[k];
       if (v !== undefined) {
-        Object.assign(org, { [k]: v });
+        if (k === 'requireAgentForCheckin' || k === 'autoCheckoutOnAgentStop') {
+          Object.assign(org, { [k]: Boolean(v) });
+        } else {
+          Object.assign(org, { [k]: v });
+        }
       }
     }
     return this.orgRepo.save(org);

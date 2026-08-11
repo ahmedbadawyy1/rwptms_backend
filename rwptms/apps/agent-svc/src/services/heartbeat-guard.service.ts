@@ -11,6 +11,12 @@ type HeartbeatState = {
   workSessionId?: string;
 };
 
+type PresenceMeta = {
+  orgId?: string;
+  online?: boolean;
+  ts?: number;
+};
+
 @Injectable()
 export class HeartbeatGuardService {
   constructor(
@@ -34,9 +40,31 @@ export class HeartbeatGuardService {
       order: { lastSeenAt: 'DESC' },
     });
 
+    const seenUsers = new Set<string>();
     for (const installation of activeInstallations) {
+      if (seenUsers.has(installation.userId)) continue;
+      seenUsers.add(installation.userId);
+
       const heartbeatKey = `heartbeat:${installation.userId}`;
-      const raw = await this.redis.get(heartbeatKey);
+      const presenceKey = `agent_presence:${installation.userId}`;
+      const [raw, presenceRaw] = await Promise.all([
+        this.redis.get(heartbeatKey),
+        this.redis.get(presenceKey),
+      ]);
+
+      let presence: PresenceMeta | null = null;
+      if (presenceRaw) {
+        try {
+          presence = JSON.parse(presenceRaw) as PresenceMeta;
+        } catch {
+          presence = null;
+        }
+      }
+
+      if (!raw && presence?.online) {
+        await this.emitAgentStopped(installation, presence);
+        continue;
+      }
       if (!raw) continue;
 
       let state: HeartbeatState;
@@ -81,5 +109,35 @@ export class HeartbeatGuardService {
         sessionId: state.workSessionId ?? null,
       });
     }
+  }
+
+  private async emitAgentStopped(
+    installation: AgentInstallation,
+    presence: PresenceMeta,
+  ): Promise<void> {
+    const dedupeKey = `agent-stopped-emitted:${installation.userId}`;
+    const already = await this.redis.get(dedupeKey);
+    if (already) return;
+    await this.redis.setex(dedupeKey, 120, '1');
+
+    const orgId = presence.orgId?.trim() || installation.organizationId;
+    await this.redis.setex(
+      `agent_presence:${installation.userId}`,
+      86_400,
+      JSON.stringify({ orgId, online: false, ts: Date.now() }),
+    );
+
+    this.eventClient.emit('employee.status', {
+      userId: installation.userId,
+      orgId,
+      status: 'offline',
+      currentApp: null,
+      agentRunning: false,
+      lastHeartbeatAt: new Date().toISOString(),
+    });
+    this.eventClient.emit('agent.stopped', {
+      userId: installation.userId,
+      orgId,
+    });
   }
 }

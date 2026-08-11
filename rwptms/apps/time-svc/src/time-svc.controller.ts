@@ -125,6 +125,15 @@ export class TimeSvcController {
     { timezone: string; nextAutoCheckoutAtMs: number }
   >();
   private readonly autoCheckoutLockKey = 915_001;
+  private readonly orgAgentPolicyCache = new Map<
+    string,
+    {
+      requireAgentForCheckin: boolean;
+      autoCheckoutOnAgentStop: boolean;
+      fetchedAt: number;
+    }
+  >();
+  private readonly orgAgentPolicyCacheTtlMs = 30_000;
 
   constructor(
     @InjectRepository(WorkSession)
@@ -163,6 +172,64 @@ export class TimeSvcController {
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
+  }
+
+  private async getOrgAgentPolicy(
+    orgId: string,
+    userId?: string,
+  ): Promise<{
+    requireAgentForCheckin: boolean;
+    autoCheckoutOnAgentStop: boolean;
+  }> {
+    const cached = this.orgAgentPolicyCache.get(orgId);
+    if (cached && Date.now() - cached.fetchedAt < this.orgAgentPolicyCacheTtlMs) {
+      return {
+        requireAgentForCheckin: cached.requireAgentForCheckin,
+        autoCheckoutOnAgentStop: cached.autoCheckoutOnAgentStop,
+      };
+    }
+    let org: {
+      requireAgentForCheckin?: boolean;
+      autoCheckoutOnAgentStop?: boolean;
+    } | null = null;
+    try {
+      org = (await firstValueFrom(
+        (userId
+          ? this.userClient.send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId })
+          : this.userClient.send(NATS_PATTERNS.USER.GET_ORG_BY_ID, {
+              orgId,
+              callerService: 'time-svc',
+            })
+        ).pipe(
+          timeout(5000),
+          catchError(() => of(null)),
+        ),
+      )) as typeof org;
+    } catch {
+      org = null;
+    }
+    const policy = {
+      requireAgentForCheckin: Boolean(org?.requireAgentForCheckin),
+      autoCheckoutOnAgentStop: Boolean(org?.autoCheckoutOnAgentStop),
+    };
+    this.orgAgentPolicyCache.set(orgId, { ...policy, fetchedAt: Date.now() });
+    return policy;
+  }
+
+  private async isAgentOnline(userId: string, orgId: string): Promise<boolean> {
+    try {
+      const res = (await firstValueFrom(
+        this.agentClient
+          .send(NATS_PATTERNS.AGENT.IS_ONLINE, { userId, orgId })
+          .pipe(
+            timeout(5000),
+            catchError(() => of({ online: false })),
+          ),
+      )) as { online?: boolean } | null;
+      return Boolean(res?.online);
+    } catch {
+      return false;
+    }
   }
 
   private async syncTimerWorklog(input: {
@@ -842,6 +909,17 @@ export class TimeSvcController {
           message:
             'You already have an active work session. Check out before checking in again.',
         });
+      }
+
+      const agentPolicy = await this.getOrgAgentPolicy(orgId, payload.userId);
+      if (agentPolicy.requireAgentForCheckin) {
+        const agentOnline = await this.isAgentOnline(payload.userId, orgId);
+        if (!agentOnline) {
+          throw new RpcException({
+            code: 'AGENT_NOT_RUNNING',
+            message: 'Open the desktop agent before checking in.',
+          });
+        }
       }
 
       const [shiftMatch, locationPolicy, workModePolicy] = await Promise.all([
@@ -2123,10 +2201,13 @@ export class TimeSvcController {
   ) {
     const timezone = payload.timezone?.trim() || 'UTC';
     const date = payload.date?.trim() || this.timezoneService.todayInTz(timezone);
-    const [shiftMatch, locationPolicy, workModePolicy] = await Promise.all([
+    const [shiftMatch, locationPolicy, workModePolicy, agentOnline, agentPolicy] =
+      await Promise.all([
       this.workforcePolicy.resolveShiftForDate(payload.userId, payload.orgId, date),
       this.workforcePolicy.resolveLocationPolicy(payload.userId, payload.orgId),
       this.workforcePolicy.resolveWorkModePolicy(payload.userId, payload.orgId),
+      this.isAgentOnline(payload.userId, payload.orgId),
+      this.getOrgAgentPolicy(payload.orgId, payload.userId),
     ]);
     const enforcedByMode =
       workModePolicy?.mode === 'office' || workModePolicy?.strictLocation === true;
@@ -2135,6 +2216,9 @@ export class TimeSvcController {
     return {
       date,
       timezone,
+      agentRunning: agentOnline,
+      requireAgentForCheckin: agentPolicy.requireAgentForCheckin,
+      autoCheckoutOnAgentStop: agentPolicy.autoCheckoutOnAgentStop,
       shift: shiftMatch?.shift
         ? {
             id: shiftMatch.shift.id,
@@ -2988,6 +3072,46 @@ export class TimeSvcController {
       date: b.workSession.date,
     }));
     return { data: breaks, total, page, limit };
+  }
+
+  @EventPattern('agent.stopped')
+  async onAgentStopped(
+    @Payload() payload: { userId?: string; orgId?: string },
+  ) {
+    const userId = payload?.userId?.trim();
+    const orgId = payload?.orgId?.trim();
+    if (!userId || !orgId) return;
+    const policy = await this.getOrgAgentPolicy(orgId, userId);
+    if (!policy.autoCheckoutOnAgentStop) return;
+
+    const session = await this.sessionRepo.findOne({
+      where: {
+        userId,
+        organizationId: orgId,
+        status: In(['active', 'on_break']),
+        checkedOutAt: IsNull(),
+      },
+      order: { checkedInAt: 'DESC' },
+    });
+    if (!session) return;
+
+    const timezoneMap = await this.getOrgTimezoneMap([orgId]);
+    const timezone = timezoneMap.get(orgId) ?? 'UTC';
+    const checkedOutAt = this.enforceSameDayCheckout(
+      session,
+      new Date(),
+      timezone,
+    );
+    try {
+      await this.finalizeSessionCheckout(session, checkedOutAt, {
+        autoCheckout: true,
+        orgId,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Auto-checkout on agent stop failed for ${session.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   @EventPattern('task.completed')

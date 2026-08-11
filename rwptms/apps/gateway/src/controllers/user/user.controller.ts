@@ -432,7 +432,7 @@ export class UserController {
   @ApiOperation({
     summary: 'Update current organization (org admin)',
     description:
-      'Updates allowed organization fields such as name, timezone, working hours, and work days.',
+      'Updates allowed organization fields such as name, timezone, working hours, work days, and agent attendance enforcement.',
   })
   @ApiOkResponse({
     description: 'Updated organization.',

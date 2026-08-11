@@ -97,4 +97,64 @@ describe('ReportSvcController managerDashboard', () => {
     expect(reportFind).toHaveBeenCalledTimes(1);
     expect(userSend.mock.calls.length + timeSend.mock.calls.length).toBe(3);
   });
+
+  it('marks checked-in users without heartbeat as agent stopped', async () => {
+    userSend.mockReturnValue(
+      of({ data: [{ id: 'user-0', firstName: 'A', lastName: 'B' }] }),
+    );
+    timeSend.mockImplementation((pattern: string) => {
+      if (pattern === NATS_PATTERNS.TIME.GET_ACTIVE_SESSIONS_BULK) {
+        return of({
+          sessions: {
+            'user-0': { status: 'active', checkedInAt: new Date('2026-08-12T08:00:00Z') },
+          },
+        });
+      }
+      if (pattern === NATS_PATTERNS.TIME.SUMMARY_TODAY_BULK) {
+        return of({ summaries: {} });
+      }
+      return of({});
+    });
+    redisMget.mockResolvedValue([null]);
+
+    const res = (await controller.managerDashboard({
+      userId: 'mgr-1',
+      orgId: 'org-1',
+      timezone: 'UTC',
+    })) as { employees: Array<Record<string, unknown>> };
+
+    expect(res.employees[0].status).toBe('active');
+    expect(res.employees[0].checkedIn).toBe(true);
+    expect(res.employees[0].agentRunning).toBe(false);
+    expect(res.employees[0].currentApp).toBeNull();
+  });
+
+  it('marks heartbeat without a work session as agent running and checked out', async () => {
+    userSend.mockReturnValue(
+      of({ data: [{ id: 'user-0', firstName: 'A', lastName: 'B' }] }),
+    );
+    timeSend.mockImplementation((pattern: string) => {
+      if (pattern === NATS_PATTERNS.TIME.GET_ACTIVE_SESSIONS_BULK) {
+        return of({ sessions: {} });
+      }
+      if (pattern === NATS_PATTERNS.TIME.SUMMARY_TODAY_BULK) {
+        return of({ summaries: {} });
+      }
+      return of({});
+    });
+    redisMget.mockResolvedValue([
+      JSON.stringify({ status: 'idle', app: 'RWPTMS Agent', ts: Date.now() }),
+    ]);
+
+    const res = (await controller.managerDashboard({
+      userId: 'mgr-1',
+      orgId: 'org-1',
+      timezone: 'UTC',
+    })) as { employees: Array<Record<string, unknown>> };
+
+    expect(res.employees[0].status).toBe('offline');
+    expect(res.employees[0].checkedIn).toBe(false);
+    expect(res.employees[0].agentRunning).toBe(true);
+    expect(res.employees[0].currentApp).toBe('RWPTMS Agent');
+  });
 });

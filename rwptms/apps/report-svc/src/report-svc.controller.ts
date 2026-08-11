@@ -1566,21 +1566,41 @@ export class ReportSvcController {
         let status = 'offline';
         let currentApp: string | null = null;
         let activeTabUrl: string | null = null;
+        let lastHeartbeatAt: string | null = null;
+        const checkedIn = Boolean(activeSession);
+        let agentRunning = false;
         if (heartbeatRaw) {
           try {
             const h = JSON.parse(heartbeatRaw) as {
               status?: string;
               app?: string;
               activeTabUrl?: string | null;
+              ts?: number;
             };
-            status = h.status ?? 'active';
+            agentRunning = true;
+            lastHeartbeatAt =
+              typeof h.ts === 'number' && Number.isFinite(h.ts)
+                ? new Date(h.ts).toISOString()
+                : new Date().toISOString();
             currentApp = h.app ?? null;
             activeTabUrl =
               typeof h.activeTabUrl === 'string' && h.activeTabUrl.trim()
                 ? h.activeTabUrl.trim()
                 : null;
+            if (!checkedIn) {
+              status = 'offline';
+            } else if (activeSession?.status === 'on_break') {
+              status = 'on_break';
+            } else {
+              status = h.status === 'idle' ? 'idle' : 'active';
+            }
           } catch {
-            status = 'active';
+            agentRunning = true;
+            status = !checkedIn
+              ? 'offline'
+              : activeSession?.status === 'on_break'
+                ? 'on_break'
+                : 'active';
           }
         } else if (activeSession) {
           status =
@@ -1603,8 +1623,11 @@ export class ReportSvcController {
             [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Unknown',
           avatar: u.avatarUrl ?? null,
           status,
-          currentApp,
-          activeTabUrl,
+          currentApp: agentRunning ? currentApp : null,
+          activeTabUrl: agentRunning ? activeTabUrl : null,
+          agentRunning,
+          lastHeartbeatAt,
+          checkedIn,
           productivityPctToday:
             report?.policyAdjustedProductivityScore != null
               ? Number(report.policyAdjustedProductivityScore)
@@ -1652,6 +1675,9 @@ export class ReportSvcController {
           isLateToday: null,
           currentApp: null,
           activeTabUrl: null,
+          agentRunning: e.agentRunning,
+          lastHeartbeatAt: e.lastHeartbeatAt,
+          checkedIn: e.checkedIn,
         })),
       };
     }

@@ -31,6 +31,7 @@ import {
   AgentActivityBatchResponseDto,
   AgentConfigResponseDto,
   AgentHeartbeatResponseDto,
+  AgentPresenceOfflineResponseDto,
   AgentRegisterDto,
   AgentRegisterResponseDto,
   AgentSessionSyncResponseDto,
@@ -182,6 +183,33 @@ export class AgentController {
         activityType: dto.activityType,
         workSessionId: dto.workSessionId,
         activeTabUrl: dto.activeTabUrl,
+      }).pipe(
+        timeout(AGENT_SVC_TIMEOUT_MS),
+        catchError((err) => throwError(() => err)),
+      ),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('presence/offline')
+  @ApiOperation({
+    summary: 'Mark desktop agent as stopped',
+    description:
+      'Clears live presence so the dashboard shows Agent stopped. Call on quit, logout, or runtime shutdown.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'OK',
+    type: AgentPresenceOfflineResponseDto,
+  })
+  async presenceOffline(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.PRESENCE_OFFLINE, {
+        userId: user.userId,
+        orgId: this.requireOrgId(user),
       }).pipe(
         timeout(AGENT_SVC_TIMEOUT_MS),
         catchError((err) => throwError(() => err)),
