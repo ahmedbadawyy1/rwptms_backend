@@ -188,12 +188,13 @@ export class TimeSvcController {
         autoCheckoutOnAgentStop: cached.autoCheckoutOnAgentStop,
       };
     }
-    let org: {
+    type OrgAgentFlags = {
       requireAgentForCheckin?: boolean;
       autoCheckoutOnAgentStop?: boolean;
-    } | null = null;
+    };
+    let org: OrgAgentFlags | null = null;
     try {
-      org = (await firstValueFrom(
+      const raw = await firstValueFrom(
         (userId
           ? this.userClient.send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId })
           : this.userClient.send(NATS_PATTERNS.USER.GET_ORG_BY_ID, {
@@ -204,7 +205,8 @@ export class TimeSvcController {
           timeout(5000),
           catchError(() => of(null)),
         ),
-      )) as typeof org;
+      );
+      org = (raw ?? null) as OrgAgentFlags | null;
     } catch {
       org = null;
     }
