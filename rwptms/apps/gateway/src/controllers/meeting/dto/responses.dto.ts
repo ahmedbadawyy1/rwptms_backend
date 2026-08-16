@@ -111,7 +111,8 @@ export class MeetingDto {
 
   @ApiProperty({
     example: 'http://localhost:5173/meet/join/xK9mP2nQ7rT4vW8yZ1aB3cD5eF6gH7i',
-    description: 'Shareable join URL (built from PUBLIC_APP_URL).',
+    description:
+      'Shareable join URL (built from PUBLIC_APP_URL). For recurring meetings this link is fixed for the whole series.',
   })
   joinUrl!: string;
 
@@ -149,6 +150,38 @@ export class MeetingDto {
 
   @ApiPropertyOptional({ example: 1820, nullable: true })
   recordingDurationSec!: number | null;
+
+  @ApiPropertyOptional({
+    example: '20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+    nullable: true,
+    description: 'Series id for recurring meetings (equals the first occurrence / anchor id).',
+  })
+  seriesId!: string | null;
+
+  @ApiPropertyOptional({
+    example: 0,
+    nullable: true,
+    description: '0-based index within the series; null for one-off meetings.',
+  })
+  occurrenceIndex!: number | null;
+
+  @ApiProperty({
+    example: true,
+    description: 'True when this meeting belongs to a recurring series.',
+  })
+  isRecurring!: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Recurrence rule from the series anchor (null for one-off meetings).',
+    example: {
+      frequency: 'weekly',
+      interval: 1,
+      byWeekday: ['MO', 'WE', 'FR'],
+      until: '2026-12-31',
+    },
+  })
+  recurrence!: Record<string, unknown> | null;
 
   @ApiProperty({ example: '2026-06-18T08:30:00.000Z' })
   createdAt!: string;
@@ -190,6 +223,24 @@ export class MeetingPublicPreviewDto {
     description: 'When true, guest join requires `passcode` in the request body.',
   })
   passcodeEnabled!: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'True when the join token belongs to a recurring series.',
+  })
+  isRecurring?: boolean;
+
+  @ApiPropertyOptional({
+    example: '20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+    nullable: true,
+  })
+  seriesId?: string | null;
+
+  @ApiPropertyOptional({
+    example: '20bbd22b-d2bf-4b4f-bd9b-5848f6dff109',
+    description: 'Resolved occurrence id for this join/preview.',
+  })
+  meetingId?: string;
 }
 
 export class LivekitJoinDataDto {

@@ -31,6 +31,7 @@ import { LiveDocPermissionService } from './services/live-doc-permission.service
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
 import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
+import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron.service';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
   providers: [
     MeetingService,
     ReminderCronService,
+    MeetingRecurrenceCronService,
     RedisService,
     MeetingSessionService,
     ChatService,

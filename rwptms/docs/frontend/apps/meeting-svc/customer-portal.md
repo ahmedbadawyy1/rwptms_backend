@@ -9,8 +9,10 @@
 
 **→ [Meeting room collaboration UI](./meeting-room-collab-ui.md)** — full guide for chat, reactions, cloud recording, host moderation, attachments, whiteboard, live notes, entitlements, layout, Socket.IO, and QA checklist.
 
+**→ [Recurring meetings FE handoff](./recurring-meetings-frontend.md)** — create recurrence UI, fixed series join link, list/detail badges, edit/cancel scope dialogs, types, and QA.
+
 Base A/V: [api/31-meetings-frontend-integration.md](../../../api/31-meetings-frontend-integration.md)  
-API reference: [api/36-meeting-collab-features.md](../../../api/36-meeting-collab-features.md)
+API reference: [api/30-meetings.md](../../../api/30-meetings.md) · [api/36-meeting-collab-features.md](../../../api/36-meeting-collab-features.md)
 
 ---
 

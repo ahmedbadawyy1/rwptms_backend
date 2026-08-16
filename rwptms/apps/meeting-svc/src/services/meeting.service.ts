@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { firstValueFrom } from 'rxjs';
 import { timeout } from 'rxjs/operators';
 import { randomUUID } from 'crypto';
@@ -25,8 +25,17 @@ import { Meeting, MeetingParticipant } from '../entities';
 import {
   DEFAULT_MAX_PARTICIPANTS,
   JOIN_WINDOW_MINUTES_BEFORE,
+  type MeetingRecurrenceRule,
   type MeetingSettings,
+  type MeetingUpdateScope,
 } from '../constants/meeting.enums';
+import {
+  buildIcalRrule,
+  filterStartsWithinSpawnWindow,
+  generateOccurrenceStarts,
+  validateRecurrenceRule,
+} from '../utils/meeting-recurrence';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 import { MeetingSessionService } from './meeting-session.service';
 import { AttachmentService } from './attachment.service';
 import { MeetingRecordingService } from './meeting-recording.service';
@@ -45,6 +54,7 @@ export interface CreateMeetingInput {
   linkedTaskIds?: string[];
   recordingUrl?: string | null;
   recordingDurationSec?: number | null;
+  recurrence?: MeetingRecurrenceRule;
 }
 
 export interface UpdateMeetingInput {
@@ -59,6 +69,8 @@ export interface UpdateMeetingInput {
   linkedTaskIds?: string[];
   recordingUrl?: string | null;
   recordingDurationSec?: number | null;
+  /** `this` = one occurrence; `series` = anchor + future scheduled children. */
+  scope?: MeetingUpdateScope;
 }
 
 export interface MeetingEventContext {
@@ -99,6 +111,78 @@ export class MeetingService {
 
   buildJoinUrl(joinToken: string): string {
     return `${this.publicAppUrl.replace(/\/$/, '')}/meet/join/${joinToken}`;
+  }
+
+  private async getSeriesJoinToken(meeting: Meeting): Promise<string> {
+    if (meeting.joinToken) return meeting.joinToken;
+    if (!meeting.seriesId) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Meeting join link is unavailable',
+      });
+    }
+    const anchor = await this.meetingRepo.findOne({
+      where: { id: meeting.seriesId },
+    });
+    if (!anchor?.joinToken) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Meeting join link is unavailable',
+      });
+    }
+    return anchor.joinToken;
+  }
+
+  private async resolveJoinTokens(
+    meetings: Meeting[],
+  ): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const missingSeriesIds = new Set<string>();
+    for (const m of meetings) {
+      if (m.joinToken) {
+        map.set(m.id, m.joinToken);
+      } else if (m.seriesId) {
+        missingSeriesIds.add(m.seriesId);
+      }
+    }
+    if (missingSeriesIds.size) {
+      const anchors = await this.meetingRepo.find({
+        where: { id: In([...missingSeriesIds]) },
+      });
+      const tokenBySeries = new Map(
+        anchors
+          .filter((a) => a.joinToken)
+          .map((a) => [a.id, a.joinToken as string]),
+      );
+      for (const m of meetings) {
+        if (!map.has(m.id) && m.seriesId) {
+          const token = tokenBySeries.get(m.seriesId);
+          if (token) map.set(m.id, token);
+        }
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Resolve a fixed series (or one-off) join token to the occurrence that
+   * should be joined / previewed right now.
+   */
+  async resolveOccurrenceForJoinToken(
+    joinToken: string,
+    opts?: { requireJoinable?: boolean },
+  ): Promise<{ anchor: Meeting; occurrence: Meeting }> {
+    const occurrence = await resolveMeetingFromJoinToken(
+      this.meetingRepo,
+      joinToken,
+      opts,
+    );
+    const anchor =
+      occurrence.joinToken === joinToken
+        ? occurrence
+        : (await this.meetingRepo.findOne({ where: { joinToken } })) ??
+          occurrence;
+    return { anchor, occurrence };
   }
 
   private assertHost(meeting: Meeting, userId: string): void {
@@ -222,6 +306,7 @@ export class MeetingService {
   private async resolveEventContext(
     meeting: Meeting,
     passcode?: string | null,
+    joinTokenOverride?: string,
   ): Promise<MeetingEventContext> {
     const host = await this.resolveUserDisplay(
       meeting.hostUserId,
@@ -231,8 +316,10 @@ export class MeetingService {
       meeting.organizationId,
       meeting.hostUserId,
     );
+    const joinToken =
+      joinTokenOverride ?? (await this.getSeriesJoinToken(meeting));
     return {
-      joinUrl: this.buildJoinUrl(meeting.joinToken),
+      joinUrl: this.buildJoinUrl(joinToken),
       passcode: passcode ?? null,
       hostName: host.displayName,
       orgName,
@@ -244,7 +331,13 @@ export class MeetingService {
     meeting: Meeting,
     participant: MeetingParticipant,
     ctx: MeetingEventContext,
-    extra?: { isLiveNow?: boolean; action?: string },
+    extra?: {
+      isLiveNow?: boolean;
+      action?: string;
+      recurrenceRule?: MeetingRecurrenceRule | null;
+      seriesId?: string | null;
+      icsRrule?: string | null;
+    },
   ): void {
     if (!participant.email) return;
     this.eventClient.emit(event, {
@@ -266,13 +359,19 @@ export class MeetingService {
       participantType: participant.participantType,
       isLiveNow: extra?.isLiveNow ?? meeting.status === 'live',
       action: extra?.action,
+      seriesId: extra?.seriesId ?? meeting.seriesId,
+      recurrence: extra?.recurrenceRule ?? meeting.recurrenceRule,
+      icsRrule: extra?.icsRrule ?? null,
     });
   }
 
   private serializeMeeting(
     meeting: Meeting,
     passcode?: string | null,
+    joinToken?: string | null,
   ): Record<string, unknown> {
+    const token = joinToken ?? meeting.joinToken;
+    const isRecurring = Boolean(meeting.seriesId);
     return {
       id: meeting.id,
       organizationId: meeting.organizationId,
@@ -284,8 +383,8 @@ export class MeetingService {
       timezone: meeting.timezone,
       status: meeting.status,
       livekitRoom: meeting.livekitRoom,
-      joinToken: meeting.joinToken,
-      joinUrl: this.buildJoinUrl(meeting.joinToken),
+      joinToken: token,
+      joinUrl: token ? this.buildJoinUrl(token) : null,
       passcode: meeting.passcodeEnabled ? (passcode ?? null) : null,
       passcodeEnabled: meeting.passcodeEnabled,
       reminderEmail15MinBefore: meeting.reminderEmailEnabled,
@@ -294,6 +393,10 @@ export class MeetingService {
       recordingUrl: meeting.recordingUrl ?? null,
       recordingDurationSec: meeting.recordingDurationSec ?? null,
       whiteboardId: meeting.whiteboardId ?? null,
+      seriesId: meeting.seriesId,
+      occurrenceIndex: meeting.occurrenceIndex,
+      isRecurring,
+      recurrence: meeting.recurrenceRule,
       createdAt: meeting.createdAt.toISOString(),
       updatedAt: meeting.updatedAt.toISOString(),
       cancelledAt: meeting.cancelledAt?.toISOString() ?? null,
@@ -328,7 +431,24 @@ export class MeetingService {
   ): Promise<Record<string, unknown>> {
     const startsAt = new Date(input.startsAt);
     const endsAt = new Date(input.endsAt);
-    const estimatedHours = Math.max(0, (endsAt.getTime() - startsAt.getTime()) / 3_600_000);
+    if (!(endsAt.getTime() > startsAt.getTime())) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'endsAt must be after startsAt',
+      });
+    }
+    const durationMs = endsAt.getTime() - startsAt.getTime();
+    const estimatedHours = Math.max(0, durationMs / 3_600_000);
+
+    const recurrence = input.recurrence
+      ? validateRecurrenceRule(input.recurrence, startsAt)
+      : null;
+    const allStarts = recurrence
+      ? generateOccurrenceStarts(startsAt, recurrence)
+      : [startsAt];
+    const spawnStarts = recurrence
+      ? filterStartsWithinSpawnWindow(allStarts)
+      : allStarts;
 
     try {
       const quota = await firstValueFrom(
@@ -336,7 +456,7 @@ export class MeetingService {
           .send(NATS_PATTERNS.BILLING.CHECK_QUOTA, {
             orgId,
             metric: 'collab.meetings.hours',
-            delta: estimatedHours,
+            delta: estimatedHours * spawnStarts.length,
           })
           .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
       );
@@ -354,37 +474,49 @@ export class MeetingService {
     const passcodeEnabled = input.passcodeEnabled ?? true;
     const plainPasscode = passcodeEnabled ? generatePasscode() : null;
     const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
-    const livekitRoom = `rwptms-meeting-${orgId8}-${randomUUID()}`;
+    const joinToken = generateJoinToken();
+    const settings: MeetingSettings = {
+      muteOnEntry: input.settings?.muteOnEntry ?? false,
+      maxParticipants:
+        input.settings?.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
+    };
+    const linkedTaskIds =
+      input.linkedTaskIds?.filter((id) => id && id.trim().length > 0) ?? [];
+    const reminderEmailEnabled = input.reminderEmail15MinBefore ?? false;
 
+    const livekitRoom = `rwptms-meeting-${orgId8}-${randomUUID()}`;
     const meeting = await this.meetingRepo.save(
       this.meetingRepo.create({
         organizationId: orgId,
         hostUserId: userId,
         title: input.title.trim(),
         description: input.description?.trim() ?? null,
-        startsAt: new Date(input.startsAt),
-        endsAt: new Date(input.endsAt),
+        startsAt,
+        endsAt,
         timezone: input.timezone ?? 'UTC',
         status: 'scheduled',
         livekitRoom,
-        joinToken: generateJoinToken(),
+        joinToken,
         passcodeEnabled,
         passcodeHash: plainPasscode ? hashPasscode(plainPasscode) : null,
-        reminderEmailEnabled: input.reminderEmail15MinBefore ?? false,
-        settings: {
-          muteOnEntry: input.settings?.muteOnEntry ?? false,
-          maxParticipants:
-            input.settings?.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
-        },
-        linkedTaskIds:
-          input.linkedTaskIds?.filter((id) => id && id.trim().length > 0) ?? [],
+        reminderEmailEnabled,
+        settings,
+        linkedTaskIds,
         recordingUrl: input.recordingUrl?.trim() ?? null,
         recordingDurationSec:
           input.recordingDurationSec != null
             ? Math.max(0, Math.floor(input.recordingDurationSec))
             : null,
+        recurrenceRule: recurrence,
+        seriesId: null,
+        occurrenceIndex: recurrence ? 0 : null,
       }),
     );
+
+    if (recurrence) {
+      meeting.seriesId = meeting.id;
+      await this.meetingRepo.save(meeting);
+    }
 
     const hostProfile = await this.resolveUserDisplay(userId, orgId);
     await this.participantRepo.save(
@@ -411,11 +543,151 @@ export class MeetingService {
           emails: input.externalEmails,
         },
         plainPasscode,
+        {
+          skipInviteEmail: false,
+          icsRrule: recurrence ? buildIcalRrule(recurrence) : null,
+        },
       );
     }
 
+    if (recurrence && spawnStarts.length > 1) {
+      await this.spawnOccurrenceRows({
+        anchor: meeting,
+        starts: spawnStarts.slice(1),
+        durationMs,
+        orgId8,
+        copyParticipantsFromMeetingId: meeting.id,
+      });
+    }
+
     const full = await this.getMeetingOrThrow(meeting.id, orgId);
-    return this.serializeMeeting(full, plainPasscode);
+    // Attach series recurrence on response even if loading children later.
+    if (recurrence) {
+      full.recurrenceRule = recurrence;
+      full.seriesId = meeting.id;
+      full.occurrenceIndex = 0;
+    }
+    return this.serializeMeeting(full, plainPasscode, joinToken);
+  }
+
+  /**
+   * Materialize missing upcoming occurrences for a series (used by create + cron).
+   * Returns number of newly created rows.
+   */
+  async ensureSeriesOccurrences(seriesId: string): Promise<number> {
+    const anchor = await this.meetingRepo.findOne({ where: { id: seriesId } });
+    if (!anchor?.recurrenceRule || anchor.seriesId !== anchor.id) return 0;
+    if (anchor.status === 'cancelled') return 0;
+
+    const rule = validateRecurrenceRule(
+      anchor.recurrenceRule,
+      anchor.startsAt,
+    );
+    const durationMs = anchor.endsAt.getTime() - anchor.startsAt.getTime();
+    const allStarts = generateOccurrenceStarts(anchor.startsAt, rule);
+    const spawnStarts = filterStartsWithinSpawnWindow(allStarts);
+
+    const existing = await this.meetingRepo.find({
+      where: { seriesId: anchor.id },
+      select: ['id', 'startsAt', 'occurrenceIndex'],
+    });
+    const existingTimes = new Set(
+      existing.map((e) => e.startsAt.getTime()),
+    );
+    const maxIndex = existing.reduce(
+      (max, e) => Math.max(max, e.occurrenceIndex ?? 0),
+      0,
+    );
+
+    const missing = spawnStarts.filter((s) => !existingTimes.has(s.getTime()));
+    if (!missing.length) return 0;
+
+    const orgId8 = anchor.organizationId.replace(/-/g, '').slice(0, 8);
+    await this.spawnOccurrenceRows({
+      anchor,
+      starts: missing,
+      durationMs,
+      orgId8,
+      copyParticipantsFromMeetingId: anchor.id,
+      startingIndex: maxIndex + 1,
+    });
+    return missing.length;
+  }
+
+  private async spawnOccurrenceRows(input: {
+    anchor: Meeting;
+    starts: Date[];
+    durationMs: number;
+    orgId8: string;
+    copyParticipantsFromMeetingId: string;
+    startingIndex?: number;
+  }): Promise<void> {
+    const {
+      anchor,
+      starts,
+      durationMs,
+      orgId8,
+      copyParticipantsFromMeetingId,
+      startingIndex,
+    } = input;
+    if (!starts.length) return;
+
+    const templateParticipants = await this.participantRepo.find({
+      where: {
+        meetingId: copyParticipantsFromMeetingId,
+        joinSource: 'invited',
+      },
+    });
+
+    let index =
+      startingIndex ??
+      (await this.meetingRepo.count({ where: { seriesId: anchor.id } }));
+
+    for (const start of starts) {
+      const child = await this.meetingRepo.save(
+        this.meetingRepo.create({
+          organizationId: anchor.organizationId,
+          hostUserId: anchor.hostUserId,
+          title: anchor.title,
+          description: anchor.description,
+          startsAt: start,
+          endsAt: new Date(start.getTime() + durationMs),
+          timezone: anchor.timezone,
+          status: 'scheduled',
+          livekitRoom: `rwptms-meeting-${orgId8}-${randomUUID()}`,
+          joinToken: null,
+          passcodeEnabled: anchor.passcodeEnabled,
+          passcodeHash: anchor.passcodeHash,
+          reminderEmailEnabled: anchor.reminderEmailEnabled,
+          reminderEmailSentAt: null,
+          settings: { ...anchor.settings },
+          linkedTaskIds: [...(anchor.linkedTaskIds ?? [])],
+          recurrenceRule: null,
+          seriesId: anchor.id,
+          occurrenceIndex: index,
+        }),
+      );
+      index += 1;
+
+      if (templateParticipants.length) {
+        await this.participantRepo.save(
+          templateParticipants.map((p) =>
+            this.participantRepo.create({
+              meetingId: child.id,
+              participantType: p.participantType,
+              userId: p.userId,
+              email: p.email,
+              displayName: p.displayName,
+              role: p.role,
+              rsvpStatus: 'pending',
+              joinSource: 'invited',
+              invitedBy: p.invitedBy,
+              invitedAt: new Date(),
+            }),
+          ),
+        );
+      }
+    }
   }
 
   async list(
@@ -447,7 +719,31 @@ export class MeetingService {
     }
 
     const meetings = await qb.getMany();
-    return meetings.map((m) => this.serializeMeeting(m));
+    const tokens = await this.resolveJoinTokens(meetings);
+    // Attach recurrence from series anchors for child rows in the list.
+    const seriesIds = [
+      ...new Set(
+        meetings
+          .filter((m) => m.seriesId && !m.recurrenceRule)
+          .map((m) => m.seriesId as string),
+      ),
+    ];
+    const ruleBySeries = new Map<string, MeetingRecurrenceRule>();
+    if (seriesIds.length) {
+      const anchors = await this.meetingRepo.find({
+        where: { id: In(seriesIds) },
+        select: ['id', 'recurrenceRule'],
+      });
+      for (const a of anchors) {
+        if (a.recurrenceRule) ruleBySeries.set(a.id, a.recurrenceRule);
+      }
+    }
+    return meetings.map((m) => {
+      if (!m.recurrenceRule && m.seriesId && ruleBySeries.has(m.seriesId)) {
+        m.recurrenceRule = ruleBySeries.get(m.seriesId)!;
+      }
+      return this.serializeMeeting(m, null, tokens.get(m.id) ?? null);
+    });
   }
 
   async getById(
@@ -465,7 +761,15 @@ export class MeetingService {
         message: 'You are not a participant of this meeting',
       });
     }
-    return this.serializeMeeting(meeting);
+    if (meeting.seriesId && !meeting.recurrenceRule) {
+      const anchor = await this.meetingRepo.findOne({
+        where: { id: meeting.seriesId },
+        select: ['id', 'recurrenceRule', 'joinToken'],
+      });
+      if (anchor?.recurrenceRule) meeting.recurrenceRule = anchor.recurrenceRule;
+    }
+    const token = await this.getSeriesJoinToken(meeting);
+    return this.serializeMeeting(meeting, null, token);
   }
 
   async update(
@@ -484,6 +788,22 @@ export class MeetingService {
       });
     }
 
+    const isSeries = Boolean(meeting.seriesId);
+    const scope: MeetingUpdateScope =
+      input.scope ?? (isSeries ? 'series' : 'this');
+
+    if (scope === 'series' && isSeries) {
+      return this.updateSeries(meeting, userId, orgId, input);
+    }
+
+    return this.updateSingleOccurrence(meeting, orgId, input);
+  }
+
+  private async updateSingleOccurrence(
+    meeting: Meeting,
+    orgId: string,
+    input: UpdateMeetingInput,
+  ): Promise<Record<string, unknown>> {
     let newPasscode: string | null = null;
     const startsAtChanged =
       input.startsAt !== undefined &&
@@ -535,7 +855,7 @@ export class MeetingService {
     await this.meetingRepo.save(meeting);
     const ctx = await this.resolveEventContext(meeting, newPasscode);
     const invited = await this.participantRepo.find({
-      where: { meetingId, joinSource: 'invited' },
+      where: { meetingId: meeting.id, joinSource: 'invited' },
     });
     for (const p of invited) {
       if (p.email) {
@@ -545,8 +865,118 @@ export class MeetingService {
       }
     }
 
-    const full = await this.getMeetingOrThrow(meetingId, orgId);
-    return this.serializeMeeting(full, newPasscode);
+    const full = await this.getMeetingOrThrow(meeting.id, orgId);
+    const token = await this.getSeriesJoinToken(full);
+    return this.serializeMeeting(full, newPasscode, token);
+  }
+
+  private async updateSeries(
+    meeting: Meeting,
+    userId: string,
+    orgId: string,
+    input: UpdateMeetingInput,
+  ): Promise<Record<string, unknown>> {
+    const seriesId = meeting.seriesId!;
+    const anchor =
+      meeting.id === seriesId
+        ? meeting
+        : await this.getMeetingOrThrow(seriesId, orgId);
+    this.assertHost(anchor, userId);
+
+    let newPasscode: string | null = null;
+    const now = new Date();
+
+    if (input.title !== undefined) anchor.title = input.title.trim();
+    if (input.description !== undefined) {
+      anchor.description = input.description?.trim() ?? null;
+    }
+    if (input.timezone !== undefined) anchor.timezone = input.timezone;
+    if (input.reminderEmail15MinBefore !== undefined) {
+      anchor.reminderEmailEnabled = input.reminderEmail15MinBefore;
+    }
+    if (input.settings !== undefined) {
+      anchor.settings = { ...anchor.settings, ...input.settings };
+    }
+    if (input.passcodeEnabled !== undefined) {
+      if (input.passcodeEnabled && !anchor.passcodeEnabled) {
+        newPasscode = generatePasscode();
+        anchor.passcodeEnabled = true;
+        anchor.passcodeHash = hashPasscode(newPasscode);
+      } else if (!input.passcodeEnabled) {
+        anchor.passcodeEnabled = false;
+        anchor.passcodeHash = null;
+        newPasscode = null;
+      }
+    }
+
+    // Rescheduling the series anchor shifts only the first occurrence time
+    // when scope=series and startsAt is provided on the anchor request.
+    if (input.startsAt !== undefined && meeting.id === seriesId) {
+      const newStart = new Date(input.startsAt);
+      const oldDuration = anchor.endsAt.getTime() - anchor.startsAt.getTime();
+      anchor.startsAt = newStart;
+      anchor.endsAt = input.endsAt
+        ? new Date(input.endsAt)
+        : new Date(newStart.getTime() + Math.max(oldDuration, 60_000));
+      anchor.reminderEmailSentAt = null;
+    } else if (input.endsAt !== undefined && meeting.id === seriesId) {
+      anchor.endsAt = new Date(input.endsAt);
+    }
+
+    await this.meetingRepo.save(anchor);
+
+    const future = await this.meetingRepo.find({
+      where: {
+        seriesId,
+        status: In(['scheduled', 'live']),
+      },
+    });
+
+    for (const child of future) {
+      if (child.id === anchor.id) continue;
+      if (child.startsAt < now && child.status !== 'scheduled') continue;
+      if (input.title !== undefined) child.title = anchor.title;
+      if (input.description !== undefined) {
+        child.description = anchor.description;
+      }
+      if (input.timezone !== undefined) child.timezone = anchor.timezone;
+      if (input.reminderEmail15MinBefore !== undefined) {
+        child.reminderEmailEnabled = anchor.reminderEmailEnabled;
+      }
+      if (input.settings !== undefined) {
+        child.settings = { ...anchor.settings };
+      }
+      if (input.passcodeEnabled !== undefined) {
+        child.passcodeEnabled = anchor.passcodeEnabled;
+        child.passcodeHash = anchor.passcodeHash;
+      }
+      await this.meetingRepo.save(child);
+    }
+
+    const ctx = await this.resolveEventContext(anchor, newPasscode);
+    const invited = await this.participantRepo.find({
+      where: { meetingId: anchor.id, joinSource: 'invited' },
+    });
+    const icsRrule = anchor.recurrenceRule
+      ? buildIcalRrule(anchor.recurrenceRule)
+      : null;
+    for (const p of invited) {
+      if (p.email) {
+        this.emitMeetingEvent('meeting.updated', anchor, p, ctx, {
+          action: 'updated',
+          recurrenceRule: anchor.recurrenceRule,
+          seriesId: anchor.id,
+          icsRrule,
+        });
+      }
+    }
+
+    const full = await this.getMeetingOrThrow(meeting.id, orgId);
+    if (!full.recurrenceRule && full.seriesId) {
+      full.recurrenceRule = anchor.recurrenceRule;
+    }
+    const token = await this.getSeriesJoinToken(full);
+    return this.serializeMeeting(full, newPasscode, token);
   }
 
   async updateLinks(
@@ -587,16 +1017,61 @@ export class MeetingService {
 
     await this.meetingRepo.save(meeting);
     const full = await this.getMeetingOrThrow(meetingId, orgId);
-    return this.serializeMeeting(full);
+    const token = await this.getSeriesJoinToken(full);
+    return this.serializeMeeting(full, null, token);
   }
 
   async cancel(
     meetingId: string,
     userId: string,
     orgId: string,
+    scope?: MeetingUpdateScope,
   ): Promise<{ success: boolean }> {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
     this.assertHost(meeting, userId);
+
+    const isSeries = Boolean(meeting.seriesId);
+    const resolvedScope: MeetingUpdateScope =
+      scope ?? (isSeries ? 'this' : 'this');
+
+    if (resolvedScope === 'series' && isSeries) {
+      const seriesId = meeting.seriesId!;
+      const rows = await this.meetingRepo.find({
+        where: {
+          seriesId,
+          status: Not(In(['cancelled', 'ended'])),
+        },
+      });
+      const ctx = await this.resolveEventContext(
+        rows.find((r) => r.id === seriesId) ?? meeting,
+        null,
+      );
+      const invited = await this.participantRepo.find({
+        where: {
+          meetingId: seriesId,
+          joinSource: 'invited',
+        },
+      });
+
+      for (const row of rows) {
+        row.status = 'cancelled';
+        row.cancelledAt = new Date();
+        await this.meetingRepo.save(row);
+        await deleteLivekitRoom(this.livekit, row.livekitRoom);
+      }
+
+      const anchor = rows.find((r) => r.id === seriesId) ?? meeting;
+      for (const p of invited) {
+        if (p.email) {
+          this.emitMeetingEvent('meeting.cancelled', anchor, p, ctx, {
+            action: 'cancelled',
+            seriesId,
+            recurrenceRule: anchor.recurrenceRule,
+          });
+        }
+      }
+      return { success: true };
+    }
 
     meeting.status = 'cancelled';
     meeting.cancelledAt = new Date();
@@ -631,9 +1106,55 @@ export class MeetingService {
         message: 'Cannot add participants to this meeting',
       });
     }
-    await this.addParticipantsInternal(meetingId, userId, orgId, payload, null);
+
+    const seriesId = meeting.seriesId;
+    const targetIds =
+      seriesId != null
+        ? (
+            await this.meetingRepo.find({
+              where: {
+                seriesId,
+                status: In(['scheduled', 'live']),
+              },
+              select: ['id'],
+            })
+          ).map((m) => m.id)
+        : [meetingId];
+
+    const inviteMeetingId = seriesId ?? meetingId;
+    const icsRrule = seriesId
+      ? await this.loadSeriesIcalRrule(seriesId)
+      : meeting.recurrenceRule
+        ? buildIcalRrule(meeting.recurrenceRule)
+        : null;
+
+    for (const id of targetIds) {
+      await this.addParticipantsInternal(
+        id,
+        userId,
+        orgId,
+        payload,
+        null,
+        {
+          skipInviteEmail: id !== inviteMeetingId,
+          icsRrule: id === inviteMeetingId ? icsRrule : null,
+        },
+      );
+    }
+
     const full = await this.getMeetingOrThrow(meetingId, orgId);
-    return this.serializeMeeting(full);
+    const token = await this.getSeriesJoinToken(full);
+    return this.serializeMeeting(full, null, token);
+  }
+
+  private async loadSeriesIcalRrule(seriesId: string): Promise<string | null> {
+    const anchor = await this.meetingRepo.findOne({
+      where: { id: seriesId },
+      select: ['id', 'recurrenceRule'],
+    });
+    return anchor?.recurrenceRule
+      ? buildIcalRrule(anchor.recurrenceRule)
+      : null;
   }
 
   private async addParticipantsInternal(
@@ -642,10 +1163,21 @@ export class MeetingService {
     orgId: string,
     payload: { userIds?: string[]; emails?: string[] },
     passcodeForInvite: string | null,
+    opts?: { skipInviteEmail?: boolean; icsRrule?: string | null },
   ): Promise<void> {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
     const ctx = await this.resolveEventContext(meeting, passcodeForInvite);
     const now = new Date();
+    const skipInviteEmail = opts?.skipInviteEmail ?? false;
+    const icsRrule = opts?.icsRrule ?? null;
+    let seriesRule = meeting.recurrenceRule;
+    if (!seriesRule && meeting.seriesId) {
+      const anchor = await this.meetingRepo.findOne({
+        where: { id: meeting.seriesId },
+        select: ['id', 'recurrenceRule'],
+      });
+      seriesRule = anchor?.recurrenceRule ?? null;
+    }
 
     for (const uid of payload.userIds ?? []) {
       if (uid === meeting.hostUserId) continue;
@@ -675,7 +1207,13 @@ export class MeetingService {
           invitedAt: now,
         }),
       );
-      this.emitMeetingEvent('meeting.invited', meeting, row, ctx);
+      if (!skipInviteEmail) {
+        this.emitMeetingEvent('meeting.invited', meeting, row, ctx, {
+          recurrenceRule: seriesRule,
+          seriesId: meeting.seriesId,
+          icsRrule,
+        });
+      }
     }
 
     for (const raw of payload.emails ?? []) {
@@ -699,7 +1237,13 @@ export class MeetingService {
           invitedAt: now,
         }),
       );
-      this.emitMeetingEvent('meeting.invited', meeting, row, ctx);
+      if (!skipInviteEmail) {
+        this.emitMeetingEvent('meeting.invited', meeting, row, ctx, {
+          recurrenceRule: seriesRule,
+          seriesId: meeting.seriesId,
+          icsRrule,
+        });
+      }
     }
   }
 
@@ -727,6 +1271,28 @@ export class MeetingService {
       });
     }
     await this.participantRepo.remove(p);
+
+    // Keep series invite lists aligned for future occurrences.
+    if (meeting.seriesId && (p.userId || p.email)) {
+      const siblings = await this.meetingRepo.find({
+        where: {
+          seriesId: meeting.seriesId,
+          status: In(['scheduled', 'live']),
+          id: Not(meetingId),
+        },
+        select: ['id'],
+      });
+      for (const sib of siblings) {
+        const where = p.userId
+          ? { meetingId: sib.id, userId: p.userId }
+          : { meetingId: sib.id, email: p.email! };
+        const row = await this.participantRepo.findOne({ where });
+        if (row && row.role !== 'host') {
+          await this.participantRepo.remove(row);
+        }
+      }
+    }
+
     return { success: true };
   }
 
@@ -738,9 +1304,26 @@ export class MeetingService {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
     this.assertHost(meeting, userId);
     const plain = generatePasscode();
+    const hash = hashPasscode(plain);
     meeting.passcodeEnabled = true;
-    meeting.passcodeHash = hashPasscode(plain);
+    meeting.passcodeHash = hash;
     await this.meetingRepo.save(meeting);
+
+    if (meeting.seriesId) {
+      const siblings = await this.meetingRepo.find({
+        where: {
+          seriesId: meeting.seriesId,
+          status: In(['scheduled', 'live']),
+          id: Not(meeting.id),
+        },
+      });
+      for (const sib of siblings) {
+        sib.passcodeEnabled = true;
+        sib.passcodeHash = hash;
+        await this.meetingRepo.save(sib);
+      }
+    }
+
     return { passcode: plain };
   }
 
@@ -953,25 +1536,24 @@ export class MeetingService {
   }
 
   async getPublicPreview(joinToken: string): Promise<Record<string, unknown>> {
-    const meeting = await this.meetingRepo.findOne({ where: { joinToken } });
-    if (!meeting || meeting.status === 'cancelled') {
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Meeting not found',
-      });
-    }
+    const { anchor, occurrence } =
+      await this.resolveOccurrenceForJoinToken(joinToken);
     const host = await this.resolveUserDisplay(
-      meeting.hostUserId,
-      meeting.organizationId,
+      occurrence.hostUserId,
+      occurrence.organizationId,
     );
     return {
-      title: meeting.title,
+      title: occurrence.title,
       hostName: host.displayName,
-      startsAt: meeting.startsAt.toISOString(),
-      endsAt: meeting.endsAt.toISOString(),
-      timezone: meeting.timezone,
-      status: meeting.status,
-      passcodeEnabled: meeting.passcodeEnabled,
+      startsAt: occurrence.startsAt.toISOString(),
+      endsAt: occurrence.endsAt.toISOString(),
+      timezone: occurrence.timezone,
+      status: occurrence.status,
+      passcodeEnabled: occurrence.passcodeEnabled,
+      isRecurring: Boolean(anchor.recurrenceRule || anchor.seriesId),
+      seriesId: anchor.seriesId,
+      meetingId: occurrence.id,
+      recurrence: anchor.recurrenceRule,
     };
   }
 
@@ -979,13 +1561,10 @@ export class MeetingService {
     joinToken: string,
     body: { displayName: string; email?: string; passcode?: string },
   ): Promise<Record<string, unknown>> {
-    const meeting = await this.meetingRepo.findOne({ where: { joinToken } });
-    if (!meeting) {
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Meeting not found',
-      });
-    }
+    const { occurrence: meeting } = await this.resolveOccurrenceForJoinToken(
+      joinToken,
+      { requireJoinable: true },
+    );
     this.assertJoinWindow(meeting);
 
     if (meeting.passcodeEnabled) {

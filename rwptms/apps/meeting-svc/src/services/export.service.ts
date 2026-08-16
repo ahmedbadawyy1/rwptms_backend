@@ -9,6 +9,7 @@ import type { ExportDelivery, ExportFormat } from '../constants/meeting.enums';
 import { ChatService } from './chat.service';
 import { MeetingSessionService } from './meeting-session.service';
 import { MeetingPdfExportService } from './meeting-pdf-export.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 @Injectable()
 export class ExportService {
@@ -387,10 +388,10 @@ export class ExportService {
   }
 
   async guestDownloadLiveDoc(joinToken: string): Promise<Record<string, unknown>> {
-    const meeting = await this.meetingRepo.findOne({ where: { joinToken } });
-    if (!meeting) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Meeting not found' });
-    }
+    const meeting = await resolveMeetingFromJoinToken(
+      this.meetingRepo,
+      joinToken,
+    );
     const raw = await this.fetchLiveDocMarkdown(
       meeting.id,
       meeting.organizationId,

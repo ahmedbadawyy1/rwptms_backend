@@ -3,6 +3,7 @@
 Base URL: `/v1`. Authenticated routes require `Authorization: Bearer <access_token>`.
 
 Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)  
+Recurring meetings FE handoff: [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md)  
 Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)
 
 Swagger tags: **Meetings**, **Meetings — Public**, **Meetings — Collaboration**
@@ -15,9 +16,10 @@ Scheduled video meetings with:
 
 - Org member invites + external guest emails
 - Open join link (`/meet/join/:joinToken`) with optional passcode
+- **Optional recurrence** (daily / weekly / monthly) with a **fixed join link** for the whole series
 - LiveKit audio/video (same stack as Communication voice)
-- Email invitations with `.ics` calendar attachment
-- Optional 15-minute reminder email (`reminderEmail15MinBefore`)
+- Email invitations with `.ics` calendar attachment (includes `RRULE` when recurring)
+- Optional 15-minute reminder email before **each** occurrence (`reminderEmail15MinBefore`)
 
 ---
 
@@ -25,14 +27,14 @@ Scheduled video meetings with:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/v1/meetings` | Create meeting |
+| POST | `/v1/meetings` | Create meeting (optional `recurrence`) |
 | GET | `/v1/meetings?filter=upcoming\|past` | List meetings for current user |
 | GET | `/v1/meetings/:id` | Meeting detail + participants |
-| PATCH | `/v1/meetings/:id` | Update meeting |
-| DELETE | `/v1/meetings/:id` | Cancel meeting |
+| PATCH | `/v1/meetings/:id` | Update meeting (`scope=this\|series`) |
+| DELETE | `/v1/meetings/:id?scope=this\|series` | Cancel occurrence or whole series |
 | POST | `/v1/meetings/:id/participants` | Add internal `userIds` and/or external `emails` |
 | DELETE | `/v1/meetings/:id/participants/:participantId` | Remove invitee |
-| POST | `/v1/meetings/:id/regenerate-passcode` | New passcode (host) |
+| POST | `/v1/meetings/:id/regenerate-passcode` | New passcode (host; applies across series) |
 | POST | `/v1/meetings/:id/join` | Join as logged-in user → LiveKit token |
 | POST | `/v1/meetings/:id/leave` | Leave meeting |
 | POST | `/v1/meetings/:id/end` | End meeting (host) |
@@ -49,9 +51,27 @@ Scheduled video meetings with:
   "passcodeEnabled": true,
   "reminderEmail15MinBefore": true,
   "participantUserIds": ["uuid"],
-  "externalEmails": ["guest@example.com"]
+  "externalEmails": ["guest@example.com"],
+  "recurrence": {
+    "frequency": "weekly",
+    "interval": 1,
+    "byWeekday": ["MO", "WE", "FR"],
+    "until": "2026-12-31"
+  }
 }
 ```
+
+Omit `recurrence` for a one-off meeting.
+
+**Recurrence fields**
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `frequency` | yes | `daily` \| `weekly` \| `monthly` |
+| `interval` | no | Default `1` (every N periods) |
+| `byWeekday` | no | Weekly only: `MO`…`SU` |
+| `until` | until **or** count | `YYYY-MM-DD` (max 90 days from first start) |
+| `count` | until **or** count | `2`–`52` |
 
 ### Create response (excerpt)
 
@@ -64,11 +84,28 @@ Scheduled video meetings with:
   "passcodeEnabled": true,
   "reminderEmail15MinBefore": true,
   "status": "scheduled",
-  "livekitRoom": "rwptms-meeting-..."
+  "livekitRoom": "rwptms-meeting-...",
+  "isRecurring": true,
+  "seriesId": "uuid",
+  "occurrenceIndex": 0,
+  "recurrence": {
+    "frequency": "weekly",
+    "interval": 1,
+    "byWeekday": ["MO", "WE", "FR"],
+    "until": "2026-12-31"
+  }
 }
 ```
 
 `passcode` is returned once at create/regenerate/toggle-on only.
+
+**Fixed join link:** `joinUrl` / `joinToken` belong to the series. Guests always use the same URL; the backend resolves the live or next upcoming occurrence.
+
+### Update / cancel scope
+
+- `PATCH /v1/meetings/:id` with `"scope": "series"` (default for recurring) or `"scope": "this"`
+- `DELETE /v1/meetings/:id?scope=this` — cancel one occurrence (default)
+- `DELETE /v1/meetings/:id?scope=series` — cancel the whole series
 
 ---
 
@@ -76,8 +113,8 @@ Scheduled video meetings with:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/v1/public/meetings/:joinToken` | Preview (no passcode value) |
-| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token |
+| GET | `/v1/public/meetings/:joinToken` | Preview (no passcode value); resolves series → next/live occurrence |
+| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token for the resolved occurrence |
 
 ### Guest join body
 
@@ -97,10 +134,10 @@ Scheduled video meetings with:
 
 | Event | When |
 |-------|------|
-| `meeting.invited` | Participant added |
+| `meeting.invited` | Participant added (ICS may include `RRULE`) |
 | `meeting.updated` | Meeting updated |
 | `meeting.cancelled` | Meeting cancelled |
-| `meeting.reminder_due` | ~15 min before start (if opted in) |
+| `meeting.reminder_due` | ~15 min before **each** occurrence start (if opted in) |
 
 ---
 
@@ -109,6 +146,7 @@ Scheduled video meetings with:
 - Microservice: `meeting-svc`
 - Database: `rwptms_meeting` (port `5445` local)
 - Env: `MEETING_DB_URL`, `LIVEKIT_*`, `PUBLIC_APP_URL`
+- Cron: daily spawn keeps an ~8-week window of upcoming occurrences materialized
 
 ```bash
 docker compose up -d postgres-meeting nats livekit

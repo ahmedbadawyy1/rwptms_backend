@@ -8,6 +8,7 @@ import {
   MeetingSessionService,
   type WhiteboardWriteRequest,
 } from './meeting-session.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 export type WhiteboardRole = 'host' | 'editor' | 'viewer';
 
@@ -53,7 +54,7 @@ export class WhiteboardPermissionService {
 
     let meeting: Meeting | null = null;
     if (joinToken) {
-      meeting = await this.meetingRepo.findOne({ where: { joinToken } });
+      meeting = await resolveMeetingFromJoinToken(this.meetingRepo, joinToken);
     } else if (meetingId) {
       meeting = await this.meetingRepo.findOne({
         where: {

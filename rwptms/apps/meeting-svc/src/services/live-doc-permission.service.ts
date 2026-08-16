@@ -8,6 +8,7 @@ import {
   MeetingSessionService,
   type LiveDocWriteRequest,
 } from './meeting-session.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 export type LiveDocRole = 'host' | 'editor' | 'viewer';
 
@@ -48,9 +49,7 @@ export class LiveDocPermissionService {
         : undefined;
 
     if (joinToken) {
-      meeting = await this.meetingRepo.findOne({
-        where: { joinToken },
-      });
+      meeting = await resolveMeetingFromJoinToken(this.meetingRepo, joinToken);
     } else if (meetingId) {
       meeting = await this.meetingRepo.findOne({
         where: {

@@ -10,13 +10,19 @@ import {
   IsString,
   IsUrl,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { MEETING_LIST_FILTERS } from './meeting.enums';
+import {
+  MEETING_LIST_FILTERS,
+  MEETING_RECURRENCE_FREQUENCIES,
+  MEETING_RECURRENCE_WEEKDAYS,
+  MEETING_UPDATE_SCOPES,
+} from './meeting.enums';
 
 export class MeetingSettingsDto {
   @ApiPropertyOptional({
@@ -33,6 +39,56 @@ export class MeetingSettingsDto {
   })
   @IsOptional()
   maxParticipants?: number;
+}
+
+export class MeetingRecurrenceDto {
+  @ApiProperty({
+    enum: MEETING_RECURRENCE_FREQUENCIES,
+    example: 'weekly',
+    description: 'How often the meeting repeats.',
+  })
+  @IsIn([...MEETING_RECURRENCE_FREQUENCIES])
+  frequency!: (typeof MEETING_RECURRENCE_FREQUENCIES)[number];
+
+  @ApiPropertyOptional({
+    example: 1,
+    default: 1,
+    description: 'Repeat every N periods (e.g. every 2 weeks).',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  interval?: number;
+
+  @ApiPropertyOptional({
+    enum: MEETING_RECURRENCE_WEEKDAYS,
+    isArray: true,
+    example: ['MO', 'WE', 'FR'],
+    description: 'For weekly frequency only — days of the week (UTC weekday).',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsIn([...MEETING_RECURRENCE_WEEKDAYS], { each: true })
+  byWeekday?: (typeof MEETING_RECURRENCE_WEEKDAYS)[number][];
+
+  @ApiPropertyOptional({
+    example: '2026-12-31',
+    description: 'Last occurrence date (YYYY-MM-DD). Required if `count` is omitted.',
+  })
+  @IsOptional()
+  @IsString()
+  until?: string;
+
+  @ApiPropertyOptional({
+    example: 12,
+    description: 'Max number of occurrences (2–52). Required if `until` is omitted.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(52)
+  count?: number;
 }
 
 export class CreateMeetingDto {
@@ -93,11 +149,22 @@ export class CreateMeetingDto {
     example: true,
     default: false,
     description:
-      'When true, all invited participants receive an email reminder ~15 minutes before `startsAt`.',
+      'When true, all invited participants receive an email reminder ~15 minutes before each occurrence `startsAt`.',
   })
   @IsOptional()
   @IsBoolean()
   reminderEmail15MinBefore?: boolean;
+
+  @ApiPropertyOptional({
+    type: MeetingRecurrenceDto,
+    description:
+      'Optional recurrence. Creates a series with one fixed join link for every occurrence. ' +
+      'Requires `until` and/or `count`.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MeetingRecurrenceDto)
+  recurrence?: MeetingRecurrenceDto;
 
   @ApiPropertyOptional({
     type: [String],
@@ -179,6 +246,17 @@ export class UpdateMeetingDto {
   @ValidateNested()
   @Type(() => MeetingSettingsDto)
   settings?: MeetingSettingsDto;
+
+  @ApiPropertyOptional({
+    enum: MEETING_UPDATE_SCOPES,
+    example: 'series',
+    description:
+      'For recurring meetings: `series` updates the series (default) or `this` updates only this occurrence. ' +
+      'Ignored for one-off meetings.',
+  })
+  @IsOptional()
+  @IsIn([...MEETING_UPDATE_SCOPES])
+  scope?: (typeof MEETING_UPDATE_SCOPES)[number];
 }
 
 export class MeetingLinksPatchDto {
@@ -217,6 +295,18 @@ export class ListMeetingsQueryDto {
   @IsOptional()
   @IsIn([...MEETING_LIST_FILTERS])
   filter?: 'upcoming' | 'past';
+}
+
+export class CancelMeetingQueryDto {
+  @ApiPropertyOptional({
+    enum: MEETING_UPDATE_SCOPES,
+    example: 'this',
+    description:
+      'For recurring meetings: `this` cancels only this occurrence (default), `series` cancels the whole series.',
+  })
+  @IsOptional()
+  @IsIn([...MEETING_UPDATE_SCOPES])
+  scope?: (typeof MEETING_UPDATE_SCOPES)[number];
 }
 
 export class AddMeetingParticipantsDto {

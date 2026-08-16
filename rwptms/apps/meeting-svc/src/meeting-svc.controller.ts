@@ -124,8 +124,16 @@ export class MeetingSvcController {
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.CANCEL)
-  cancel(@Payload() p: { userId: string; orgId: string; meetingId: string }) {
-    return this.meetingService.cancel(p.meetingId, p.userId, p.orgId);
+  cancel(
+    @Payload()
+    p: {
+      userId: string;
+      orgId: string;
+      meetingId: string;
+      scope?: 'this' | 'series';
+    },
+  ) {
+    return this.meetingService.cancel(p.meetingId, p.userId, p.orgId, p.scope);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.ADD_PARTICIPANTS)

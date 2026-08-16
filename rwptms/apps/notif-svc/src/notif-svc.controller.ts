@@ -2165,6 +2165,8 @@ export class NotifSvcController {
       participantType: string;
       isLiveNow?: boolean;
       action?: string;
+      seriesId?: string | null;
+      icsRrule?: string | null;
     },
     kind: 'invited' | 'updated' | 'cancelled' | 'reminder',
   ): Promise<void> {
@@ -2257,9 +2259,10 @@ export class NotifSvcController {
       kind === 'cancelled'
         ? undefined
         : {
-            uid: `meeting-${payload.meetingId}@rwptms`,
+            uid: `meeting-${payload.seriesId || payload.meetingId}@rwptms`,
             startsAt: new Date(payload.startsAt),
             endsAt: new Date(payload.endsAt),
+            rrule: payload.icsRrule ?? null,
           },
     );
   }

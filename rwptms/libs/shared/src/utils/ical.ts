@@ -3,11 +3,14 @@ export interface IcalEventInput {
   title: string;
   description?: string;
   location?: string;
+  url?: string;
   startsAt: Date;
   endsAt: Date;
   organizerEmail?: string;
   organizerName?: string;
   method?: 'REQUEST' | 'CANCEL';
+  /** iCal RRULE body without the `RRULE:` prefix, e.g. `FREQ=WEEKLY;INTERVAL=1;BYDAY=MO`. */
+  rrule?: string;
 }
 
 function formatIcalDate(d: Date): string {
@@ -42,6 +45,12 @@ export function generateIcsEvent(input: IcalEventInput): string {
   }
   if (input.location) {
     lines.push(`LOCATION:${escapeIcalText(input.location)}`);
+  }
+  if (input.url) {
+    lines.push(`URL:${escapeIcalText(input.url)}`);
+  }
+  if (input.rrule) {
+    lines.push(`RRULE:${input.rrule}`);
   }
   if (input.organizerEmail) {
     const cn = input.organizerName

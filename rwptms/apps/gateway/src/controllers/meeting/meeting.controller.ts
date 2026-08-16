@@ -36,6 +36,7 @@ import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 import {
   AddMeetingParticipantsDto,
+  CancelMeetingQueryDto,
   CreateMeetingDto,
   JoinMeetingDto,
   ListMeetingsQueryDto,
@@ -82,9 +83,10 @@ export class MeetingController {
     summary: 'Create a scheduled meeting',
     description:
       'Creates a meeting with a shareable join link and optional passcode. ' +
+      'Optional `recurrence` creates a series with one fixed join link for every occurrence. ' +
       'Returns `passcode` once when `passcodeEnabled` is true. ' +
       'Invite org members and external guests immediately or later via POST …/participants. ' +
-      'Invitation emails include a `.ics` calendar attachment.',
+      'Invitation emails include a `.ics` calendar attachment (with RRULE when recurring).',
   })
   @ApiCreatedResponse({
     type: MeetingResponseDto,
@@ -162,6 +164,7 @@ export class MeetingController {
     description:
       'Host only. Rescheduling resets the 15-minute reminder sent flag. ' +
       'Toggling `passcodeEnabled` on returns a new `passcode` once. ' +
+      'For recurring meetings, pass `scope: "series"` (default) or `scope: "this"`. ' +
       'Invitees receive update emails when schedule or details change.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -213,13 +216,15 @@ export class MeetingController {
   @ApiOperation({
     summary: 'Cancel a meeting',
     description:
-      'Host only. Sets status to `cancelled`, ends the LiveKit room, and emails all invitees.',
+      'Host only. Sets status to `cancelled`, ends the LiveKit room, and emails all invitees. ' +
+      'For recurring meetings, use `?scope=this` (default) or `?scope=series`.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: MeetingSuccessResponseDto })
   async cancel(
     @CurrentUser() user: IAuthUser,
     @Param('id', ParseUUIDPipe) meetingId: string,
+    @Query() query: CancelMeetingQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -227,6 +232,7 @@ export class MeetingController {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,
+        scope: query.scope,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

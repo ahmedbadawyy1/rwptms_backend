@@ -18,6 +18,23 @@ export interface MeetingSettings {
   maxParticipants?: number;
 }
 
+export type {
+  MeetingRecurrenceRule,
+  RecurrenceFrequency,
+  RecurrenceWeekday,
+} from '../utils/meeting-recurrence';
+
+export {
+  RECURRENCE_FREQUENCIES,
+  RECURRENCE_WEEKDAYS,
+  RECURRENCE_SPAWN_WINDOW_MS,
+  MAX_RECURRENCE_COUNT,
+  MAX_RECURRENCE_HORIZON_DAYS,
+} from '../utils/meeting-recurrence';
+
+export const MEETING_UPDATE_SCOPES = ['this', 'series'] as const;
+export type MeetingUpdateScope = (typeof MEETING_UPDATE_SCOPES)[number];
+
 export const DEFAULT_MAX_PARTICIPANTS = 50;
 export const JOIN_WINDOW_MINUTES_BEFORE = 15;
 export const MEETING_SESSION_GRACE_MINUTES = 10;
