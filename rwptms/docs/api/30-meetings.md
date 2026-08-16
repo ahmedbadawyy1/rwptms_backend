@@ -4,6 +4,7 @@ Base URL: `/v1`. Authenticated routes require `Authorization: Bearer <access_tok
 
 Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)  
 Recurring meetings FE handoff: [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md)  
+Multi-device / Switch device FE handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md)  
 Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)
 
 Swagger tags: **Meetings**, **Meetings — Public**, **Meetings — Collaboration**
@@ -35,8 +36,11 @@ Scheduled video meetings with:
 | POST | `/v1/meetings/:id/participants` | Add internal `userIds` and/or external `emails` |
 | DELETE | `/v1/meetings/:id/participants/:participantId` | Remove invitee |
 | POST | `/v1/meetings/:id/regenerate-passcode` | New passcode (host; applies across series) |
-| POST | `/v1/meetings/:id/join` | Join as logged-in user → LiveKit token |
-| POST | `/v1/meetings/:id/leave` | Leave meeting |
+| POST | `/v1/meetings/:id/join` | Join (`mode=auto\|switch\|additional`) → LiveKit token |
+| GET | `/v1/meetings/:id/sessions/me` | My device sessions (already-in-meeting detection) |
+| POST | `/v1/meetings/:id/sessions/:sessionId/ping` | Device heartbeat (~30s) |
+| POST | `/v1/meetings/:id/sessions/:sessionId/leave` | Leave this device only |
+| POST | `/v1/meetings/:id/leave` | Leave on all devices |
 | POST | `/v1/meetings/:id/end` | End meeting (host) |
 
 ### Create body
@@ -100,6 +104,33 @@ Omit `recurrence` for a one-off meeting.
 `passcode` is returned once at create/regenerate/toggle-on only.
 
 **Fixed join link:** `joinUrl` / `joinToken` belong to the series. Guests always use the same URL; the backend resolves the live or next upcoming occurrence.
+
+### Multi-device join (authenticated)
+
+Call `GET /v1/meetings/:id/sessions/me` from the lobby. If `alreadyInMeeting`, show Switch / Join as another device.
+
+```json
+POST /v1/meetings/:id/join
+{
+  "mode": "switch",
+  "device": { "label": "iPhone", "platform": "ios" },
+  "passcode": "482913"
+}
+```
+
+| `mode` | Behavior |
+|--------|----------|
+| `auto` (default) | Join if free; **409 `ALREADY_IN_MEETING`** if another device is connected |
+| `switch` | Move call to this device; displace others; LiveKit identity `u:{userId}` |
+| `additional` | Second device; identity `u:{userId}:s:{sessionId}`; `mediaDefaults` all off |
+
+Response includes `sessionId`, `joinMode`, `mediaDefaults`, `devices`, `displacedSessionIds`.
+
+Ping while connected: `POST /v1/meetings/:id/sessions/:sessionId/ping` every ~30s.  
+Leave one device: `POST /v1/meetings/:id/sessions/:sessionId/leave`.  
+Leave all: `POST /v1/meetings/:id/leave`.
+
+Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md).
 
 ### Update / cancel scope
 

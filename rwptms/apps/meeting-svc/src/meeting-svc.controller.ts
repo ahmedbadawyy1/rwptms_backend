@@ -190,13 +190,76 @@ export class MeetingSvcController {
       orgId: string;
       meetingId: string;
       passcode?: string;
+      mode?: 'auto' | 'switch' | 'additional';
+      device?: { label?: string; platform?: string };
     },
   ) {
     return this.meetingService.joinAuthenticated(
       p.meetingId,
       p.userId,
       p.orgId,
-      p.passcode,
+      {
+        passcode: p.passcode,
+        mode: p.mode,
+        device: p.device as
+          | { label?: string; platform?: 'web' | 'ios' | 'android' | 'desktop' | 'unknown' }
+          | undefined,
+      },
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SESSIONS_ME)
+  sessionsMe(
+    @Payload() p: { userId: string; orgId: string; meetingId: string },
+  ) {
+    return this.meetingService.getMyDeviceSessions(
+      p.meetingId,
+      p.userId,
+      p.orgId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SESSION_LEAVE)
+  sessionLeave(
+    @Payload()
+    p: {
+      userId: string;
+      orgId: string;
+      meetingId: string;
+      sessionId: string;
+    },
+  ) {
+    return this.meetingService.leaveDeviceSession(
+      p.meetingId,
+      p.userId,
+      p.orgId,
+      p.sessionId,
+    );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SESSION_PING)
+  sessionPing(
+    @Payload()
+    p: {
+      userId: string;
+      orgId: string;
+      meetingId: string;
+      sessionId: string;
+      micEnabled?: boolean;
+      cameraEnabled?: boolean;
+      speakerEnabled?: boolean;
+    },
+  ) {
+    return this.meetingService.pingDeviceSession(
+      p.meetingId,
+      p.userId,
+      p.orgId,
+      p.sessionId,
+      {
+        micEnabled: p.micEnabled,
+        cameraEnabled: p.cameraEnabled,
+        speakerEnabled: p.speakerEnabled,
+      },
     );
   }
 

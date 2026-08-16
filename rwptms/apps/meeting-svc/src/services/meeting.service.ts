@@ -15,6 +15,8 @@ import {
   generatePasscode,
   hashPasscode,
   pickLivekitConfigFromEnv,
+  removeLivekitParticipant,
+  sendLivekitRoomData,
   verifyPasscode,
   type LivekitConfig,
 } from '@rwptms/shared';
@@ -37,8 +39,29 @@ import {
 } from '../utils/meeting-recurrence';
 import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 import { MeetingSessionService } from './meeting-session.service';
+import {
+  MAX_DEVICE_SESSIONS_PER_USER,
+  additionalLivekitIdentity,
+  primaryLivekitIdentity,
+  userIdFromLivekitIdentity,
+  type MeetingDevicePlatform,
+  type MeetingDeviceSession,
+} from './meeting-session.service';
 import { AttachmentService } from './attachment.service';
 import { MeetingRecordingService } from './meeting-recording.service';
+
+export type MeetingJoinMode = 'auto' | 'switch' | 'additional';
+
+export interface JoinDeviceInput {
+  label?: string;
+  platform?: MeetingDevicePlatform;
+}
+
+export interface JoinAuthenticatedOptions {
+  passcode?: string;
+  mode?: MeetingJoinMode;
+  device?: JoinDeviceInput;
+}
 
 export interface CreateMeetingInput {
   title: string;
@@ -1331,14 +1354,23 @@ export class MeetingService {
     meeting: Meeting,
     identity: string,
     displayName: string,
-    canPublishSources?: string[],
+    opts?: {
+      canPublishSources?: string[];
+      metadata?: Record<string, unknown>;
+      /** When true, skip capacity check (user already counted as in-meeting). */
+      skipCapacityCheck?: boolean;
+    },
   ): Promise<{ livekitToken: string; livekitWsUrl: string }> {
-    const active = await this.countInMeeting(meeting.id);
-    if (active >= this.maxParticipants(meeting)) {
-      throw new RpcException({
-        code: 'ROOM_FULL',
-        message: 'Meeting has reached maximum participants',
-      });
+    if (!opts?.skipCapacityCheck) {
+      const active = await this.sessionService.activePeopleCount(meeting.id);
+      const dbActive = await this.countInMeeting(meeting.id);
+      const people = Math.max(active, dbActive);
+      if (people >= this.maxParticipants(meeting)) {
+        throw new RpcException({
+          code: 'ROOM_FULL',
+          message: 'Meeting has reached maximum participants',
+        });
+      }
     }
 
     try {
@@ -1372,26 +1404,203 @@ export class MeetingService {
       roomName: meeting.livekitRoom,
       identity,
       name: displayName,
-      ...(canPublishSources ? { canPublishSources } : {}),
+      ...(opts?.canPublishSources ? { canPublishSources: opts.canPublishSources } : {}),
+      ...(opts?.metadata
+        ? { metadata: JSON.stringify(opts.metadata) }
+        : {}),
     });
 
     return { livekitToken: token, livekitWsUrl: this.livekit.wsUrl };
+  }
+
+  private serializeDeviceSession(d: MeetingDeviceSession): Record<string, unknown> {
+    const connectedAtMs = new Date(d.connectedAt).getTime();
+    return {
+      sessionId: d.sessionId,
+      participantId: d.participantId,
+      userId: d.userId,
+      identity: d.identity,
+      deviceLabel: d.deviceLabel,
+      platform: d.platform,
+      role: d.role,
+      connectedAt: d.connectedAt,
+      lastSeenAt: d.lastSeenAt,
+      durationSec: Number.isFinite(connectedAtMs)
+        ? Math.max(0, Math.floor((Date.now() - connectedAtMs) / 1000))
+        : 0,
+      micEnabled: d.micEnabled ?? null,
+      cameraEnabled: d.cameraEnabled ?? null,
+      speakerEnabled: d.speakerEnabled ?? null,
+    };
+  }
+
+  async getMyDeviceSessions(
+    meetingId: string,
+    userId: string,
+    orgId: string,
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    await this.sessionService.pruneStaleDevices(meeting.id);
+    const devices = await this.sessionService.getDevicesForUser(
+      meeting.id,
+      userId,
+      { pruneStale: false },
+    );
+    const participant = await this.participantRepo.findOne({
+      where: { meetingId: meeting.id, userId },
+    });
+    return {
+      alreadyInMeeting: devices.length > 0,
+      participantId: participant?.id ?? null,
+      devices: devices.map((d) => this.serializeDeviceSession(d)),
+    };
+  }
+
+  async pingDeviceSession(
+    meetingId: string,
+    userId: string,
+    orgId: string,
+    sessionId: string,
+    patch?: {
+      micEnabled?: boolean;
+      cameraEnabled?: boolean;
+      speakerEnabled?: boolean;
+    },
+  ): Promise<Record<string, unknown>> {
+    await this.getMeetingOrThrow(meetingId, orgId);
+    const device = await this.sessionService.getDeviceBySessionId(
+      meetingId,
+      sessionId,
+    );
+    if (!device || device.userId !== userId) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Device session not found',
+      });
+    }
+    const updated = await this.sessionService.touchDeviceSession(
+      meetingId,
+      sessionId,
+      patch,
+    );
+    return {
+      ok: true,
+      device: updated ? this.serializeDeviceSession(updated) : null,
+    };
+  }
+
+  private async displaceUserSessions(input: {
+    meeting: Meeting;
+    userId: string;
+    exceptSessionId: string;
+    toDeviceLabel: string;
+    toSessionId: string;
+  }): Promise<string[]> {
+    const { meeting, userId, exceptSessionId, toDeviceLabel, toSessionId } =
+      input;
+    const removed = await this.sessionService.removeDevicesForUser(
+      meeting.id,
+      userId,
+      exceptSessionId,
+    );
+    const displacedSessionIds = removed.map((d) => d.sessionId);
+
+    for (const old of removed) {
+      try {
+        await sendLivekitRoomData(
+          this.livekit,
+          meeting.livekitRoom,
+          {
+            type: 'meeting.session.moved',
+            reason: 'switched_device',
+            meetingId: meeting.id,
+            fromSessionId: old.sessionId,
+            toSessionId,
+            toDeviceLabel,
+            userId,
+          },
+          'meeting.control',
+          [old.identity],
+        );
+      } catch {
+        /* non-fatal */
+      }
+      // Remove secondary identities; primary identity is displaced by reconnect.
+      if (old.identity !== primaryLivekitIdentity(userId)) {
+        await removeLivekitParticipant(
+          this.livekit,
+          meeting.livekitRoom,
+          old.identity,
+        );
+      }
+    }
+
+    // Also kick legacy bare-userId identity if present
+    const legacy = userId;
+    if (
+      removed.some((d) => d.identity === primaryLivekitIdentity(userId)) ===
+        false
+    ) {
+      // When switching onto primary identity, LiveKit reconnect displaces old primary.
+      // Still try remove legacy identity used by older clients.
+      await removeLivekitParticipant(this.livekit, meeting.livekitRoom, legacy);
+    }
+
+    return displacedSessionIds;
   }
 
   async joinAuthenticated(
     meetingId: string,
     userId: string,
     orgId: string,
-    passcode?: string,
+    options?: JoinAuthenticatedOptions | string,
   ): Promise<Record<string, unknown>> {
+    // Backward compatible: old callers passed passcode as 4th arg string.
+    const opts: JoinAuthenticatedOptions =
+      typeof options === 'string'
+        ? { passcode: options, mode: 'auto' }
+        : options ?? { mode: 'auto' };
+
+    const mode: MeetingJoinMode = opts.mode ?? 'auto';
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
     this.assertJoinWindow(meeting);
 
     if (meeting.passcodeEnabled) {
-      if (!passcode || !verifyPasscode(passcode, meeting.passcodeHash)) {
+      if (!opts.passcode || !verifyPasscode(opts.passcode, meeting.passcodeHash)) {
         throw new RpcException({
           code: 'INVALID_PASSCODE',
           message: 'Invalid meeting passcode',
+        });
+      }
+    }
+
+    await this.sessionService.pruneStaleDevices(meeting.id);
+    const existingDevices = await this.sessionService.getDevicesForUser(
+      meeting.id,
+      userId,
+      { pruneStale: false },
+    );
+
+    if (mode === 'auto' && existingDevices.length > 0) {
+      throw new RpcException({
+        code: 'ALREADY_IN_MEETING',
+        message: 'You are already in this meeting on another device',
+        devices: existingDevices.map((d) => this.serializeDeviceSession(d)),
+      });
+    }
+
+    if (mode === 'additional') {
+      if (existingDevices.length === 0) {
+        throw new RpcException({
+          code: 'VALIDATION_ERROR',
+          message:
+            'No existing device session — join normally or use mode=switch',
+        });
+      }
+      if (existingDevices.length >= MAX_DEVICE_SESSIONS_PER_USER) {
+        throw new RpcException({
+          code: 'DEVICE_LIMIT',
+          message: `Maximum ${MAX_DEVICE_SESSIONS_PER_USER} devices per meeting`,
         });
       }
     }
@@ -1419,15 +1628,118 @@ export class MeetingService {
       await this.participantRepo.save(participant);
     }
 
+    const sessionId = randomUUID();
+    const platform: MeetingDevicePlatform = opts.device?.platform ?? 'unknown';
+    const deviceLabel =
+      opts.device?.label?.trim() ||
+      (platform === 'ios'
+        ? 'iPhone'
+        : platform === 'android'
+          ? 'Android'
+          : platform === 'desktop'
+            ? 'Desktop'
+            : 'This device');
+
+    const joinMode: 'switch' | 'additional' | 'first' =
+      mode === 'additional'
+        ? 'additional'
+        : mode === 'switch'
+          ? 'switch'
+          : 'first';
+
+    const identity =
+      joinMode === 'additional'
+        ? additionalLivekitIdentity(userId, sessionId)
+        : primaryLivekitIdentity(userId);
+
+    const role = joinMode === 'additional' ? 'secondary' : 'primary';
+    const nowIso = new Date().toISOString();
+
+    let displacedSessionIds: string[] = [];
+    if (joinMode === 'switch' && existingDevices.length > 0) {
+      // Register new session first, then displace others
+      await this.sessionService.upsertDeviceSession(
+        meeting.id,
+        meeting.organizationId,
+        {
+          sessionId,
+          participantId: participant.id,
+          userId,
+          identity,
+          deviceLabel,
+          platform,
+          role: 'primary',
+          connectedAt: nowIso,
+          lastSeenAt: nowIso,
+        },
+      );
+      displacedSessionIds = await this.displaceUserSessions({
+        meeting,
+        userId,
+        exceptSessionId: sessionId,
+        toDeviceLabel: deviceLabel,
+        toSessionId: sessionId,
+      });
+    } else if (joinMode === 'additional') {
+      await this.sessionService.upsertDeviceSession(
+        meeting.id,
+        meeting.organizationId,
+        {
+          sessionId,
+          participantId: participant.id,
+          userId,
+          identity,
+          deviceLabel,
+          platform,
+          role: 'secondary',
+          connectedAt: nowIso,
+          lastSeenAt: nowIso,
+          micEnabled: false,
+          cameraEnabled: false,
+          speakerEnabled: false,
+        },
+      );
+    } else {
+      await this.sessionService.upsertDeviceSession(
+        meeting.id,
+        meeting.organizationId,
+        {
+          sessionId,
+          participantId: participant.id,
+          userId,
+          identity,
+          deviceLabel,
+          platform,
+          role: 'primary',
+          connectedAt: nowIso,
+          lastSeenAt: nowIso,
+        },
+      );
+    }
+
     const moderation = await this.sessionService.getModerationState(meeting.id);
+    const alreadyIn =
+      existingDevices.length > 0 || joinMode === 'additional' || joinMode === 'switch';
     const lk = await this.issueLivekitJoin(
       meeting,
-      userId,
+      identity,
       profile.displayName,
-      moderation.allowParticipantsToUnmute
-        ? undefined
-        : ['camera', 'screen_share', 'screen_share_audio'],
+      {
+        canPublishSources: moderation.allowParticipantsToUnmute
+          ? undefined
+          : ['camera', 'screen_share', 'screen_share_audio'],
+        skipCapacityCheck: alreadyIn && existingDevices.length > 0,
+        metadata: {
+          participantId: participant.id,
+          sessionId,
+          userId,
+          deviceLabel,
+          joinMode,
+          role,
+        },
+      },
     );
+
     await this.sessionService.addParticipant(
       meeting.id,
       meeting.organizationId,
@@ -1435,14 +1747,32 @@ export class MeetingService {
         participantId: participant.id,
         userId,
         displayName: profile.displayName,
-        identity: userId,
-        joinedAt: new Date().toISOString(),
+        identity,
+        joinedAt: nowIso,
       },
     );
+
+    const devices = await this.sessionService.getDevicesForUser(
+      meeting.id,
+      userId,
+      { pruneStale: false },
+    );
+
+    const mediaDefaults =
+      joinMode === 'additional'
+        ? { microphone: false, camera: false, speaker: false }
+        : { microphone: true, camera: true, speaker: true };
+
     return {
       ...lk,
+      meetingId: meeting.id,
       meeting: this.serializeMeeting(meeting),
       participantId: participant.id,
+      sessionId,
+      joinMode: joinMode === 'first' ? 'switch' : joinMode,
+      mediaDefaults,
+      devices: devices.map((d) => this.serializeDeviceSession(d)),
+      displacedSessionIds,
       recording: (await this.sessionService.get(meeting.id))?.recording ?? null,
       moderation,
     };
@@ -1453,7 +1783,19 @@ export class MeetingService {
     userId: string,
     orgId: string,
   ): Promise<{ success: boolean }> {
-    await this.getMeetingOrThrow(meetingId, orgId);
+    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    const devices = await this.sessionService.getDevicesForUser(
+      meetingId,
+      userId,
+    );
+    for (const d of devices) {
+      await removeLivekitParticipant(
+        this.livekit,
+        meeting.livekitRoom,
+        d.identity,
+      );
+    }
+    await this.sessionService.removeDevicesForUser(meetingId, userId);
     await this.participantRepo
       .createQueryBuilder()
       .update()
@@ -1465,6 +1807,155 @@ export class MeetingService {
       .execute();
     await this.sessionService.removeParticipant(meetingId, userId);
     return { success: true };
+  }
+
+  async leaveDeviceSession(
+    meetingId: string,
+    userId: string,
+    orgId: string,
+    sessionId: string,
+  ): Promise<{ success: boolean; leftMeeting: boolean }> {
+    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    const device = await this.sessionService.getDeviceBySessionId(
+      meetingId,
+      sessionId,
+    );
+    if (!device || device.userId !== userId) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Device session not found',
+      });
+    }
+
+    await removeLivekitParticipant(
+      this.livekit,
+      meeting.livekitRoom,
+      device.identity,
+    );
+    const { remainingForUser } = await this.sessionService.removeDeviceSession(
+      meetingId,
+      sessionId,
+    );
+
+    if (remainingForUser === 0) {
+      await this.participantRepo
+        .createQueryBuilder()
+        .update()
+        .set({ leftAt: new Date() })
+        .where(
+          'meeting_id = :meetingId AND user_id = :userId AND left_at IS NULL',
+          { meetingId, userId },
+        )
+        .execute();
+      await this.sessionService.removeParticipant(meetingId, userId);
+      return { success: true, leftMeeting: true };
+    }
+
+    // Promote another session to primary if needed
+    const remaining = await this.sessionService.getDevicesForUser(
+      meetingId,
+      userId,
+      { pruneStale: false },
+    );
+    if (remaining.length && !remaining.some((d) => d.role === 'primary')) {
+      const next = remaining[0];
+      next.role = 'primary';
+      next.identity = primaryLivekitIdentity(userId);
+      next.lastSeenAt = new Date().toISOString();
+      await this.sessionService.upsertDeviceSession(
+        meetingId,
+        meeting.organizationId,
+        next,
+      );
+    }
+
+    return { success: true, leftMeeting: false };
+  }
+
+  /**
+   * LiveKit webhook: a single device identity left.
+   * Returns whether the person fully left the meeting.
+   */
+  async onLivekitIdentityLeft(
+    meetingId: string,
+    identity: string,
+  ): Promise<{ personLeft: boolean }> {
+    if (identity.startsWith('guest-')) {
+      const participantId = identity.slice('guest-'.length);
+      await this.participantRepo
+        .createQueryBuilder()
+        .update()
+        .set({ leftAt: new Date() })
+        .where(
+          'meeting_id = :mid AND id = :pid AND left_at IS NULL',
+          { mid: meetingId, pid: participantId },
+        )
+        .execute();
+      await this.sessionService.removeParticipant(meetingId, participantId);
+      return { personLeft: true };
+    }
+
+    const device = await this.sessionService.getDeviceByIdentity(
+      meetingId,
+      identity,
+    );
+    if (device) {
+      const { remainingForUser } = await this.sessionService.removeDeviceSession(
+        meetingId,
+        device.sessionId,
+      );
+      if (remainingForUser === 0) {
+        await this.participantRepo
+          .createQueryBuilder()
+          .update()
+          .set({ leftAt: new Date() })
+          .where(
+            'meeting_id = :mid AND user_id = :uid AND left_at IS NULL',
+            { mid: meetingId, uid: device.userId },
+          )
+          .execute();
+        await this.sessionService.removeParticipant(meetingId, device.userId);
+        return { personLeft: true };
+      }
+      return { personLeft: false };
+    }
+
+    // Legacy identity = bare userId or primary u:{userId} with no device row
+    const userId = userIdFromLivekitIdentity(identity) ?? identity;
+    const devices = await this.sessionService.getDevicesForUser(
+      meetingId,
+      userId,
+      { pruneStale: false },
+    );
+    if (devices.length > 0) {
+      // Primary reconnect/displace — ignore if other devices still listed;
+      // prune matching primary identities only.
+      const primary = devices.find(
+        (d) =>
+          d.identity === identity ||
+          d.identity === primaryLivekitIdentity(userId),
+      );
+      if (primary && devices.length > 1) {
+        await this.sessionService.removeDeviceSession(
+          meetingId,
+          primary.sessionId,
+        );
+        return { personLeft: false };
+      }
+    }
+
+    await this.participantRepo
+      .createQueryBuilder()
+      .update()
+      .set({ leftAt: new Date() })
+      .where(
+        'meeting_id = :mid AND user_id = :uid AND left_at IS NULL',
+        { mid: meetingId, uid: userId },
+      )
+      .execute();
+    await this.sessionService.removeParticipant(meetingId, userId);
+    await this.sessionService.removeDevicesForUser(meetingId, userId);
+    return { personLeft: true };
   }
 
   async end(
@@ -1608,9 +2099,11 @@ export class MeetingService {
       meeting,
       `guest-${participant.id}`,
       displayName,
-      moderation.allowParticipantsToUnmute
-        ? undefined
-        : ['camera', 'screen_share', 'screen_share_audio'],
+      {
+        canPublishSources: moderation.allowParticipantsToUnmute
+          ? undefined
+          : ['camera', 'screen_share', 'screen_share_audio'],
+      },
     );
     await this.sessionService.addParticipant(
       meeting.id,

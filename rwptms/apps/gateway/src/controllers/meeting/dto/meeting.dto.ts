@@ -331,6 +331,22 @@ export class AddMeetingParticipantsDto {
   emails?: string[];
 }
 
+export class JoinDeviceDto {
+  @ApiPropertyOptional({ example: 'iPhone', maxLength: 80 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  label?: string;
+
+  @ApiPropertyOptional({
+    enum: ['web', 'ios', 'android', 'desktop', 'unknown'],
+    example: 'ios',
+  })
+  @IsOptional()
+  @IsIn(['web', 'ios', 'android', 'desktop', 'unknown'])
+  platform?: 'web' | 'ios' | 'android' | 'desktop' | 'unknown';
+}
+
 export class JoinMeetingDto {
   @ApiPropertyOptional({
     example: '482913',
@@ -341,6 +357,44 @@ export class JoinMeetingDto {
   @IsString()
   @MaxLength(12)
   passcode?: string;
+
+  @ApiPropertyOptional({
+    enum: ['auto', 'switch', 'additional'],
+    example: 'switch',
+    description:
+      '`auto` (default): join if not already in; 409 ALREADY_IN_MEETING if another device is connected. ' +
+      '`switch`: move the meeting to this device (primary). ' +
+      '`additional`: keep both devices; this device joins muted.',
+  })
+  @IsOptional()
+  @IsIn(['auto', 'switch', 'additional'])
+  mode?: 'auto' | 'switch' | 'additional';
+
+  @ApiPropertyOptional({
+    description: 'Device metadata for multi-device sessions.',
+    example: { label: 'iPhone', platform: 'ios' },
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => JoinDeviceDto)
+  device?: JoinDeviceDto;
+}
+
+export class SessionPingDto {
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  micEnabled?: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @IsBoolean()
+  cameraEnabled?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  speakerEnabled?: boolean;
 }
 
 export class GuestJoinMeetingDto {

@@ -41,6 +41,7 @@ import {
   JoinMeetingDto,
   ListMeetingsQueryDto,
   MeetingLinksPatchDto,
+  SessionPingDto,
   UpdateMeetingDto,
   MeetingResponseDto,
   MeetingListResponseDto,
@@ -324,6 +325,8 @@ export class MeetingController {
     description:
       'Returns LiveKit credentials for the logged-in org member. ' +
       'Pass `passcode` when `passcodeEnabled` is true. ' +
+      'Multi-device: use `mode=switch` (move call here) or `mode=additional` (join muted on a second device). ' +
+      '`mode=auto` (default) returns 409 `ALREADY_IN_MEETING` if another device is already connected — call GET …/sessions/me first. ' +
       'First join transitions meeting status from `scheduled` to `live`. ' +
       'Connect with `@livekit/components-react` using `livekitToken` and `livekitWsUrl`.',
   })
@@ -332,7 +335,8 @@ export class MeetingController {
   @ApiEntitlementForbiddenResponse()
   @ApiConflictResponse({
     type: ApiErrorEnvelopeDto,
-    description: 'Meeting ended/cancelled or room at capacity (`ROOM_FULL`).',
+    description:
+      'Meeting ended/cancelled, room full (`ROOM_FULL`), or already connected (`ALREADY_IN_MEETING`).',
   })
   async join(
     @CurrentUser() user: IAuthUser,
@@ -346,6 +350,86 @@ export class MeetingController {
         orgId: user.orgId,
         meetingId,
         passcode: body.passcode,
+        mode: body.mode,
+        device: body.device,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/sessions/me')
+  @ApiOperation({
+    summary: 'List my device sessions in this meeting',
+    description:
+      'Call from the lobby before join. When `alreadyInMeeting` is true, show Switch / Join as another device UI.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ description: '{ alreadyInMeeting, participantId, devices[] }' })
+  async sessionsMe(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSIONS_ME, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/sessions/:sessionId/leave')
+  @ApiOperation({
+    summary: 'Leave this device session only',
+    description:
+      'Disconnects one device. If it was the last device, the person leaves the meeting.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'sessionId', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async leaveSession(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSION_LEAVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/sessions/:sessionId/ping')
+  @ApiOperation({
+    summary: 'Heartbeat for a device session',
+    description:
+      'Call every ~30s while connected so the session is not pruned as stale (2 min).',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'sessionId', format: 'uuid' })
+  async pingSession(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Body() body: SessionPingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSION_PING, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId,
+        micEnabled: body.micEnabled,
+        cameraEnabled: body.cameraEnabled,
+        speakerEnabled: body.speakerEnabled,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -354,7 +438,8 @@ export class MeetingController {
   @Post(':id/leave')
   @ApiOperation({
     summary: 'Leave meeting',
-    description: 'Marks the caller’s participant row as left (`leftAt` timestamp).',
+    description:
+      'Leaves on **all** devices for this user. To leave one device only, use POST …/sessions/:sessionId/leave.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: MeetingSuccessResponseDto })

@@ -11,6 +11,8 @@
 
 **→ [Recurring meetings FE handoff](./recurring-meetings-frontend.md)** — create recurrence UI, fixed series join link, list/detail badges, edit/cancel scope dialogs, types, and QA.
 
+**→ [Multi-device / Switch device FE handoff](./multi-device-sessions-frontend.md)** — Already-in-meeting sheet, switch vs additional, muted second device, roster merge, Moved + Rejoin.
+
 Base A/V: [api/31-meetings-frontend-integration.md](../../../api/31-meetings-frontend-integration.md)  
 API reference: [api/30-meetings.md](../../../api/30-meetings.md) · [api/36-meeting-collab-features.md](../../../api/36-meeting-collab-features.md)
 

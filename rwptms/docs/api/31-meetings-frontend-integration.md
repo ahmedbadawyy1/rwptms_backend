@@ -7,6 +7,7 @@ Base URL: **`/v1`**. Authenticated routes require **`Authorization: Bearer <acce
 | [30-meetings.md](./30-meetings.md) | HTTP API reference |
 | [36-meeting-collab-features.md](./36-meeting-collab-features.md) | Chat, recording audit, attachments, whiteboard, live doc (API) |
 | [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md) | **Recurring meetings FE handoff** — create UI, fixed link, edit/cancel scope |
+| [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md) | **Multi-device / Switch device FE handoff** — Meet-parity UX |
 | [meeting-room-collab-ui.md](../frontend/apps/meeting-svc/meeting-room-collab-ui.md) | **Frontend handoff** — room UI, entitlements, Socket.IO, QA |
 | [26-communication-frontend-integration.md](./26-communication-frontend-integration.md) | LiveKit / Socket.IO patterns (shared with comm voice) |
 | Swagger | `GET /api/docs` → tags **Meetings**, **Meetings — Public**, **Meetings — Collaboration** |
