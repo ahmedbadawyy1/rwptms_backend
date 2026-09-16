@@ -8,6 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import type {
+  MeetingKind,
   MeetingRecurrenceRule,
   MeetingSettings,
   MeetingStatus,
@@ -24,8 +25,13 @@ export class Meeting {
   @Column({ name: 'organization_id', type: 'uuid' })
   organizationId!: string;
 
-  @Column({ name: 'host_user_id', type: 'uuid' })
-  hostUserId!: string;
+  /** Null for no-login personal Meet meetings (host proves with hostSecret). */
+  @Column({ name: 'host_user_id', type: 'uuid', nullable: true })
+  hostUserId!: string | null;
+
+  /** SHA-256 of one-time host secret (returned once on public create). */
+  @Column({ name: 'host_secret_hash', type: 'varchar', length: 128, nullable: true })
+  hostSecretHash!: string | null;
 
   @Column({ type: 'varchar', length: 255 })
   title!: string;
@@ -44,6 +50,12 @@ export class Meeting {
 
   @Column({ type: 'varchar', length: 20, default: 'scheduled' })
   status!: MeetingStatus;
+
+  @Column({ type: 'varchar', length: 20, default: 'scheduled' })
+  kind!: MeetingKind;
+
+  @Column({ name: 'meeting_code', type: 'varchar', length: 16, nullable: true, unique: true })
+  meetingCode!: string | null;
 
   @Column({ name: 'livekit_room', type: 'varchar', length: 120, unique: true })
   livekitRoom!: string;
@@ -66,7 +78,7 @@ export class Meeting {
   @Column({ name: 'passcode_hash', type: 'varchar', length: 128, nullable: true })
   passcodeHash!: string | null;
 
-  @Column({ name: 'passcode_enabled', type: 'boolean', default: true })
+  @Column({ name: 'passcode_enabled', type: 'boolean', default: false })
   passcodeEnabled!: boolean;
 
   @Column({ name: 'reminder_email_enabled', type: 'boolean', default: false })

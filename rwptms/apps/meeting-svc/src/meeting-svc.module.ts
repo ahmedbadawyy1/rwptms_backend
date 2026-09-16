@@ -14,6 +14,8 @@ import {
   MeetingEngagementEvent,
   MeetingAttachment,
   MeetingModerationEvent,
+  OrgMeetPolicy,
+  PersonalMeetOrg,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
@@ -32,6 +34,8 @@ import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
 import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
 import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron.service';
+import { OrgMeetPolicyService } from './services/org-meet-policy.service';
+import { PersonalMeetOrgService } from './services/personal-meet-org.service';
 
 @Module({
   imports: [
@@ -53,6 +57,8 @@ import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron
           MeetingEngagementEvent,
           MeetingAttachment,
           MeetingModerationEvent,
+          OrgMeetPolicy,
+          PersonalMeetOrg,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -68,6 +74,8 @@ import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron
       MeetingEngagementEvent,
       MeetingAttachment,
       MeetingModerationEvent,
+      OrgMeetPolicy,
+      PersonalMeetOrg,
     ]),
   ],
   controllers: [MeetingSvcController, MeetingHttpController],
@@ -88,6 +96,8 @@ import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron
     WhiteboardPermissionService,
     LiveDocPermissionService,
     MeetingModerationService,
+    OrgMeetPolicyService,
+    PersonalMeetOrgService,
     MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',

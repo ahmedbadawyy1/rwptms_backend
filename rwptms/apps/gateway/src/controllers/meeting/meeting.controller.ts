@@ -48,6 +48,8 @@ import {
   MeetingJoinResponseDto,
   MeetingPasscodeResponseDto,
   MeetingSuccessResponseDto,
+  CreateInstantMeetingDto,
+  JoinByCodeDto,
 } from './dto';
 
 @ApiTags('Meetings')
@@ -76,6 +78,62 @@ export class MeetingController {
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  @Post('instant')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Start an instant meeting (live now)' })
+  @ApiCreatedResponse({ type: MeetingResponseDto })
+  async createInstant(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: CreateInstantMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE_INSTANT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('resolve-code')
+  @ApiOperation({ summary: 'Resolve a meeting join code (authenticated preview)' })
+  async resolveCode(
+    @CurrentUser() user: IAuthUser,
+    @Query('code') code: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.RESOLVE_CODE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        code,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('join-by-code')
+  @ApiOperation({ summary: 'Join a meeting using a short meeting code' })
+  @ApiOkResponse({ type: MeetingJoinResponseDto })
+  async joinByCode(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: JoinByCodeDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.JOIN_BY_CODE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        code: body.code,
+        passcode: body.passcode,
+        mode: body.mode,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Post()
@@ -473,6 +531,113 @@ export class MeetingController {
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/waiting')
+  @ApiOperation({ summary: 'List guests waiting for host admit (host only)' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  async listWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_LIST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/admit-all')
+  @ApiOperation({ summary: 'Admit all waiting guests (host only)' })
+  async admitAllWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT_ALL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/:ticketId/admit')
+  @ApiOperation({ summary: 'Admit a waiting guest (host only)' })
+  async admitWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        ticketId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/:ticketId/deny')
+  @ApiOperation({ summary: 'Deny a waiting guest (host only)' })
+  async denyWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_DENY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        ticketId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/lock')
+  @ApiOperation({ summary: 'Lock meeting — block new joiners (host only)' })
+  async lockMeeting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LOCK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/unlock')
+  @ApiOperation({ summary: 'Unlock meeting (host only)' })
+  async unlockMeeting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UNLOCK, {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,

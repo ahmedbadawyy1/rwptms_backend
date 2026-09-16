@@ -1,6 +1,18 @@
 export const MEETING_STATUSES = ['scheduled', 'live', 'ended', 'cancelled'] as const;
 export type MeetingStatus = (typeof MEETING_STATUSES)[number];
 
+export const MEETING_KINDS = ['scheduled', 'instant'] as const;
+export type MeetingKind = (typeof MEETING_KINDS)[number];
+
+/** Default duration for instant meetings when host does not specify end time. */
+export const INSTANT_MEETING_DURATION_MINUTES = 60;
+
+/**
+ * Synthetic org for Google Meet–style no-login meetings on Taskio Meet.
+ * Portal org meetings are unchanged; this id is only used by public create.
+ */
+export const PERSONAL_MEET_ORG_ID = '00000000-0000-4000-a000-000000000001';
+
 export const PARTICIPANT_TYPES = ['internal', 'external'] as const;
 export type ParticipantType = (typeof PARTICIPANT_TYPES)[number];
 
@@ -16,6 +28,10 @@ export type JoinSource = (typeof JOIN_SOURCES)[number];
 export interface MeetingSettings {
   muteOnEntry?: boolean;
   maxParticipants?: number;
+  /** Host admit before LiveKit token (Google Meet waiting room). */
+  waitingRoomEnabled?: boolean;
+  /** Host locked room — no new joiners while live. */
+  locked?: boolean;
 }
 
 export type {

@@ -26,11 +26,29 @@ const NESTED_RPC_TIMEOUT_MS = 3_000;
 import { Meeting, MeetingParticipant } from '../entities';
 import {
   DEFAULT_MAX_PARTICIPANTS,
+  INSTANT_MEETING_DURATION_MINUTES,
   JOIN_WINDOW_MINUTES_BEFORE,
+  PERSONAL_MEET_ORG_ID,
+  type MeetingKind,
   type MeetingRecurrenceRule,
   type MeetingSettings,
   type MeetingUpdateScope,
 } from '../constants/meeting.enums';
+import {
+  allocateUniqueMeetingCode,
+  normalizeMeetingCode,
+} from '../utils/meeting-code.util';
+import {
+  generateHostSecret,
+  hashHostSecret,
+  verifyHostSecret,
+} from '../utils/host-secret.util';
+import {
+  OrgMeetPolicyService,
+  type EffectiveMeetPolicy,
+  type OrgMeetPolicyPatch,
+} from './org-meet-policy.service';
+import { PersonalMeetOrgService } from './personal-meet-org.service';
 import {
   buildIcalRrule,
   filterStartsWithinSpawnWindow,
@@ -78,6 +96,32 @@ export interface CreateMeetingInput {
   recordingUrl?: string | null;
   recordingDurationSec?: number | null;
   recurrence?: MeetingRecurrenceRule;
+  waitingRoomEnabled?: boolean;
+}
+
+export interface CreateInstantMeetingInput {
+  title?: string;
+  passcodeEnabled?: boolean;
+  waitingRoomEnabled?: boolean;
+  muteOnEntry?: boolean;
+  maxParticipants?: number;
+  participantUserIds?: string[];
+  externalEmails?: string[];
+}
+
+export interface CreatePublicInstantInput {
+  title?: string;
+  displayName?: string;
+  passcodeEnabled?: boolean;
+  waitingRoomEnabled?: boolean;
+  muteOnEntry?: boolean;
+  maxParticipants?: number;
+}
+
+export interface HostAccessOpts {
+  userId?: string;
+  orgId?: string;
+  hostSecret?: string;
 }
 
 export interface UpdateMeetingInput {
@@ -120,6 +164,8 @@ export class MeetingService {
     private readonly sessionService: MeetingSessionService,
     private readonly attachmentService: AttachmentService,
     private readonly meetingRecordingService: MeetingRecordingService,
+    private readonly orgMeetPolicyService: OrgMeetPolicyService,
+    private readonly personalMeetOrgService: PersonalMeetOrgService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -209,12 +255,61 @@ export class MeetingService {
   }
 
   private assertHost(meeting: Meeting, userId: string): void {
-    if (meeting.hostUserId !== userId) {
+    if (!meeting.hostUserId || meeting.hostUserId !== userId) {
       throw new RpcException({
         code: 'FORBIDDEN',
         message: 'Only the meeting host can perform this action',
       });
     }
+  }
+
+  private assertHostAccess(meeting: Meeting, opts: HostAccessOpts): void {
+    if (opts.hostSecret) {
+      if (verifyHostSecret(opts.hostSecret, meeting.hostSecretHash)) {
+        return;
+      }
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Invalid host secret',
+      });
+    }
+    if (opts.userId) {
+      this.assertHost(meeting, opts.userId);
+      return;
+    }
+    throw new RpcException({
+      code: 'FORBIDDEN',
+      message: 'Only the meeting host can perform this action',
+    });
+  }
+
+  private async getMeetingForHostAccess(
+    meetingId: string,
+    opts: HostAccessOpts,
+  ): Promise<Meeting> {
+    if (opts.hostSecret) {
+      const meeting = await this.meetingRepo.findOne({
+        where: { id: meetingId },
+        relations: ['participants'],
+      });
+      if (!meeting) {
+        throw new RpcException({
+          code: 'NOT_FOUND',
+          message: 'Meeting not found',
+        });
+      }
+      this.assertHostAccess(meeting, opts);
+      return meeting;
+    }
+    if (!opts.userId || !opts.orgId) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only the meeting host can perform this action',
+      });
+    }
+    const meeting = await this.getMeetingOrThrow(meetingId, opts.orgId);
+    this.assertHostAccess(meeting, opts);
+    return meeting;
   }
 
   private assertOrg(meeting: Meeting, orgId: string): void {
@@ -256,6 +351,15 @@ export class MeetingService {
       });
     }
     const now = Date.now();
+    if (meeting.kind === 'instant' || meeting.status === 'live') {
+      if (now > meeting.endsAt.getTime()) {
+        throw new RpcException({
+          code: 'MEETING_ENDED',
+          message: 'Meeting has ended',
+        });
+      }
+      return;
+    }
     const windowStart =
       meeting.startsAt.getTime() - JOIN_WINDOW_MINUTES_BEFORE * 60_000;
     const windowEnd = meeting.endsAt.getTime();
@@ -265,12 +369,58 @@ export class MeetingService {
         message: `Meeting opens ${JOIN_WINDOW_MINUTES_BEFORE} minutes before start`,
       });
     }
-    if (now > windowEnd && meeting.status !== 'live') {
+    if (now > windowEnd) {
       throw new RpcException({
         code: 'MEETING_ENDED',
         message: 'Meeting has ended',
       });
     }
+  }
+
+  private assertMeetingNotLocked(meeting: Meeting, userId?: string | null): void {
+    if (meeting.settings?.locked && userId !== meeting.hostUserId) {
+      throw new RpcException({
+        code: 'MEETING_LOCKED',
+        message: 'The host has locked this meeting',
+      });
+    }
+  }
+
+  private async ensureMeetingCode(meeting: Meeting): Promise<string> {
+    if (meeting.meetingCode) return meeting.meetingCode;
+    meeting.meetingCode = await allocateUniqueMeetingCode(this.meetingRepo);
+    await this.meetingRepo.save(meeting);
+    return meeting.meetingCode;
+  }
+
+  private waitingRoomEnabled(meeting: Meeting): boolean {
+    return Boolean(meeting.settings?.waitingRoomEnabled);
+  }
+
+  private async assertConcurrentLiveCap(orgId: string, effective: EffectiveMeetPolicy): Promise<void> {
+    const cap = effective.maxConcurrentLiveMeetings;
+    if (cap == null || cap <= 0) return;
+    const liveCount = await this.meetingRepo.count({
+      where: { organizationId: orgId, status: 'live' },
+    });
+    if (liveCount >= cap) {
+      throw new RpcException({
+        code: 'MEET_POLICY_LOCKED',
+        message: 'Organization concurrent live meeting limit reached',
+      });
+    }
+  }
+
+  private previewPolicyFields(
+    orgId: string,
+    effective: EffectiveMeetPolicy,
+    passcodeEnabled: boolean,
+  ): Record<string, unknown> {
+    return {
+      passcodeEnabled,
+      guestJoinAllowed: effective.allowPublicGuestJoin.enabled,
+      meetEnabled: effective.meetEnabled.enabled,
+    };
   }
 
   private async countInMeeting(meetingId: string): Promise<number> {
@@ -282,23 +432,13 @@ export class MeetingService {
       .getCount();
   }
 
-  private async resolveOrgName(orgId: string, userId: string): Promise<string> {
-    try {
-      const res = await firstValueFrom(
-        this.userClient
-          .send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId })
-          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
-      );
-      return (res as { name?: string })?.name ?? 'Organization';
-    } catch {
-      return 'Organization';
-    }
-  }
-
   private async resolveUserDisplay(
-    userId: string,
+    userId: string | null | undefined,
     orgId: string,
   ): Promise<{ displayName: string; email: string }> {
+    if (!userId) {
+      return { displayName: 'Host', email: '' };
+    }
     try {
       const res = await firstValueFrom(
         this.userClient
@@ -323,6 +463,25 @@ export class MeetingService {
       return { displayName, email: u.email ?? '' };
     } catch {
       return { displayName: 'User', email: '' };
+    }
+  }
+
+  private async resolveOrgName(
+    orgId: string,
+    userId: string | null | undefined,
+  ): Promise<string> {
+    if (orgId === PERSONAL_MEET_ORG_ID || this.personalMeetOrgService.isPersonalOrg(orgId)) {
+      return 'Taskio Meet';
+    }
+    try {
+      const res = await firstValueFrom(
+        this.userClient
+          .send(NATS_PATTERNS.USER.GET_ORG, { userId, orgId })
+          .pipe(timeout(NESTED_RPC_TIMEOUT_MS)),
+      );
+      return (res as { name?: string })?.name ?? 'Organization';
+    } catch {
+      return 'Organization';
     }
   }
 
@@ -408,6 +567,8 @@ export class MeetingService {
       livekitRoom: meeting.livekitRoom,
       joinToken: token,
       joinUrl: token ? this.buildJoinUrl(token) : null,
+      meetingCode: meeting.meetingCode,
+      kind: meeting.kind ?? 'scheduled',
       passcode: meeting.passcodeEnabled ? (passcode ?? null) : null,
       passcodeEnabled: meeting.passcodeEnabled,
       reminderEmail15MinBefore: meeting.reminderEmailEnabled,
@@ -494,14 +655,28 @@ export class MeetingService {
       // Billing down / timeout must not block meeting create.
     }
 
-    const passcodeEnabled = input.passcodeEnabled ?? true;
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    this.orgMeetPolicyService.assertMemberMeetEnabled(effective);
+
+    const passcodeEnabled = this.orgMeetPolicyService.resolvePasscodeEnabledForCreate(
+      effective,
+      input.passcodeEnabled,
+      'scheduled',
+    );
     const plainPasscode = passcodeEnabled ? generatePasscode() : null;
     const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
     const joinToken = generateJoinToken();
+    const meetingCode = await allocateUniqueMeetingCode(this.meetingRepo);
     const settings: MeetingSettings = {
       muteOnEntry: input.settings?.muteOnEntry ?? false,
       maxParticipants:
         input.settings?.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
+      waitingRoomEnabled: this.orgMeetPolicyService.resolveWaitingRoomForCreate(
+        effective,
+        input.waitingRoomEnabled,
+        'scheduled',
+      ),
+      locked: false,
     };
     const linkedTaskIds =
       input.linkedTaskIds?.filter((id) => id && id.trim().length > 0) ?? [];
@@ -518,8 +693,10 @@ export class MeetingService {
         endsAt,
         timezone: input.timezone ?? 'UTC',
         status: 'scheduled',
+        kind: 'scheduled',
         livekitRoom,
         joinToken,
+        meetingCode,
         passcodeEnabled,
         passcodeHash: plainPasscode ? hashPasscode(plainPasscode) : null,
         reminderEmailEnabled,
@@ -761,6 +938,7 @@ export class MeetingService {
         if (a.recurrenceRule) ruleBySeries.set(a.id, a.recurrenceRule);
       }
     }
+    await Promise.all(meetings.map((m) => this.ensureMeetingCode(m)));
     return meetings.map((m) => {
       if (!m.recurrenceRule && m.seriesId && ruleBySeries.has(m.seriesId)) {
         m.recurrenceRule = ruleBySeries.get(m.seriesId)!;
@@ -791,6 +969,7 @@ export class MeetingService {
       });
       if (anchor?.recurrenceRule) meeting.recurrenceRule = anchor.recurrenceRule;
     }
+    await this.ensureMeetingCode(meeting);
     const token = await this.getSeriesJoinToken(meeting);
     return this.serializeMeeting(meeting, null, token);
   }
@@ -1554,6 +1733,7 @@ export class MeetingService {
     userId: string,
     orgId: string,
     options?: JoinAuthenticatedOptions | string,
+    skipWaitingRoom = false,
   ): Promise<Record<string, unknown>> {
     // Backward compatible: old callers passed passcode as 4th arg string.
     const opts: JoinAuthenticatedOptions =
@@ -1563,7 +1743,10 @@ export class MeetingService {
 
     const mode: MeetingJoinMode = opts.mode ?? 'auto';
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    this.orgMeetPolicyService.assertMemberMeetEnabled(effective);
     this.assertJoinWindow(meeting);
+    this.assertMeetingNotLocked(meeting, userId);
 
     if (meeting.passcodeEnabled) {
       if (!opts.passcode || !verifyPasscode(opts.passcode, meeting.passcodeHash)) {
@@ -1572,6 +1755,29 @@ export class MeetingService {
           message: 'Invalid meeting passcode',
         });
       }
+    }
+
+    if (
+      !skipWaitingRoom &&
+      this.waitingRoomEnabled(meeting) &&
+      meeting.hostUserId !== userId
+    ) {
+      const ticketId = randomUUID();
+      await this.sessionService.addWaitingTicket(meeting.id, meeting.organizationId, {
+        ticketId,
+        status: 'waiting',
+        displayName: (await this.resolveUserDisplay(userId, orgId)).displayName,
+        userId,
+        isGuest: false,
+        requestedAt: new Date().toISOString(),
+        joinContext: { mode, device: opts.device, passcode: opts.passcode },
+      });
+      await this.notifyWaitingUpdated(meeting);
+      return {
+        status: 'waiting',
+        waitingTicketId: ticketId,
+        meetingId: meeting.id,
+      };
     }
 
     await this.sessionService.pruneStaleDevices(meeting.id);
@@ -1960,12 +2166,20 @@ export class MeetingService {
 
   async end(
     meetingId: string,
-    userId: string,
-    orgId: string,
+    userId: string | undefined,
+    orgId: string | undefined,
+    hostSecret?: string,
   ): Promise<{ success: boolean }> {
-    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
-    return this.finalizeEnd(meeting, userId);
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    const actor =
+      userId ??
+      meeting.hostUserId ??
+      '00000000-0000-4000-a000-0000000000aa';
+    return this.finalizeEnd(meeting, actor);
   }
 
   /** System/webhook-triggered end (no host check). */
@@ -1974,7 +2188,10 @@ export class MeetingService {
     if (!meeting || meeting.status !== 'live') {
       return { success: false };
     }
-    return this.finalizeEnd(meeting, meeting.hostUserId);
+    return this.finalizeEnd(
+      meeting,
+      meeting.hostUserId ?? '00000000-0000-4000-a000-0000000000aa',
+    );
   }
 
   private async finalizeEnd(
@@ -2029,18 +2246,39 @@ export class MeetingService {
   async getPublicPreview(joinToken: string): Promise<Record<string, unknown>> {
     const { anchor, occurrence } =
       await this.resolveOccurrenceForJoinToken(joinToken);
-    const host = await this.resolveUserDisplay(
+    await this.ensureMeetingCode(occurrence);
+    let hostName = (await this.resolveUserDisplay(
       occurrence.hostUserId,
       occurrence.organizationId,
+    )).displayName;
+    if (!occurrence.hostUserId) {
+      const hostParticipant = await this.participantRepo.findOne({
+        where: { meetingId: occurrence.id, role: 'host' },
+      });
+      if (hostParticipant?.displayName) {
+        hostName = hostParticipant.displayName;
+      }
+    }
+    const effective = await this.orgMeetPolicyService.getEffective(
+      occurrence.organizationId,
     );
+    const passcodeEnabled =
+      occurrence.passcodeEnabled ||
+      !effective.allowOpenLinksWithoutPasscode.enabled;
     return {
       title: occurrence.title,
-      hostName: host.displayName,
+      hostName,
       startsAt: occurrence.startsAt.toISOString(),
       endsAt: occurrence.endsAt.toISOString(),
       timezone: occurrence.timezone,
       status: occurrence.status,
-      passcodeEnabled: occurrence.passcodeEnabled,
+      meetingCode: occurrence.meetingCode,
+      kind: occurrence.kind ?? 'scheduled',
+      ...this.previewPolicyFields(
+        occurrence.organizationId,
+        effective,
+        passcodeEnabled,
+      ),
       isRecurring: Boolean(anchor.recurrenceRule || anchor.seriesId),
       seriesId: anchor.seriesId,
       meetingId: occurrence.id,
@@ -2051,14 +2289,23 @@ export class MeetingService {
   async guestJoin(
     joinToken: string,
     body: { displayName: string; email?: string; passcode?: string },
+    skipWaitingRoom = false,
   ): Promise<Record<string, unknown>> {
     const { occurrence: meeting } = await this.resolveOccurrenceForJoinToken(
       joinToken,
       { requireJoinable: true },
     );
+    const effective = await this.orgMeetPolicyService.getEffective(
+      meeting.organizationId,
+    );
+    this.orgMeetPolicyService.assertGuestJoinAllowed(effective);
     this.assertJoinWindow(meeting);
+    this.assertMeetingNotLocked(meeting, null);
 
-    if (meeting.passcodeEnabled) {
+    const passcodeRequired =
+      meeting.passcodeEnabled ||
+      !effective.allowOpenLinksWithoutPasscode.enabled;
+    if (passcodeRequired) {
       if (!body.passcode || !verifyPasscode(body.passcode, meeting.passcodeHash)) {
         throw new RpcException({
           code: 'INVALID_PASSCODE',
@@ -2068,6 +2315,29 @@ export class MeetingService {
     }
 
     const displayName = body.displayName?.trim() || 'Guest';
+
+    if (!skipWaitingRoom && this.waitingRoomEnabled(meeting)) {
+      const ticketId = randomUUID();
+      await this.sessionService.addWaitingTicket(meeting.id, meeting.organizationId, {
+        ticketId,
+        status: 'waiting',
+        displayName,
+        email: body.email?.trim().toLowerCase() || null,
+        isGuest: true,
+        requestedAt: new Date().toISOString(),
+        joinContext: {
+          displayName,
+          email: body.email,
+          passcode: body.passcode,
+        },
+      });
+      await this.notifyWaitingUpdated(meeting);
+      return {
+        status: 'waiting',
+        waitingTicketId: ticketId,
+        meetingId: meeting.id,
+      };
+    }
     const email = body.email?.trim().toLowerCase() || null;
 
     let participant = email
@@ -2137,6 +2407,9 @@ export class MeetingService {
       orgId = meeting?.organizationId;
     }
     if (!orgId) return { allowed: false };
+    if (this.personalMeetOrgService.isPersonalOrg(orgId)) {
+      return { allowed: true };
+    }
     try {
       const result = await firstValueFrom(
         this.billingClient
@@ -2158,10 +2431,621 @@ export class MeetingService {
         );
         if (!parent?.allowed) return { allowed: false };
       }
-      return { allowed: Boolean(result?.allowed) };
+      let allowed = Boolean(result?.allowed);
+      const effective = await this.orgMeetPolicyService.getEffective(orgId);
+      const key = orgIdOrJoin.featureKey;
+      if (key === 'collab.meetings.chat' && !effective.allowGuestChat.enabled) {
+        allowed = false;
+      }
+      if (
+        key === 'collab.meetings.attachments' &&
+        !effective.allowGuestAttachments.enabled
+      ) {
+        allowed = false;
+      }
+      if (
+        key === 'collab.meetings.recording' &&
+        !effective.allowCloudRecording.enabled
+      ) {
+        allowed = false;
+      }
+      if (
+        key === 'collab.meetings.whiteboard' &&
+        !effective.allowWhiteboard.enabled
+      ) {
+        allowed = false;
+      }
+      if (key === 'collab.meetings.livedoc' && !effective.allowLiveNotes.enabled) {
+        allowed = false;
+      }
+      return { allowed };
     } catch {
       return { allowed: false };
     }
+  }
+
+  private async findMeetingByCode(codeRaw: string): Promise<Meeting> {
+    const code = normalizeMeetingCode(codeRaw);
+    const meeting = await this.meetingRepo.findOne({ where: { meetingCode: code } });
+    if (!meeting || meeting.status === 'cancelled') {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Meeting not found',
+      });
+    }
+    return meeting;
+  }
+
+  private async notifyWaitingUpdated(meeting: Meeting): Promise<void> {
+    try {
+      await sendLivekitRoomData(
+        this.livekit,
+        meeting.livekitRoom,
+        { type: 'meeting.waiting_updated', meetingId: meeting.id },
+        'meeting.control',
+      );
+    } catch {
+      /* non-fatal */
+    }
+  }
+
+  async createInstant(
+    userId: string,
+    orgId: string,
+    input: CreateInstantMeetingInput,
+  ): Promise<Record<string, unknown>> {
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    this.orgMeetPolicyService.assertInstantAllowed(effective);
+    await this.assertConcurrentLiveCap(orgId, effective);
+
+    const now = new Date();
+    const endsAt = new Date(
+      now.getTime() + INSTANT_MEETING_DURATION_MINUTES * 60_000,
+    );
+    const passcodeEnabled = this.orgMeetPolicyService.resolvePasscodeEnabledForCreate(
+      effective,
+      input.passcodeEnabled,
+      'instant',
+    );
+    const plainPasscode = passcodeEnabled ? generatePasscode() : null;
+    const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
+    const joinToken = generateJoinToken();
+    const meetingCode = await allocateUniqueMeetingCode(this.meetingRepo);
+    const settings: MeetingSettings = {
+      muteOnEntry: input.muteOnEntry ?? false,
+      maxParticipants: input.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
+      waitingRoomEnabled: this.orgMeetPolicyService.resolveWaitingRoomForCreate(
+        effective,
+        input.waitingRoomEnabled,
+        'instant',
+      ),
+      locked: false,
+    };
+
+    const livekitRoom = `rwptms-meeting-${orgId8}-${randomUUID()}`;
+    const meeting = await this.meetingRepo.save(
+      this.meetingRepo.create({
+        organizationId: orgId,
+        hostUserId: userId,
+        title: input.title?.trim() || 'Instant meeting',
+        description: null,
+        startsAt: now,
+        endsAt,
+        timezone: 'UTC',
+        status: 'live',
+        kind: 'instant',
+        livekitRoom,
+        joinToken,
+        meetingCode,
+        passcodeEnabled,
+        passcodeHash: plainPasscode ? hashPasscode(plainPasscode) : null,
+        reminderEmailEnabled: false,
+        settings,
+        linkedTaskIds: [],
+      }),
+    );
+
+    const hostProfile = await this.resolveUserDisplay(userId, orgId);
+    await this.participantRepo.save(
+      this.participantRepo.create({
+        meetingId: meeting.id,
+        participantType: 'internal',
+        userId,
+        email: hostProfile.email || null,
+        displayName: hostProfile.displayName,
+        role: 'host',
+        joinSource: 'invited',
+        invitedBy: userId,
+        invitedAt: now,
+      }),
+    );
+
+    if (input.participantUserIds?.length || input.externalEmails?.length) {
+      await this.addParticipants(meeting.id, userId, orgId, {
+        userIds: input.participantUserIds,
+        emails: input.externalEmails,
+      });
+    }
+
+    const loaded = await this.meetingRepo.findOne({
+      where: { id: meeting.id },
+      relations: ['participants'],
+    });
+    return {
+      ...this.serializeMeeting(loaded!, plainPasscode, joinToken),
+    };
+  }
+
+  /**
+   * Google Meet–style no-login instant meeting for Taskio Meet.
+   * Portal `POST /meetings/instant` remains JWT-based and unchanged.
+   */
+  async createPublicInstant(
+    input: CreatePublicInstantInput,
+  ): Promise<Record<string, unknown>> {
+    const orgId = await this.personalMeetOrgService.ensurePersonalOrgId();
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    this.orgMeetPolicyService.assertInstantAllowed(effective);
+    await this.assertConcurrentLiveCap(orgId, effective);
+
+    const now = new Date();
+    const endsAt = new Date(
+      now.getTime() + INSTANT_MEETING_DURATION_MINUTES * 60_000,
+    );
+    const displayName = input.displayName?.trim() || 'Host';
+    const passcodeEnabled = this.orgMeetPolicyService.resolvePasscodeEnabledForCreate(
+      effective,
+      input.passcodeEnabled,
+      'instant',
+    );
+    const plainPasscode = passcodeEnabled ? generatePasscode() : null;
+    const hostSecret = generateHostSecret();
+    const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
+    const joinToken = generateJoinToken();
+    const meetingCode = await allocateUniqueMeetingCode(this.meetingRepo);
+    const settings: MeetingSettings = {
+      muteOnEntry: input.muteOnEntry ?? false,
+      maxParticipants: input.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS,
+      waitingRoomEnabled: this.orgMeetPolicyService.resolveWaitingRoomForCreate(
+        effective,
+        input.waitingRoomEnabled,
+        'instant',
+      ),
+      locked: false,
+    };
+
+    const livekitRoom = `rwptms-meeting-${orgId8}-${randomUUID()}`;
+    const meeting = await this.meetingRepo.save(
+      this.meetingRepo.create({
+        organizationId: orgId,
+        hostUserId: null,
+        hostSecretHash: hashHostSecret(hostSecret),
+        title: input.title?.trim() || `${displayName}'s meeting`,
+        description: null,
+        startsAt: now,
+        endsAt,
+        timezone: 'UTC',
+        status: 'live',
+        kind: 'instant',
+        livekitRoom,
+        joinToken,
+        meetingCode,
+        passcodeEnabled,
+        passcodeHash: plainPasscode ? hashPasscode(plainPasscode) : null,
+        reminderEmailEnabled: false,
+        settings,
+        linkedTaskIds: [],
+      }),
+    );
+
+    const participant = await this.participantRepo.save(
+      this.participantRepo.create({
+        meetingId: meeting.id,
+        participantType: 'external',
+        userId: null,
+        email: null,
+        displayName,
+        role: 'host',
+        joinSource: 'link',
+        invitedAt: now,
+        joinedAt: now,
+      }),
+    );
+
+    const lk = await this.issueLivekitJoin(
+      meeting,
+      `host-${participant.id}`,
+      displayName,
+      {
+        metadata: { role: 'host', participantId: participant.id },
+      },
+    );
+    await this.sessionService.addParticipant(
+      meeting.id,
+      meeting.organizationId,
+      {
+        participantId: participant.id,
+        userId: null,
+        displayName,
+        identity: `host-${participant.id}`,
+        joinedAt: new Date().toISOString(),
+      },
+    );
+
+    const moderation = await this.sessionService.getModerationState(meeting.id);
+    return {
+      meetingId: meeting.id,
+      title: meeting.title,
+      status: meeting.status,
+      kind: meeting.kind,
+      meetingCode: meeting.meetingCode,
+      joinToken,
+      joinUrl: this.buildJoinUrl(joinToken),
+      passcode: plainPasscode,
+      passcodeEnabled: meeting.passcodeEnabled,
+      hostSecret,
+      participantId: participant.id,
+      organizationId: meeting.organizationId,
+      livekitToken: lk.livekitToken,
+      livekitWsUrl: lk.livekitWsUrl,
+      recording: null,
+      moderation,
+      startsAt: meeting.startsAt.toISOString(),
+      endsAt: meeting.endsAt.toISOString(),
+    };
+  }
+
+  /** Re-enter LiveKit as host using the one-time-issued hostSecret. */
+  async hostClaim(
+    joinToken: string,
+    body: { hostSecret: string; displayName?: string },
+  ): Promise<Record<string, unknown>> {
+    const { occurrence: meeting } = await this.resolveOccurrenceForJoinToken(
+      joinToken,
+      { requireJoinable: true },
+    );
+    this.assertHostAccess(meeting, { hostSecret: body.hostSecret });
+    this.assertJoinWindow(meeting);
+
+    const displayName = body.displayName?.trim() || 'Host';
+    let participant = await this.participantRepo.findOne({
+      where: { meetingId: meeting.id, role: 'host' },
+    });
+    if (!participant) {
+      participant = await this.participantRepo.save(
+        this.participantRepo.create({
+          meetingId: meeting.id,
+          participantType: 'external',
+          userId: null,
+          email: null,
+          displayName,
+          role: 'host',
+          joinSource: 'link',
+          joinedAt: new Date(),
+        }),
+      );
+    } else {
+      participant.displayName = displayName;
+      participant.joinedAt = new Date();
+      participant.leftAt = null;
+      await this.participantRepo.save(participant);
+    }
+
+    const moderation = await this.sessionService.getModerationState(meeting.id);
+    const lk = await this.issueLivekitJoin(
+      meeting,
+      `host-${participant.id}`,
+      displayName,
+      {
+        skipCapacityCheck: true,
+        metadata: { role: 'host', participantId: participant.id },
+      },
+    );
+    await this.sessionService.addParticipant(
+      meeting.id,
+      meeting.organizationId,
+      {
+        participantId: participant.id,
+        userId: null,
+        displayName,
+        identity: `host-${participant.id}`,
+        joinedAt: new Date().toISOString(),
+      },
+    );
+    return {
+      ...lk,
+      meetingId: meeting.id,
+      participantId: participant.id,
+      organizationId: meeting.organizationId,
+      title: meeting.title,
+      meetingCode: meeting.meetingCode,
+      joinToken: meeting.joinToken,
+      joinUrl: meeting.joinToken ? this.buildJoinUrl(meeting.joinToken) : null,
+      recording: (await this.sessionService.get(meeting.id))?.recording ?? null,
+      moderation,
+      hostSecret: body.hostSecret,
+    };
+  }
+
+  async resolveCodeForMember(
+    userId: string,
+    orgId: string,
+    codeRaw: string,
+  ): Promise<Record<string, unknown>> {
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    this.orgMeetPolicyService.assertMemberMeetEnabled(effective);
+    const meeting = await this.findMeetingByCode(codeRaw);
+    await this.ensureMeetingCode(meeting);
+    const token = meeting.joinToken ?? (await this.getSeriesJoinToken(meeting));
+    return {
+      meetingId: meeting.id,
+      title: meeting.title,
+      status: meeting.status,
+      joinUrl: this.buildJoinUrl(token),
+      meetingCode: meeting.meetingCode,
+      passcodeEnabled: meeting.passcodeEnabled,
+    };
+  }
+
+  async joinByCodeAuthenticated(
+    userId: string,
+    orgId: string,
+    codeRaw: string,
+    options?: JoinAuthenticatedOptions,
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.findMeetingByCode(codeRaw);
+    return this.joinAuthenticated(meeting.id, userId, orgId, options);
+  }
+
+  async getPublicPreviewByCode(codeRaw: string): Promise<Record<string, unknown>> {
+    const meeting = await this.findMeetingByCode(codeRaw);
+    if (!meeting.joinToken) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Meeting join link is unavailable',
+      });
+    }
+    return this.getPublicPreview(meeting.joinToken);
+  }
+
+  async guestJoinByCode(
+    codeRaw: string,
+    body: { displayName: string; email?: string; passcode?: string },
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.findMeetingByCode(codeRaw);
+    if (!meeting.joinToken) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Meeting join link is unavailable',
+      });
+    }
+    return this.guestJoin(meeting.joinToken, body);
+  }
+
+  async getOrgMeetPolicy(orgId: string): Promise<Record<string, unknown>> {
+    const effective = await this.orgMeetPolicyService.getEffective(orgId);
+    return { policy: effective.raw, effectivePolicy: effective };
+  }
+
+  async patchOrgMeetPolicy(
+    orgId: string,
+    patch: OrgMeetPolicyPatch,
+  ): Promise<Record<string, unknown>> {
+    const effective = await this.orgMeetPolicyService.update(orgId, patch);
+    return { policy: effective.raw, effectivePolicy: effective };
+  }
+
+  async listWaiting(
+    meetingId: string,
+    userId?: string,
+    orgId?: string,
+    hostSecret?: string,
+  ): Promise<{ waiting: unknown[] }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    const tickets = await this.sessionService.listWaitingTickets(meetingId, 'waiting');
+    return {
+      waiting: tickets.map((t) => ({
+        ticketId: t.ticketId,
+        displayName: t.displayName,
+        email: t.email,
+        userId: t.userId,
+        isGuest: t.isGuest,
+        requestedAt: t.requestedAt,
+      })),
+    };
+  }
+
+  async admitWaiting(
+    meetingId: string,
+    userId: string | undefined,
+    orgId: string | undefined,
+    ticketId: string,
+    hostSecret?: string,
+  ): Promise<{ success: boolean }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    await this.sessionService.updateWaitingTicket(
+      meetingId,
+      meeting.organizationId,
+      ticketId,
+      { status: 'admitted', resolvedAt: new Date().toISOString() },
+    );
+    await this.notifyWaitingUpdated(meeting);
+    return { success: true };
+  }
+
+  async denyWaiting(
+    meetingId: string,
+    userId: string | undefined,
+    orgId: string | undefined,
+    ticketId: string,
+    hostSecret?: string,
+  ): Promise<{ success: boolean }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    await this.sessionService.updateWaitingTicket(
+      meetingId,
+      meeting.organizationId,
+      ticketId,
+      { status: 'denied', resolvedAt: new Date().toISOString() },
+    );
+    await this.notifyWaitingUpdated(meeting);
+    return { success: true };
+  }
+
+  async admitAllWaiting(
+    meetingId: string,
+    userId?: string,
+    orgId?: string,
+    hostSecret?: string,
+  ): Promise<{ admitted: number }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    const tickets = await this.sessionService.listWaitingTickets(meetingId, 'waiting');
+    for (const t of tickets) {
+      await this.sessionService.updateWaitingTicket(
+        meetingId,
+        meeting.organizationId,
+        t.ticketId,
+        { status: 'admitted', resolvedAt: new Date().toISOString() },
+      );
+    }
+    await this.notifyWaitingUpdated(meeting);
+    return { admitted: tickets.length };
+  }
+
+  async pollWaiting(
+    meetingId: string,
+    ticketId: string,
+    joinToken?: string,
+    code?: string,
+  ): Promise<Record<string, unknown>> {
+    const meeting = code
+      ? await this.findMeetingByCode(code)
+      : joinToken
+        ? (await this.resolveOccurrenceForJoinToken(joinToken)).occurrence
+        : meetingId
+          ? await this.meetingRepo.findOne({ where: { id: meetingId } })
+          : null;
+    if (!meeting) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Meeting not found' });
+    }
+    const ticket = await this.sessionService.getWaitingTicket(meeting.id, ticketId);
+    if (!ticket) {
+      throw new RpcException({ code: 'NOT_FOUND', message: 'Waiting ticket not found' });
+    }
+    if (ticket.status === 'waiting') {
+      return { status: 'waiting' };
+    }
+    if (ticket.status === 'denied') {
+      return { status: 'denied' };
+    }
+    if (ticket.isGuest) {
+      const ctx = ticket.joinContext as {
+        displayName?: string;
+        email?: string;
+        passcode?: string;
+      };
+      return {
+        status: 'admitted',
+        ...(await this.guestJoin(
+          meeting.joinToken!,
+          {
+            displayName: ctx.displayName ?? ticket.displayName,
+            email: ctx.email ?? ticket.email ?? undefined,
+            passcode: ctx.passcode,
+          },
+          true,
+        )),
+      };
+    }
+    const ctx = ticket.joinContext as {
+      mode?: MeetingJoinMode;
+      device?: JoinDeviceInput;
+      passcode?: string;
+    };
+    if (!ticket.userId) {
+      throw new RpcException({ code: 'INVALID_STATE', message: 'Invalid waiting ticket' });
+    }
+    return {
+      status: 'admitted',
+      ...(await this.joinAuthenticated(
+        meeting.id,
+        ticket.userId,
+        meeting.organizationId,
+        {
+          mode: ctx.mode ?? 'auto',
+          device: ctx.device,
+          passcode: ctx.passcode,
+        },
+        true,
+      )),
+    };
+  }
+
+  async lockMeeting(
+    meetingId: string,
+    userId?: string,
+    orgId?: string,
+    hostSecret?: string,
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    meeting.settings = { ...meeting.settings, locked: true };
+    await this.meetingRepo.save(meeting);
+    try {
+      await sendLivekitRoomData(
+        this.livekit,
+        meeting.livekitRoom,
+        { type: 'meeting.room_locked', meetingId: meeting.id, locked: true },
+        'meeting.control',
+      );
+    } catch {
+      /* non-fatal */
+    }
+    return this.serializeMeeting(meeting);
+  }
+
+  async unlockMeeting(
+    meetingId: string,
+    userId?: string,
+    orgId?: string,
+    hostSecret?: string,
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      userId,
+      orgId,
+      hostSecret,
+    });
+    meeting.settings = { ...meeting.settings, locked: false };
+    await this.meetingRepo.save(meeting);
+    try {
+      await sendLivekitRoomData(
+        this.livekit,
+        meeting.livekitRoom,
+        { type: 'meeting.room_locked', meetingId: meeting.id, locked: false },
+        'meeting.control',
+      );
+    } catch {
+      /* non-fatal */
+    }
+    return this.serializeMeeting(meeting);
   }
 
   async processReminders(): Promise<number> {

@@ -9,6 +9,7 @@ Base URL: **`/v1`**. Authenticated routes require **`Authorization: Bearer <acce
 | [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md) | **Recurring meetings FE handoff** — create UI, fixed link, edit/cancel scope |
 | [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md) | **Multi-device / Switch device FE handoff** — Meet-parity UX |
 | [meeting-room-collab-ui.md](../frontend/apps/meeting-svc/meeting-room-collab-ui.md) | **Frontend handoff** — room UI, entitlements, Socket.IO, QA |
+| [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md) | **Meet hub** — instant, join code, open guest link, waiting room |
 | [26-communication-frontend-integration.md](./26-communication-frontend-integration.md) | LiveKit / Socket.IO patterns (shared with comm voice) |
 | Swagger | `GET /api/docs` → tags **Meetings**, **Meetings — Public**, **Meetings — Collaboration** |
 

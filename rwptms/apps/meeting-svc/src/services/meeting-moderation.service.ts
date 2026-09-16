@@ -7,6 +7,7 @@ import {
   listLivekitParticipants,
   muteLivekitPublishedTrack,
   pickLivekitConfigFromEnv,
+  removeLivekitParticipant,
   sendLivekitRoomData,
   updateLivekitParticipantPermissions,
   type LivekitConfig,
@@ -288,5 +289,61 @@ export class MeetingModerationService {
       moderation: state,
     }, 'meeting.control', [target.identity]);
     return state;
+  }
+
+  async kickParticipant(
+    meetingId: string,
+    orgId: string,
+    userId: string,
+    targetParticipantId: string,
+  ) {
+    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
+    this.assertHost(meeting, userId);
+    const participant = await this.participantRepo.findOne({
+      where: { id: targetParticipantId, meetingId },
+    });
+    if (!participant) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Participant not found',
+      });
+    }
+    if (participant.role === 'host') {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Cannot remove the host',
+      });
+    }
+
+    const sessionParticipants = await this.sessionService.listParticipants(meetingId);
+    const live = sessionParticipants.find(
+      (p) => p.participantId === targetParticipantId,
+    );
+    if (live?.identity) {
+      await removeLivekitParticipant(
+        this.livekit,
+        meeting.livekitRoom,
+        live.identity,
+      );
+      await sendLivekitRoomData(
+        this.livekit,
+        meeting.livekitRoom,
+        {
+          type: 'meeting.participant_kicked',
+          participantId: targetParticipantId,
+        },
+        'meeting.control',
+        [live.identity],
+      );
+    }
+
+    if (participant.userId) {
+      await this.sessionService.removeDevicesForUser(meetingId, participant.userId);
+    }
+    await this.sessionService.removeParticipant(meetingId, targetParticipantId);
+    participant.leftAt = new Date();
+    await this.participantRepo.save(participant);
+    await this.recordAudit(meetingId, userId, 'kick_participant', targetParticipantId, {});
+    return { success: true };
   }
 }

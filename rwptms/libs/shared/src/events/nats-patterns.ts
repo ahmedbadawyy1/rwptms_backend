@@ -747,6 +747,25 @@ export const NATS_PATTERNS = {
     MODERATION_MUTE_PARTICIPANT: 'meeting.moderation_mute_participant',
     MODERATION_UNMUTE_PARTICIPANT: 'meeting.moderation_unmute_participant',
     CHECK_ORG_FEATURE: 'meeting.check_org_feature',
+    CREATE_INSTANT: 'meeting.create_instant',
+    /** No-login instant meeting for Taskio Meet (hostSecret, not JWT). */
+    CREATE_PUBLIC_INSTANT: 'meeting.create_public_instant',
+    /** Re-join as host with hostSecret. */
+    HOST_CLAIM: 'meeting.host_claim',
+    RESOLVE_CODE: 'meeting.resolve_code',
+    JOIN_BY_CODE: 'meeting.join_by_code',
+    PUBLIC_PREVIEW_BY_CODE: 'meeting.public_preview_by_code',
+    GUEST_JOIN_BY_CODE: 'meeting.guest_join_by_code',
+    GET_ORG_MEET_POLICY: 'meeting.get_org_meet_policy',
+    PATCH_ORG_MEET_POLICY: 'meeting.patch_org_meet_policy',
+    WAITING_LIST: 'meeting.waiting_list',
+    WAITING_ADMIT: 'meeting.waiting_admit',
+    WAITING_DENY: 'meeting.waiting_deny',
+    WAITING_ADMIT_ALL: 'meeting.waiting_admit_all',
+    WAITING_POLL: 'meeting.waiting_poll',
+    LOCK: 'meeting.lock',
+    UNLOCK: 'meeting.unlock',
+    MODERATION_KICK: 'meeting.moderation_kick',
     /** GDPR export: meeting-svc contribution. */
     EXPORT_ORG_DATA: 'meeting.export_org_data',
     /** GDPR delete: meeting-svc hard delete by org. */

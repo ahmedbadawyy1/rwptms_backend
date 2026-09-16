@@ -745,4 +745,23 @@ export class MeetingFeaturesController {
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
+
+  @Post(':id/moderation/kick')
+  @ApiOperation({ summary: 'Host remove participant from the meeting' })
+  async moderationKick(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: ModerateParticipantDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_KICK, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        participantId: body.participantId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
 }

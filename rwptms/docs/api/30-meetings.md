@@ -42,6 +42,18 @@ Scheduled video meetings with:
 | POST | `/v1/meetings/:id/sessions/:sessionId/leave` | Leave this device only |
 | POST | `/v1/meetings/:id/leave` | Leave on all devices |
 | POST | `/v1/meetings/:id/end` | End meeting (host) |
+| POST | `/v1/meetings/instant` | Start instant meeting (live now) |
+| GET | `/v1/meetings/resolve-code?code=` | Resolve short meeting code (member) |
+| POST | `/v1/meetings/join-by-code` | Join by code (member) |
+| GET | `/v1/meetings/:id/waiting` | Waiting room queue (host) |
+| POST | `/v1/meetings/:id/waiting/admit-all` | Admit all waiting |
+| POST | `/v1/meetings/:id/waiting/:ticketId/admit` | Admit one |
+| POST | `/v1/meetings/:id/waiting/:ticketId/deny` | Deny one |
+| POST | `/v1/meetings/:id/lock` | Lock meeting (host) |
+| POST | `/v1/meetings/:id/unlock` | Unlock meeting (host) |
+| GET/PATCH | `/v1/admin/meet/policy` | Org admin Meet policy (org_admin) |
+
+Meeting responses include `meetingCode`, `kind` (`scheduled` \| `instant`). Default `passcodeEnabled` for **new** meetings is `false`.
 
 ### Create body
 
@@ -144,8 +156,36 @@ Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-s
 
 | Method | Path | Description |
 |--------|------|-------------|
+| **POST** | **`/v1/public/meetings/instant`** | **Create instant meeting without login (Taskio Meet).** Returns LiveKit tokens + `hostSecret` (once). Portal JWT create is unchanged. |
+| POST | `/v1/public/meetings/:joinToken/host` | Re-join as host with `hostSecret` |
+| POST | `/v1/public/meetings/host/:meetingId/waiting` | List waiting (body: `{ hostSecret }`) |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/:ticketId/admit` | Admit waiting guest |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/:ticketId/deny` | Deny waiting guest |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/admit-all` | Admit all |
+| POST | `/v1/public/meetings/host/:meetingId/lock` | Lock room |
+| POST | `/v1/public/meetings/host/:meetingId/unlock` | Unlock room |
+| POST | `/v1/public/meetings/host/:meetingId/end` | End meeting for everyone |
 | GET | `/v1/public/meetings/:joinToken` | Preview (no passcode value); resolves series → next/live occurrence |
-| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token for the resolved occurrence |
+| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token or `{ status: "waiting", waitingTicketId }` |
+| GET | `/v1/public/meetings/:joinToken/waiting/:ticketId` | Poll waiting room |
+| GET | `/v1/public/meetings/by-code/:code` | Preview by short code |
+| POST | `/v1/public/meetings/by-code/:code/join` | Guest join by code |
+| GET | `/v1/public/meetings/by-code/:code/waiting/:ticketId` | Poll waiting (by code) |
+
+### Public create body
+
+```json
+{
+  "displayName": "Alex",
+  "title": "Quick sync",
+  "passcodeEnabled": false,
+  "waitingRoomEnabled": false
+}
+```
+
+Response includes `meetingId`, `meetingCode`, `joinToken`, `joinUrl`, `livekitToken`, `livekitWsUrl`, `participantId`, and **`hostSecret`** (store in the browser for host controls; not returned again).
+
+**Portal meetings module is unchanged** — org members still use JWT `POST /v1/meetings` and `POST /v1/meetings/instant`.
 
 ### Guest join body
 
@@ -157,7 +197,19 @@ Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-s
 }
 ```
 
-`passcode` required only when `passcodeEnabled` is true on the meeting.
+`passcode` required only when `passcodeEnabled` is true on the meeting (or org policy requires passcode).
+
+Preview also returns `guestJoinAllowed`, `meetEnabled`, `meetingCode`.
+
+### Policy errors
+
+| Code | Meaning |
+|------|---------|
+| `MEET_ORG_DISABLED` | Org disabled Meet |
+| `MEET_POLICY_LOCKED` | Org policy blocked action |
+| `MEETING_LOCKED` | Host locked the room |
+
+Hub FE handoff: [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md)
 
 ---
 

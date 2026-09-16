@@ -7,11 +7,14 @@ function isJoinWindowOpen(meeting: Meeting, now = Date.now()): boolean {
   if (meeting.status === 'cancelled' || meeting.status === 'ended') {
     return false;
   }
+  if (meeting.kind === 'instant' || meeting.status === 'live') {
+    return meeting.endsAt.getTime() >= now;
+  }
   const windowStart =
     meeting.startsAt.getTime() - JOIN_WINDOW_MINUTES_BEFORE * 60_000;
   const windowEnd = meeting.endsAt.getTime();
   if (now < windowStart) return false;
-  if (now > windowEnd && meeting.status !== 'live') return false;
+  if (now > windowEnd) return false;
   return true;
 }
 

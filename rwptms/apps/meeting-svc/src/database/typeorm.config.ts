@@ -6,8 +6,12 @@ import {
   MeetingParticipant,
   MeetingChatAudit,
   MeetingRecordingEvent,
+  MeetingRecording,
   MeetingEngagementEvent,
   MeetingAttachment,
+  MeetingModerationEvent,
+  OrgMeetPolicy,
+  PersonalMeetOrg,
 } from '../entities';
 
 dotenv.config();
@@ -22,8 +26,12 @@ export default new DataSource({
     MeetingParticipant,
     MeetingChatAudit,
     MeetingRecordingEvent,
+    MeetingRecording,
     MeetingEngagementEvent,
     MeetingAttachment,
+    MeetingModerationEvent,
+    OrgMeetPolicy,
+    PersonalMeetOrg,
   ],
   migrations: ['apps/meeting-svc/src/database/migrations/*.ts'],
 });

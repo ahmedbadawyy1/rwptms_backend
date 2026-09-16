@@ -39,6 +39,16 @@ export class MeetingSettingsDto {
   })
   @IsOptional()
   maxParticipants?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  waitingRoomEnabled?: boolean;
+
+  @ApiPropertyOptional({ description: 'Host locked room — no new joiners.' })
+  @IsOptional()
+  @IsBoolean()
+  locked?: boolean;
 }
 
 export class MeetingRecurrenceDto {
@@ -136,14 +146,21 @@ export class CreateMeetingDto {
   timezone?: string;
 
   @ApiPropertyOptional({
-    example: true,
-    default: true,
+    example: false,
+    default: false,
     description:
-      'When true, joiners must enter a numeric passcode. When false, the join link alone is sufficient.',
+      'When true, joiners must enter a numeric passcode. When false (default), the join link alone is sufficient.',
   })
   @IsOptional()
   @IsBoolean()
   passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'When true, non-host joiners wait for host admit before LiveKit.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  waitingRoomEnabled?: boolean;
 
   @ApiPropertyOptional({
     example: true,

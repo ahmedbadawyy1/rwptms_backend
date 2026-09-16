@@ -59,12 +59,28 @@ export interface LiveDocWriteRequest {
 /** Same shape as live-doc write requests; whiteboard uses exclusive editor. */
 export type WhiteboardWriteRequest = LiveDocWriteRequest;
 
+export type WaitingTicketStatus = 'waiting' | 'admitted' | 'denied';
+
+export interface MeetingWaitingTicket {
+  ticketId: string;
+  status: WaitingTicketStatus;
+  displayName: string;
+  email?: string | null;
+  userId?: string | null;
+  participantId?: string | null;
+  isGuest: boolean;
+  requestedAt: string;
+  resolvedAt?: string | null;
+  joinContext?: Record<string, unknown>;
+}
+
 export interface MeetingLiveSession {
   meetingId: string;
   organizationId: string;
   startedAt: string;
   purgeAt?: string | null;
   ended: boolean;
+  waitingTickets: Record<string, MeetingWaitingTicket>;
   participants: Record<string, SessionParticipant>;
   /** Per-device sessions for authenticated multi-device UX. */
   devices: Record<string, MeetingDeviceSession>;
@@ -151,6 +167,7 @@ export class MeetingSessionService {
       startedAt: new Date().toISOString(),
       purgeAt: null,
       ended: false,
+      waitingTickets: {},
       participants: {},
       devices: {},
       handsRaised: {},
@@ -201,7 +218,54 @@ export class MeetingSessionService {
     if (!Array.isArray(session.moderation.mutedByHost)) {
       session.moderation.mutedByHost = [];
     }
+    if (!session.waitingTickets || typeof session.waitingTickets !== 'object') {
+      session.waitingTickets = {};
+    }
     return session;
+  }
+
+  async addWaitingTicket(
+    meetingId: string,
+    organizationId: string,
+    ticket: MeetingWaitingTicket,
+  ): Promise<MeetingWaitingTicket> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    session.waitingTickets[ticket.ticketId] = ticket;
+    await this.save(session);
+    return ticket;
+  }
+
+  async getWaitingTicket(
+    meetingId: string,
+    ticketId: string,
+  ): Promise<MeetingWaitingTicket | null> {
+    const session = await this.get(meetingId);
+    return session?.waitingTickets[ticketId] ?? null;
+  }
+
+  async listWaitingTickets(
+    meetingId: string,
+    status: WaitingTicketStatus = 'waiting',
+  ): Promise<MeetingWaitingTicket[]> {
+    const session = await this.get(meetingId);
+    if (!session) return [];
+    return Object.values(session.waitingTickets).filter(
+      (t) => t.status === status,
+    );
+  }
+
+  async updateWaitingTicket(
+    meetingId: string,
+    organizationId: string,
+    ticketId: string,
+    patch: Partial<MeetingWaitingTicket>,
+  ): Promise<MeetingWaitingTicket | null> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    const existing = session.waitingTickets[ticketId];
+    if (!existing) return null;
+    session.waitingTickets[ticketId] = { ...existing, ...patch };
+    await this.save(session);
+    return session.waitingTickets[ticketId];
   }
 
   async get(meetingId: string): Promise<MeetingLiveSession | null> {

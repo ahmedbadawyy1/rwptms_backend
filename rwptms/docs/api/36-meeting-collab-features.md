@@ -81,6 +81,9 @@ Primary transport is client-side via LiveKit `publishData`. Backend optional log
 | POST | `/v1/meetings/:id/moderation/allow-unmute` | meetings (host) |
 | POST | `/v1/meetings/:id/moderation/mute-participant` | meetings (host) |
 | POST | `/v1/meetings/:id/moderation/unmute-participant` | meetings (host) |
+| POST | `/v1/meetings/:id/moderation/kick` | meetings (host) |
+
+LiveKit data topic `meeting.control` also carries: `meeting.waiting_updated`, `meeting.room_locked`, `meeting.participant_kicked` (see [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md)).
 
 ### Recording modes
 

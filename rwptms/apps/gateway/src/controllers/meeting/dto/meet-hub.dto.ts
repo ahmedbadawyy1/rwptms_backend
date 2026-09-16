@@ -1,0 +1,204 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export class CreateInstantMeetingDto {
+  @ApiPropertyOptional({ example: 'Quick sync', maxLength: 255 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  title?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'When false (default), open link/code join without passcode.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({ description: 'Host admit before LiveKit (default on for instant).' })
+  @IsOptional()
+  @IsBoolean()
+  waitingRoomEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({ example: 50 })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(500)
+  maxParticipants?: number;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  participantUserIds?: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsEmail({}, { each: true })
+  externalEmails?: string[];
+}
+
+/** No-login Taskio Meet create (Google Meet–style). Portal JWT create is unchanged. */
+export class CreatePublicInstantMeetingDto {
+  @ApiPropertyOptional({ example: 'Quick sync', maxLength: 255 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  title?: string;
+
+  @ApiPropertyOptional({
+    example: 'Alex',
+    description: 'Host display name shown to guests.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  displayName?: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  waitingRoomEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({ example: 50 })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(500)
+  maxParticipants?: number;
+}
+
+export class HostClaimDto {
+  @ApiProperty({ description: 'Host secret returned once from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+
+  @ApiPropertyOptional({ example: 'Alex' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  displayName?: string;
+}
+
+export class HostSecretDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+}
+
+export class JoinByCodeDto {
+  @ApiProperty({ example: 'abc-defg-hij' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(20)
+  code!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  passcode?: string;
+
+  @ApiPropertyOptional({ enum: ['auto', 'switch', 'additional'] })
+  @IsOptional()
+  @IsString()
+  mode?: 'auto' | 'switch' | 'additional';
+}
+
+export class PatchOrgMeetPolicyDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  meetEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowInstantMeetings?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowPublicGuestJoin?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowOpenLinksWithoutPasscode?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  defaultPasscodeEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  defaultWaitingRoomEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowGuestChat?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowGuestAttachments?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowCloudRecording?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowWhiteboard?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowLiveNotes?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxConcurrentLiveMeetings?: number | null;
+}
