@@ -10,6 +10,8 @@ import {
   IssueAttachment,
   IssueWatcher,
   IssueStatusHistory,
+  IssueActivity,
+  WorklogPeriodLock,
 } from '../entities';
 
 dotenv.config();
@@ -28,6 +30,8 @@ export default new DataSource({
     IssueAttachment,
     IssueWatcher,
     IssueStatusHistory,
+    IssueActivity,
+    WorklogPeriodLock,
   ],
   migrations: ['apps/task-svc/src/database/migrations/*.ts'],
 });

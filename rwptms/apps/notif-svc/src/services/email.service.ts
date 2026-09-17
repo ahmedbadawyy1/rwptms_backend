@@ -308,7 +308,13 @@ export class EmailService {
       ctaLabel: string;
       isExternal: boolean;
     },
-    ics?: { uid: string; startsAt: Date; endsAt: Date; organizerEmail?: string },
+    ics?: {
+      uid: string;
+      startsAt: Date;
+      endsAt: Date;
+      organizerEmail?: string;
+      rrule?: string | null;
+    },
   ): Promise<void> {
     const t = this.templates.get('meeting-invitation');
     if (!t) return;
@@ -322,6 +328,7 @@ export class EmailService {
               title: context.title,
               description: context.description ?? undefined,
               location: context.joinUrl,
+              url: context.joinUrl,
               startsAt: ics.startsAt,
               endsAt: ics.endsAt,
               organizerEmail: ics.organizerEmail,
@@ -330,6 +337,7 @@ export class EmailService {
                 context.headline.toLowerCase().includes('cancelled')
                   ? 'CANCEL'
                   : 'REQUEST',
+              ...(ics.rrule ? { rrule: ics.rrule } : {}),
             }),
             contentType: 'text/calendar; method=REQUEST',
           },

@@ -15,6 +15,7 @@ import {
   IssueAttachment,
   Worklog,
   IssueWatcher,
+  WorklogPeriodLock,
 } from './entities';
 
 describe('TaskSvcController', () => {
@@ -103,6 +104,7 @@ describe('TaskSvcController', () => {
         { provide: getRepositoryToken(IssueStatusHistory), useValue: mockRepo },
         { provide: getRepositoryToken(IssueAttachment), useValue: mockRepo },
         { provide: getRepositoryToken(Worklog), useValue: mockRepo },
+        { provide: getRepositoryToken(WorklogPeriodLock), useValue: mockRepo },
         { provide: getRepositoryToken(IssueWatcher), useValue: mockRepo },
         {
           provide: 'PROJECT_SERVICE',

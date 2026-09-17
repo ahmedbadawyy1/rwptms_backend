@@ -9,6 +9,7 @@ import { NATS_PATTERNS } from '@rwptms/shared';
 import { Meeting, MeetingParticipant } from '../entities';
 import { MeetingSessionService } from './meeting-session.service';
 import { WhiteboardPermissionService } from './whiteboard-permission.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 @Injectable()
 export class WhiteboardBridgeService {
@@ -208,10 +209,10 @@ export class WhiteboardBridgeService {
   }
 
   async guestWhiteboardToken(joinToken: string, participantId?: string) {
-    const meeting = await this.meetingRepo.findOne({ where: { joinToken } });
-    if (!meeting) {
-      throw new RpcException({ code: 'NOT_FOUND', message: 'Meeting not found' });
-    }
+    const meeting = await resolveMeetingFromJoinToken(
+      this.meetingRepo,
+      joinToken,
+    );
     await this.assertParticipant(meeting, null, participantId);
     if (!meeting.whiteboardId) {
       const created = await firstValueFrom(
@@ -259,9 +260,10 @@ export class WhiteboardBridgeService {
   }): Promise<Record<string, unknown>> {
     let meeting: Meeting | null = null;
     if (input.joinToken) {
-      meeting = await this.meetingRepo.findOne({
-        where: { joinToken: input.joinToken },
-      });
+      meeting = await resolveMeetingFromJoinToken(
+        this.meetingRepo,
+        input.joinToken,
+      );
     } else if (input.meetingId && input.orgId) {
       meeting = await this.meetingRepo.findOne({
         where: { id: input.meetingId, organizationId: input.orgId },

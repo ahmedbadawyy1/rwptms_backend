@@ -124,9 +124,9 @@ After the initial **GET** dashboard call, the page stays fresh if the server pus
 
 | Event | Payload (conceptual) | Purpose |
 |-------|----------------------|--------|
-| `employee:status` | `EmployeeLiveStatus` (or a compatible delta) | Live status, productivity, app, elapsed |
+| `employee:status` | `EmployeeLiveStatus` (or a compatible delta) including `agentRunning`, `lastHeartbeatAt`, `checkedIn` | Live work status + whether the desktop agent is open |
 | `employee:checkin` | `EmployeeLiveStatus` | User checked in |
-| `employee:checkout` | `{ userId: string }` (minimum) | User checked out → UI marks offline |
+| `employee:checkout` | `{ userId: string }` (minimum) | User checked out — keep `agentRunning` if the agent is still open |
 | `kpi:alert` | `KpiAlert` | New sidebar alert (+ optional sound) |
 
 **Connect (conceptual):**

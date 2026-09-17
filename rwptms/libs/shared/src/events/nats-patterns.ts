@@ -238,6 +238,12 @@ export const NATS_PATTERNS = {
     ASSIGN_ISSUE: 'task.assign_issue',
     ADD_WORKLOG: 'task.add_worklog',
     LIST_WORKLOGS: 'task.list_worklogs',
+    /** Phase 3 — worklogs in date range for timesheet rebuild */
+    LIST_WORKLOGS_RANGE: 'task.list_worklogs_range',
+    FREEZE_WORKLOG_PERIOD: 'task.freeze_worklog_period',
+    UNFREEZE_WORKLOG_PERIOD: 'task.unfreeze_worklog_period',
+    /** Planned vs actual / estimate rollups for report-svc */
+    LIST_ISSUE_ESTIMATES: 'task.list_issue_estimates',
     ADD_WATCHER: 'task.add_watcher',
     REMOVE_WATCHER: 'task.remove_watcher',
     LIST_WATCHERS: 'task.list_watchers',
@@ -327,6 +333,26 @@ export const NATS_PATTERNS = {
     /** Same productivity math as today summary, for one calendar `date` (YYYY-MM-DD) in user timezone. */
     SUMMARY_FOR_DATE: 'time.summary_for_date',
     GET_BREAKS: 'time.get_breaks',
+    /** Phase 3 — timesheets */
+    TIMESHEET_CURRENT: 'time.timesheet.current',
+    TIMESHEET_LIST: 'time.timesheet.list',
+    TIMESHEET_GET: 'time.timesheet.get',
+    TIMESHEET_REBUILD: 'time.timesheet.rebuild',
+    TIMESHEET_UPDATE_ENTRY: 'time.timesheet.update_entry',
+    TIMESHEET_SUBMIT: 'time.timesheet.submit',
+    TIMESHEET_APPROVE: 'time.timesheet.approve',
+    TIMESHEET_REJECT: 'time.timesheet.reject',
+    TIMESHEET_REOPEN: 'time.timesheet.reopen',
+    TIMESHEET_PENDING: 'time.timesheet.pending',
+    TIMESHEET_AUDIT: 'time.timesheet.audit',
+    TIMESHEET_EXPORT: 'time.timesheet.export',
+    TIMESHEET_POLICY_GET: 'time.timesheet_policy.get',
+    TIMESHEET_POLICY_UPDATE: 'time.timesheet_policy.update',
+    RATE_CARD_LIST: 'time.rate_card.list',
+    RATE_CARD_UPSERT: 'time.rate_card.upsert',
+    RATE_CARD_DELETE: 'time.rate_card.delete',
+    /** Internal: approved timesheet entries for report-svc */
+    TIMESHEET_APPROVED_SLICE: 'time.timesheet.approved_slice',
     /** GDPR export: time-svc contribution (compliance-svc). */
     EXPORT_ORG_DATA: 'time.export_org_data',
     /** GDPR delete: time-svc hard delete by org (compliance-svc). */
@@ -341,6 +367,8 @@ export const NATS_PATTERNS = {
     SESSION_SYNC: 'agent.session_sync',
     ACTIVITY_BATCH: 'agent.activity_batch',
     HEARTBEAT: 'agent.heartbeat',
+    PRESENCE_OFFLINE: 'agent.presence_offline',
+    IS_ONLINE: 'agent.is_online',
     LIST_ACTIVITY: 'agent.list_activity',
     GET_TODAY_ACTIVITY: 'agent.get_today_activity',
     GET_APP_USAGE: 'agent.get_app_usage',
@@ -428,6 +456,12 @@ export const NATS_PATTERNS = {
     PROJECT_LEAD_TIME: 'report.project.lead_time',
     /** Phase 2 — composite project health score */
     PROJECT_HEALTH: 'report.project.health',
+    /** Phase 3 — hours intelligence */
+    PLANNED_VS_ACTUAL: 'report.planned_vs_actual',
+    UTILIZATION: 'report.utilization',
+    BILLABLE_BY_PROJECT: 'report.billable_by_project',
+    PRODUCTIVITY_PRIVACY_GET: 'report.productivity_privacy.get',
+    PRODUCTIVITY_PRIVACY_UPDATE: 'report.productivity_privacy.update',
     /** GDPR export: report-svc contribution. */
     EXPORT_ORG_DATA: 'report.export_org_data',
     /** GDPR delete: report-svc hard delete by org. */
@@ -671,6 +705,9 @@ export const NATS_PATTERNS = {
     REGENERATE_PASSCODE: 'meeting.regenerate_passcode',
     JOIN: 'meeting.join',
     LEAVE: 'meeting.leave',
+    SESSIONS_ME: 'meeting.sessions_me',
+    SESSION_LEAVE: 'meeting.session_leave',
+    SESSION_PING: 'meeting.session_ping',
     END: 'meeting.end',
     PUBLIC_PREVIEW: 'meeting.public_preview',
     GUEST_JOIN: 'meeting.guest_join',
@@ -710,6 +747,25 @@ export const NATS_PATTERNS = {
     MODERATION_MUTE_PARTICIPANT: 'meeting.moderation_mute_participant',
     MODERATION_UNMUTE_PARTICIPANT: 'meeting.moderation_unmute_participant',
     CHECK_ORG_FEATURE: 'meeting.check_org_feature',
+    CREATE_INSTANT: 'meeting.create_instant',
+    /** No-login instant meeting for Taskio Meet (hostSecret, not JWT). */
+    CREATE_PUBLIC_INSTANT: 'meeting.create_public_instant',
+    /** Re-join as host with hostSecret. */
+    HOST_CLAIM: 'meeting.host_claim',
+    RESOLVE_CODE: 'meeting.resolve_code',
+    JOIN_BY_CODE: 'meeting.join_by_code',
+    PUBLIC_PREVIEW_BY_CODE: 'meeting.public_preview_by_code',
+    GUEST_JOIN_BY_CODE: 'meeting.guest_join_by_code',
+    GET_ORG_MEET_POLICY: 'meeting.get_org_meet_policy',
+    PATCH_ORG_MEET_POLICY: 'meeting.patch_org_meet_policy',
+    WAITING_LIST: 'meeting.waiting_list',
+    WAITING_ADMIT: 'meeting.waiting_admit',
+    WAITING_DENY: 'meeting.waiting_deny',
+    WAITING_ADMIT_ALL: 'meeting.waiting_admit_all',
+    WAITING_POLL: 'meeting.waiting_poll',
+    LOCK: 'meeting.lock',
+    UNLOCK: 'meeting.unlock',
+    MODERATION_KICK: 'meeting.moderation_kick',
     /** GDPR export: meeting-svc contribution. */
     EXPORT_ORG_DATA: 'meeting.export_org_data',
     /** GDPR delete: meeting-svc hard delete by org. */

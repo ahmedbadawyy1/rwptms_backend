@@ -22,6 +22,7 @@ import { DateTime } from 'luxon';
 
 const POLICY_CACHE_TTL = 300; // 5 min
 const HEARTBEAT_TTL = 60;
+const PRESENCE_META_TTL = 86_400;
 
 type RegisterPayload = {
   userId: string;
@@ -60,10 +61,15 @@ type ActivityBatchPayload = {
 type HeartbeatPayload = {
   userId: string;
   orgId: string;
-  currentApp: string;
-  activityType: ActivityType;
+  currentApp?: string;
+  activityType?: ActivityType;
   workSessionId?: string;
   activeTabUrl?: string;
+};
+
+type PresencePayload = {
+  userId: string;
+  orgId: string;
 };
 
 type ListActivityPayload = {
@@ -147,6 +153,7 @@ export class AgentSvcController {
     private readonly redis: {
       get: (k: string) => Promise<string | null>;
       setex: (k: string, ttl: number, v: string) => Promise<'OK'>;
+      del: (k: string) => Promise<number>;
     },
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
@@ -155,6 +162,31 @@ export class AgentSvcController {
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
+  }
+
+  private async touchLastSeen(userId: string): Promise<void> {
+    try {
+      await this.installationRepo.update(
+        { userId, isActive: true },
+        { lastSeenAt: new Date() },
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to update last_seen_at for ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private emitAgentStopped(userId: string, orgId: string): void {
+    this.emit('employee.status', {
+      userId,
+      orgId,
+      status: 'offline',
+      currentApp: null,
+      agentRunning: false,
+      lastHeartbeatAt: new Date().toISOString(),
+    });
+    this.emit('agent.stopped', { userId, orgId });
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.REGISTER)
@@ -399,23 +431,66 @@ export class AgentSvcController {
     const tab = this.activityService.sanitizeActiveTabUrl(
       payload.activeTabUrl,
     );
+    const ts = Date.now();
+    const status = payload.activityType === 'idle' ? 'idle' : 'active';
+    const currentApp =
+      typeof payload.currentApp === 'string' && payload.currentApp.trim()
+        ? payload.currentApp.trim()
+        : null;
     const data = JSON.stringify({
-      app: payload.currentApp,
-      status: payload.activityType,
-      ts: Date.now(),
+      app: currentApp,
+      status,
+      ts,
       workSessionId: payload.workSessionId ?? null,
       activeTabUrl: tab,
     });
     await this.redis.setex(`heartbeat:${payload.userId}`, HEARTBEAT_TTL, data);
+    await this.redis.setex(
+      `agent_presence:${payload.userId}`,
+      PRESENCE_META_TTL,
+      JSON.stringify({ orgId, online: true, ts }),
+    );
+    await this.touchLastSeen(payload.userId);
 
     this.emit('employee.status', {
       userId: payload.userId,
       orgId,
-      status: payload.activityType,
-      currentApp: payload.currentApp,
+      status,
+      currentApp,
+      agentRunning: true,
+      lastHeartbeatAt: new Date(ts).toISOString(),
     });
 
     return { ok: true };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.PRESENCE_OFFLINE)
+  async presenceOffline(@Payload() payload: PresencePayload) {
+    const orgId = assertOrgId(payload.orgId);
+    await this.redis.del(`heartbeat:${payload.userId}`);
+    await this.redis.setex(
+      `agent_presence:${payload.userId}`,
+      PRESENCE_META_TTL,
+      JSON.stringify({ orgId, online: false, ts: Date.now() }),
+    );
+    await this.touchLastSeen(payload.userId);
+    this.emitAgentStopped(payload.userId, orgId);
+    return { ok: true, agentRunning: false };
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.IS_ONLINE)
+  async isOnline(@Payload() payload: PresencePayload) {
+    const raw = await this.redis.get(`heartbeat:${payload.userId}`);
+    if (!raw) return { online: false, lastHeartbeatAt: null };
+    try {
+      const h = JSON.parse(raw) as { ts?: number };
+      return {
+        online: true,
+        lastHeartbeatAt: h.ts ? new Date(h.ts).toISOString() : new Date().toISOString(),
+      };
+    } catch {
+      return { online: true, lastHeartbeatAt: null };
+    }
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.LIST_ACTIVITY)

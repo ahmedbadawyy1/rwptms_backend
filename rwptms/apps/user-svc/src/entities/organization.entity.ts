@@ -77,6 +77,14 @@ export class Organization {
   @Column({ name: 'legal_hold', default: false })
   legalHold!: boolean;
 
+  /** When true, portal check-in is blocked unless the desktop agent is sending heartbeats. */
+  @Column({ name: 'require_agent_for_checkin', type: 'boolean', default: false })
+  requireAgentForCheckin!: boolean;
+
+  /** When true, stopping/quitting the desktop agent auto-checks out an open work session. */
+  @Column({ name: 'auto_checkout_on_agent_stop', type: 'boolean', default: false })
+  autoCheckoutOnAgentStop!: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

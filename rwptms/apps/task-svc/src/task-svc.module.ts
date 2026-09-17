@@ -15,6 +15,7 @@ import {
   IssueActivity,
   Worklog,
   IssueSequence,
+  WorklogPeriodLock,
 } from './entities';
 import { TaskService } from './services/task.service';
 import { TaskStateMachineService } from './services/task-state-machine.service';
@@ -44,6 +45,7 @@ import { TaskRecurrenceCron } from './task-recurrence.cron';
           IssueWatcher,
           IssueStatusHistory,
           IssueActivity,
+          WorklogPeriodLock,
         ],
         autoLoadEntities: true,
         /** Use migrations (`pnpm migration:run:task-svc`). Set DATABASE_SYNC=true to opt in. */
@@ -63,6 +65,7 @@ import { TaskRecurrenceCron } from './task-recurrence.cron';
       IssueWatcher,
       IssueStatusHistory,
       IssueActivity,
+      WorklogPeriodLock,
     ]),
   ],
   controllers: [TaskSvcController],

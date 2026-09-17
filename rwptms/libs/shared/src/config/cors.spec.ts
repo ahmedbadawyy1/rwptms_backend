@@ -3,7 +3,20 @@
 import {
   buildCorsBaseHostPattern,
   createCorsOriginDelegate,
+  normalizeCorsBaseHost,
+  resolveCorsBaseHosts,
 } from './cors';
+
+describe('normalizeCorsBaseHost', () => {
+  it('strips scheme and path', () => {
+    expect(normalizeCorsBaseHost('https://taskio.digital/')).toBe(
+      'taskio.digital',
+    );
+    expect(normalizeCorsBaseHost('Staging.Taskio.Digital')).toBe(
+      'staging.taskio.digital',
+    );
+  });
+});
 
 describe('buildCorsBaseHostPattern', () => {
   const pattern = buildCorsBaseHostPattern('staging.taskio.digital');
@@ -29,6 +42,24 @@ describe('buildCorsBaseHostPattern', () => {
     const httpPattern = buildCorsBaseHostPattern('taskio.digital', true);
     expect(httpPattern.test('http://admin.taskio.digital')).toBe(true);
     expect(httpPattern.test('https://acme.taskio.digital')).toBe(true);
+  });
+});
+
+describe('resolveCorsBaseHosts', () => {
+  it('merges CORS_BASE_HOST CSV with ROOT_DOMAIN and dedupes', () => {
+    const config = {
+      get: (key: string) => {
+        if (key === 'CORS_BASE_HOST') {
+          return 'taskio.digital, staging.taskio.digital';
+        }
+        if (key === 'ROOT_DOMAIN') return 'taskio.digital';
+        return undefined;
+      },
+    };
+    expect(resolveCorsBaseHosts(config)).toEqual([
+      'taskio.digital',
+      'staging.taskio.digital',
+    ]);
   });
 });
 
@@ -76,7 +107,7 @@ describe('createCorsOriginDelegate', () => {
       baseHost: 'taskio.digital',
     });
     expect(result.allow).toBe(false);
-    expect(result.err?.message).toBe('Not allowed by CORS');
+    expect(result.err).toBeNull();
   });
 
   it('allows staging zone origins', async () => {
@@ -84,6 +115,50 @@ describe('createCorsOriginDelegate', () => {
       check('https://portal.staging.taskio.digital', {
         isProduction: true,
         baseHost: 'staging.taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('https://admin.staging.taskio.digital', {
+        isProduction: true,
+        baseHost: 'staging.taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('allows production admin/portal under taskio.digital', async () => {
+    await expect(
+      check('https://admin.taskio.digital', {
+        isProduction: true,
+        baseHost: 'taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('https://login.taskio.digital', {
+        isProduction: true,
+        baseHost: 'taskio.digital',
+      }),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('allows both production and staging zones from one CSV baseHost', async () => {
+    const opts = {
+      isProduction: true,
+      baseHost: 'taskio.digital,staging.taskio.digital',
+    };
+    await expect(
+      check('https://admin.taskio.digital', opts),
+    ).resolves.toEqual({ err: null, allow: true });
+    await expect(
+      check('https://admin.staging.taskio.digital', opts),
+    ).resolves.toEqual({ err: null, allow: true });
+  });
+
+  it('allows exact CORS_ORIGINS entries', async () => {
+    await expect(
+      check('https://admin.taskio.digital', {
+        isProduction: true,
+        baseHost: '',
+        exactOrigins: ['https://admin.taskio.digital'],
       }),
     ).resolves.toEqual({ err: null, allow: true });
   });
@@ -109,12 +184,12 @@ describe('createCorsOriginDelegate', () => {
       baseHost: 'staging.taskio.digital',
     });
     expect(result.allow).toBe(false);
-    expect(result.err?.message).toBe('Not allowed by CORS');
+    expect(result.err).toBeNull();
   });
 
-  it('requires a base host in production', () => {
+  it('requires a base host or exact origins in production', () => {
     expect(() =>
       createCorsOriginDelegate({ isProduction: true, baseHost: '' }),
-    ).toThrow(/CORS_BASE_HOST or ROOT_DOMAIN/);
+    ).toThrow(/CORS_BASE_HOST, ROOT_DOMAIN, or CORS_ORIGINS/);
   });
 });

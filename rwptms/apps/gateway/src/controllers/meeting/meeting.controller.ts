@@ -36,16 +36,20 @@ import { ApiEntitlementForbiddenResponse } from '../../common/swagger/api-error.
 import { ApiErrorEnvelopeDto } from '../../common/dto/api-envelope.dto';
 import {
   AddMeetingParticipantsDto,
+  CancelMeetingQueryDto,
   CreateMeetingDto,
   JoinMeetingDto,
   ListMeetingsQueryDto,
   MeetingLinksPatchDto,
+  SessionPingDto,
   UpdateMeetingDto,
   MeetingResponseDto,
   MeetingListResponseDto,
   MeetingJoinResponseDto,
   MeetingPasscodeResponseDto,
   MeetingSuccessResponseDto,
+  CreateInstantMeetingDto,
+  JoinByCodeDto,
 } from './dto';
 
 @ApiTags('Meetings')
@@ -76,15 +80,72 @@ export class MeetingController {
     return req?.requestId;
   }
 
+  @Post('instant')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Start an instant meeting (live now)' })
+  @ApiCreatedResponse({ type: MeetingResponseDto })
+  async createInstant(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: CreateInstantMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE_INSTANT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('resolve-code')
+  @ApiOperation({ summary: 'Resolve a meeting join code (authenticated preview)' })
+  async resolveCode(
+    @CurrentUser() user: IAuthUser,
+    @Query('code') code: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.RESOLVE_CODE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        code,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('join-by-code')
+  @ApiOperation({ summary: 'Join a meeting using a short meeting code' })
+  @ApiOkResponse({ type: MeetingJoinResponseDto })
+  async joinByCode(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: JoinByCodeDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.JOIN_BY_CODE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        code: body.code,
+        passcode: body.passcode,
+        mode: body.mode,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Create a scheduled meeting',
     description:
       'Creates a meeting with a shareable join link and optional passcode. ' +
+      'Optional `recurrence` creates a series with one fixed join link for every occurrence. ' +
       'Returns `passcode` once when `passcodeEnabled` is true. ' +
       'Invite org members and external guests immediately or later via POST …/participants. ' +
-      'Invitation emails include a `.ics` calendar attachment.',
+      'Invitation emails include a `.ics` calendar attachment (with RRULE when recurring).',
   })
   @ApiCreatedResponse({
     type: MeetingResponseDto,
@@ -162,6 +223,7 @@ export class MeetingController {
     description:
       'Host only. Rescheduling resets the 15-minute reminder sent flag. ' +
       'Toggling `passcodeEnabled` on returns a new `passcode` once. ' +
+      'For recurring meetings, pass `scope: "series"` (default) or `scope: "this"`. ' +
       'Invitees receive update emails when schedule or details change.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -213,13 +275,15 @@ export class MeetingController {
   @ApiOperation({
     summary: 'Cancel a meeting',
     description:
-      'Host only. Sets status to `cancelled`, ends the LiveKit room, and emails all invitees.',
+      'Host only. Sets status to `cancelled`, ends the LiveKit room, and emails all invitees. ' +
+      'For recurring meetings, use `?scope=this` (default) or `?scope=series`.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: MeetingSuccessResponseDto })
   async cancel(
     @CurrentUser() user: IAuthUser,
     @Param('id', ParseUUIDPipe) meetingId: string,
+    @Query() query: CancelMeetingQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -227,6 +291,7 @@ export class MeetingController {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,
+        scope: query.scope,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -318,6 +383,8 @@ export class MeetingController {
     description:
       'Returns LiveKit credentials for the logged-in org member. ' +
       'Pass `passcode` when `passcodeEnabled` is true. ' +
+      'Multi-device: use `mode=switch` (move call here) or `mode=additional` (join muted on a second device). ' +
+      '`mode=auto` (default) returns 409 `ALREADY_IN_MEETING` if another device is already connected — call GET …/sessions/me first. ' +
       'First join transitions meeting status from `scheduled` to `live`. ' +
       'Connect with `@livekit/components-react` using `livekitToken` and `livekitWsUrl`.',
   })
@@ -326,7 +393,8 @@ export class MeetingController {
   @ApiEntitlementForbiddenResponse()
   @ApiConflictResponse({
     type: ApiErrorEnvelopeDto,
-    description: 'Meeting ended/cancelled or room at capacity (`ROOM_FULL`).',
+    description:
+      'Meeting ended/cancelled, room full (`ROOM_FULL`), or already connected (`ALREADY_IN_MEETING`).',
   })
   async join(
     @CurrentUser() user: IAuthUser,
@@ -340,6 +408,86 @@ export class MeetingController {
         orgId: user.orgId,
         meetingId,
         passcode: body.passcode,
+        mode: body.mode,
+        device: body.device,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/sessions/me')
+  @ApiOperation({
+    summary: 'List my device sessions in this meeting',
+    description:
+      'Call from the lobby before join. When `alreadyInMeeting` is true, show Switch / Join as another device UI.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ description: '{ alreadyInMeeting, participantId, devices[] }' })
+  async sessionsMe(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSIONS_ME, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/sessions/:sessionId/leave')
+  @ApiOperation({
+    summary: 'Leave this device session only',
+    description:
+      'Disconnects one device. If it was the last device, the person leaves the meeting.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'sessionId', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingSuccessResponseDto })
+  async leaveSession(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSION_LEAVE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/sessions/:sessionId/ping')
+  @ApiOperation({
+    summary: 'Heartbeat for a device session',
+    description:
+      'Call every ~30s while connected so the session is not pruned as stale (2 min).',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'sessionId', format: 'uuid' })
+  async pingSession(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Body() body: SessionPingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SESSION_PING, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId,
+        micEnabled: body.micEnabled,
+        cameraEnabled: body.cameraEnabled,
+        speakerEnabled: body.speakerEnabled,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -348,7 +496,8 @@ export class MeetingController {
   @Post(':id/leave')
   @ApiOperation({
     summary: 'Leave meeting',
-    description: 'Marks the caller’s participant row as left (`leftAt` timestamp).',
+    description:
+      'Leaves on **all** devices for this user. To leave one device only, use POST …/sessions/:sessionId/leave.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: MeetingSuccessResponseDto })
@@ -382,6 +531,113 @@ export class MeetingController {
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/waiting')
+  @ApiOperation({ summary: 'List guests waiting for host admit (host only)' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  async listWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_LIST, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/admit-all')
+  @ApiOperation({ summary: 'Admit all waiting guests (host only)' })
+  async admitAllWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT_ALL, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/:ticketId/admit')
+  @ApiOperation({ summary: 'Admit a waiting guest (host only)' })
+  async admitWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        ticketId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/waiting/:ticketId/deny')
+  @ApiOperation({ summary: 'Deny a waiting guest (host only)' })
+  async denyWaiting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_DENY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        ticketId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/lock')
+  @ApiOperation({ summary: 'Lock meeting — block new joiners (host only)' })
+  async lockMeeting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LOCK, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/unlock')
+  @ApiOperation({ summary: 'Unlock meeting (host only)' })
+  async unlockMeeting(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UNLOCK, {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,

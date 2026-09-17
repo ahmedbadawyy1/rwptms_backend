@@ -239,8 +239,8 @@ services:
       - '7880:7880'
       - '7881:7881/tcp'
       - '7882:7882/udp'
-      # WebRTC media (must match rtc.port_range_* in livekit.yaml). Without this, media fails after signaling.
-      - '50000-50200:50000-50200/udp'
+      # WebRTC media (must match rtc.port_range_*). Override via LIVEKIT_RTC_PORT_RANGE_* if host ports are busy.
+      - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}/udp'
     # Generate config so local egress + browser can both ICE.
     # LIVEKIT_NODE_IP must be your Mac LAN IP (e.g. 192.168.1.6), NOT 127.0.0.1 —
     # room-composite Chrome inside egress cannot complete ICE to loopback/WAN STUN alone.
@@ -290,12 +290,16 @@ services:
     # Overriding it causes room-composite egress to fail with "pactl: Connection refused".
     image: ${LIVEKIT_EGRESS_IMAGE:-livekit/egress:v1.8.4}
     restart: unless-stopped
+    # Share LiveKit's network namespace so room-composite Chrome can ICE to the SFU
+    # on Docker Desktop (avoids EGRESS_ABORTED / "Start signal not received").
+    # Do not set `networks:` when using network_mode: service:*.
+    network_mode: service:livekit
     environment:
       LIVEKIT_PREFER_SOFTWARE: 'true'
       EGRESS_CONFIG_BODY: |
         api_key: ${LIVEKIT_API_KEY:-devkey}
         api_secret: ${LIVEKIT_API_SECRET:-devkey_secret_change_me}
-        ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
+        ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://127.0.0.1:7880}
         insecure: true
         redis:
           address: redis:6379
@@ -305,8 +309,6 @@ services:
     depends_on:
       - livekit
       - redis
-    networks:
-      - rwptms_network
 
   nats:
     image: nats:2.10-alpine

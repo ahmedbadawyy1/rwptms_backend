@@ -6,7 +6,10 @@ Base URL: **`/v1`**. Authenticated routes require **`Authorization: Bearer <acce
 |-----|---------|
 | [30-meetings.md](./30-meetings.md) | HTTP API reference |
 | [36-meeting-collab-features.md](./36-meeting-collab-features.md) | Chat, recording audit, attachments, whiteboard, live doc (API) |
+| [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md) | **Recurring meetings FE handoff** — create UI, fixed link, edit/cancel scope |
+| [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md) | **Multi-device / Switch device FE handoff** — Meet-parity UX |
 | [meeting-room-collab-ui.md](../frontend/apps/meeting-svc/meeting-room-collab-ui.md) | **Frontend handoff** — room UI, entitlements, Socket.IO, QA |
+| [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md) | **Meet hub** — instant, join code, open guest link, waiting room |
 | [26-communication-frontend-integration.md](./26-communication-frontend-integration.md) | LiveKit / Socket.IO patterns (shared with comm voice) |
 | Swagger | `GET /api/docs` → tags **Meetings**, **Meetings — Public**, **Meetings — Collaboration** |
 
@@ -19,9 +22,11 @@ A **Zoom-style meeting experience** inside RWPTMS:
 | Capability | Backend support |
 |------------|-----------------|
 | Schedule meetings | `POST /v1/meetings` |
+| Recurring meetings | Optional `recurrence` on create (`daily` / `weekly` / `monthly`) |
+| Fixed series join link | Same `joinUrl` for every occurrence |
 | Invite org members + external emails | `participantUserIds`, `externalEmails`, `POST …/participants` |
-| Email invite + `.ics` calendar file | `meeting.invited` → notif-svc |
-| Optional 15-min reminder email | `reminderEmail15MinBefore` on create |
+| Email invite + `.ics` calendar file | `meeting.invited` → notif-svc (includes `RRULE` when recurring) |
+| Optional 15-min reminder email | `reminderEmail15MinBefore` — fires before **each** occurrence |
 | Share link + optional passcode | `joinUrl`, `passcodeEnabled` |
 | Anyone with link can join | Public `POST /v1/public/meetings/:joinToken/join` |
 | HD audio/video | LiveKit (same stack as Communication voice) |
@@ -98,14 +103,37 @@ Show host controls (End meeting, Invite, Copy link, Passcode) only when `meeting
 | Start / end | `startsAt`, `endsAt` | ISO 8601 UTC |
 | Timezone | `timezone` | IANA, e.g. `Africa/Cairo` |
 | Require passcode | `passcodeEnabled` | Default `true` |
-| Email reminder 15 min before | `reminderEmail15MinBefore` | Default `false` |
-| Invite teammates | `participantUserIds[]` | From `GET /v1/users/org-peers` |
-| Invite external | `externalEmails[]` | Valid emails |
+| Reminder | `reminderEmail15MinBefore` | Email ~15 min before **each** occurrence |
+| Recurrence | `recurrence` | Optional; see below |
+| Invitees | `participantUserIds`, `externalEmails` | Optional at create |
+
+**Recurrence UI**
+
+| Control | API |
+|---------|-----|
+| Off / Daily / Weekly / Monthly | `recurrence.frequency` |
+| Every N | `recurrence.interval` (default 1) |
+| Weekdays (weekly) | `recurrence.byWeekday` e.g. `["MO","WE","FR"]` |
+| Ends on date | `recurrence.until` (`YYYY-MM-DD`) |
+| Or ends after N | `recurrence.count` (`2`–`52`) |
+
+Require `until` and/or `count`. After create, show and copy **`joinUrl` once** — it stays valid for the whole series (`isRecurring`, `seriesId`).
+
+**Edit / cancel recurring**
+
+| Action | API |
+|--------|-----|
+| Edit series title / passcode / reminder | `PATCH /v1/meetings/:id` with `scope: "series"` (default) |
+| Reschedule one occurrence | `PATCH …` with `scope: "this"` + new times |
+| Cancel one occurrence | `DELETE /v1/meetings/:id?scope=this` |
+| Cancel entire series | `DELETE /v1/meetings/:id?scope=series` |
+
+Guest route `/meet/join/:joinToken` uses the fixed series token; preview/join resolve to the live or next occurrence automatically.
 
 After `POST /v1/meetings`:
 
 1. Show **one-time** passcode banner if `passcodeEnabled` (user will not see it again except regenerate).
-2. Show **Copy join link** (`joinUrl`).
+2. Show **Copy join link** (`joinUrl`) — for recurring meetings this link is fixed for the whole series.
 3. Redirect to `/meetings/:id`.
 
 ### 4.3 Lobby (`/meetings/:id` — before LiveKit)

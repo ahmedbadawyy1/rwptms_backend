@@ -82,6 +82,19 @@ export class AgentHeartbeatResponseDto extends ApiSuccessEnvelopeDto {
   data!: AgentHeartbeatDataDto;
 }
 
+export class AgentPresenceOfflineDataDto {
+  @ApiProperty({ example: true })
+  ok!: boolean;
+
+  @ApiProperty({ example: false })
+  agentRunning!: boolean;
+}
+
+export class AgentPresenceOfflineResponseDto extends ApiSuccessEnvelopeDto {
+  @ApiProperty({ type: AgentPresenceOfflineDataDto })
+  data!: AgentPresenceOfflineDataDto;
+}
+
 export class AgentPaginatedResponseDto extends ApiSuccessEnvelopeDto {
   @ApiProperty({ type: [AgentRegisterDataDto] })
   data!: AgentRegisterDataDto[];

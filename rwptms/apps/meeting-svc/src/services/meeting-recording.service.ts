@@ -415,7 +415,7 @@ export class MeetingRecordingService {
         // Terminal LiveKit states (failed/complete/missing) cannot be stopped —
         // mark failed so the host can start a new recording.
         if (
-          /does not exist|not found|unavailable|EGRESS_FAILED|cannot be stopped|already|complete/i.test(
+          /does not exist|not found|unavailable|EGRESS_FAILED|EGRESS_ABORTED|cannot be stopped|already|complete/i.test(
             message,
           )
         ) {

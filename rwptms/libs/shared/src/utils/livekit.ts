@@ -27,6 +27,8 @@ export interface LivekitTokenOptions {
   canPublishData?: boolean;
   /** Track sources as protocol enum numbers or JWT string names (camera, microphone, …). */
   canPublishSources?: Array<string | number>;
+  /** Opaque JSON metadata string attached to the AccessToken. */
+  metadata?: string;
 }
 
 function normalizeCanPublishSources(
@@ -73,7 +75,7 @@ export async function generateLivekitToken(
     AccessToken: new (
       apiKey: string,
       apiSecret: string,
-      opts: { identity: string; name: string },
+      opts: { identity: string; name: string; metadata?: string },
     ) => {
       addGrant: (grant: Record<string, unknown>) => void;
       toJwt: () => Promise<string>;
@@ -83,6 +85,7 @@ export async function generateLivekitToken(
   const at = new AccessToken(config.apiKey, config.apiSecret, {
     identity: options.identity,
     name: options.name,
+    ...(options.metadata ? { metadata: options.metadata } : {}),
   });
 
   const canPublishSources = options.canPublishSources?.length
@@ -137,6 +140,22 @@ export async function ensureLivekitRoom(
     const msg = (err as Error)?.message ?? String(err);
     if (/already exists|already exist|duplicate|409|exists/i.test(msg)) {
       return;
+    }
+    const cause = (err as { cause?: { code?: string; message?: string } })
+      ?.cause;
+    const causeMsg = cause?.message ?? '';
+    const code = cause?.code ?? '';
+    if (
+      code === 'ECONNREFUSED' ||
+      /ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET/i.test(
+        `${msg} ${causeMsg}`,
+      )
+    ) {
+      const unavailable = new Error(
+        'LiveKit is unavailable. Start it with: docker compose up -d livekit',
+      );
+      (unavailable as Error & { code?: string }).code = 'SERVICE_UNAVAILABLE';
+      throw unavailable;
     }
     throw err;
   }
@@ -314,4 +333,31 @@ export async function sendLivekitRoomData(
     topic,
     destinationIdentities,
   });
+}
+
+export async function removeLivekitParticipant(
+  config: LivekitConfig,
+  roomName: string,
+  identity: string,
+): Promise<void> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { RoomServiceClient } = require('livekit-server-sdk') as {
+      RoomServiceClient: new (
+        host: string,
+        key: string,
+        secret: string,
+      ) => {
+        removeParticipant: (room: string, identity: string) => Promise<void>;
+      };
+    };
+    const client = new RoomServiceClient(
+      config.httpUrl,
+      config.apiKey,
+      config.apiSecret,
+    );
+    await client.removeParticipant(roomName, identity);
+  } catch {
+    // non-fatal — participant may already be gone
+  }
 }

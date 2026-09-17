@@ -9,8 +9,18 @@
 
 **→ [Meeting room collaboration UI](./meeting-room-collab-ui.md)** — full guide for chat, reactions, cloud recording, host moderation, attachments, whiteboard, live notes, entitlements, layout, Socket.IO, and QA checklist.
 
+**→ [Recurring meetings FE handoff](./recurring-meetings-frontend.md)** — create recurrence UI, fixed series join link, list/detail badges, edit/cancel scope dialogs, types, and QA.
+
+**→ [Multi-device / Switch device FE handoff](./multi-device-sessions-frontend.md)** — Already-in-meeting sheet, switch vs additional, muted second device, roster merge, Moved + Rejoin.
+
+**→ [Taskio Meet hub](./meet-hub-frontend.md)** — `/meet` home, instant meet, join by code, open guest link, waiting room, lock/kick.
+
+**→ [Org admin Meet settings](./meet-org-admin-settings.md)** — `/admin/settings/meet`, policy lock/open.
+
+**→ [Standalone Meet app (meet.taskio.digital)](./taskio-meet-standalone-frontend.md)** — separate FE repo, brand/logo, professional UI, deploy.
+
 Base A/V: [api/31-meetings-frontend-integration.md](../../../api/31-meetings-frontend-integration.md)  
-API reference: [api/36-meeting-collab-features.md](../../../api/36-meeting-collab-features.md)
+API reference: [api/30-meetings.md](../../../api/30-meetings.md) · [api/36-meeting-collab-features.md](../../../api/36-meeting-collab-features.md)
 
 ---
 
@@ -18,10 +28,13 @@ API reference: [api/36-meeting-collab-features.md](../../../api/36-meeting-colla
 
 | Route | Auth | What to build |
 |-------|------|---------------|
+| `/meet` | JWT | Meet hub (see [meet-hub-frontend.md](./meet-hub-frontend.md)) |
 | `/meetings` | JWT | Upcoming / past list |
-| `/meetings/new` | JWT | Schedule form |
+| `/meetings/new` | JWT | Schedule form (default passcode off) |
 | `/meetings/:id` | JWT | Lobby → in-room shell |
-| `/meet/join/:joinToken` | Public guest | Guest lobby → same room shell |
+| `/meet/join/:joinToken` | Public guest | Open guest lobby → room shell |
+| `/meet/join?code=` | Public | Join by meeting code |
+| `/admin/settings/meet` | org_admin | Meet policy |
 
 Share link format: `{PUBLIC_APP_URL}/meet/join/{joinToken}`
 

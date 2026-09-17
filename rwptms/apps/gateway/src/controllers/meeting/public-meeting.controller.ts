@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   ParseUUIDPipe,
@@ -12,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiCreatedResponse,
   ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -37,6 +40,11 @@ import {
   GuestChatDto,
   LiveDocWriteRequestDto,
 } from './dto/meeting-features.dto';
+import {
+  CreatePublicInstantMeetingDto,
+  HostClaimDto,
+  HostSecretDto,
+} from './dto/meet-hub.dto';
 
 @ApiTags('Meetings — Public')
 @ApiExtraModels(MeetingPublicPreviewResponseDto, MeetingLivekitJoinResponseDto)
@@ -70,6 +78,199 @@ export class PublicMeetingController {
         message: `Host organization plan does not include ${featureKey}`,
       });
     }
+  }
+
+  @Post('instant')
+  @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Create an instant meeting without login (Taskio Meet)',
+    description:
+      'Google Meet–style: anyone can start a meeting. Returns LiveKit tokens plus a ' +
+      '`hostSecret` (store in the browser; required for host controls). ' +
+      'Portal JWT `POST /v1/meetings/instant` is unchanged.',
+  })
+  @ApiCreatedResponse({ description: 'Meeting created; includes hostSecret once.' })
+  async createPublicInstant(
+    @Body() body: CreatePublicInstantMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE_PUBLIC_INSTANT, body),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/waiting')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'List waiting guests (hostSecret, no JWT)' })
+  async hostWaitingList(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_LIST, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/waiting/admit-all')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Admit all waiting guests (hostSecret)' })
+  async hostAdmitAll(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT_ALL, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/waiting/:ticketId/admit')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Admit waiting guest (hostSecret)' })
+  async hostAdmit(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT, {
+        meetingId,
+        ticketId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/waiting/:ticketId/deny')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Deny waiting guest (hostSecret)' })
+  async hostDeny(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_DENY, {
+        meetingId,
+        ticketId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/lock')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Lock meeting (hostSecret)' })
+  async hostLock(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LOCK, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/unlock')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Unlock meeting (hostSecret)' })
+  async hostUnlock(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UNLOCK, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/end')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({ summary: 'End meeting for everyone (hostSecret)' })
+  async hostEnd(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('by-code/:code')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Preview meeting by short code (no auth)' })
+  async previewByCode(
+    @Param('code') code: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.PUBLIC_PREVIEW_BY_CODE, {
+        code,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('by-code/:code/join')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Join meeting as guest by short code (no auth)' })
+  async guestJoinByCode(
+    @Param('code') code: string,
+    @Body() body: GuestJoinMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.GUEST_JOIN_BY_CODE, {
+        code,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('by-code/:code/waiting/:ticketId')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @ApiOperation({ summary: 'Poll waiting room status (guest, by code)' })
+  async pollWaitingByCode(
+    @Param('code') code: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_POLL, {
+        ticketId,
+        code,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
   }
 
   @Get(':joinToken')
@@ -109,6 +310,44 @@ export class PublicMeetingController {
       this.meetingClient.send(NATS_PATTERNS.MEETING.GUEST_JOIN, {
         joinToken,
         ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':joinToken/host')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Re-join as host with hostSecret (no JWT)',
+    description: 'Use after refresh when the host still has hostSecret in local storage.',
+  })
+  async hostClaim(
+    @Param('joinToken') joinToken: string,
+    @Body() body: HostClaimDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.HOST_CLAIM, {
+        joinToken,
+        hostSecret: body.hostSecret,
+        displayName: body.displayName,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':joinToken/waiting/:ticketId')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @ApiOperation({ summary: 'Poll waiting room status (guest, by join link)' })
+  async pollWaiting(
+    @Param('joinToken') joinToken: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_POLL, {
+        joinToken,
+        ticketId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

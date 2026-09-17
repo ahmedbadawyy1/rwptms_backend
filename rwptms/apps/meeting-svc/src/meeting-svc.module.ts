@@ -14,6 +14,8 @@ import {
   MeetingEngagementEvent,
   MeetingAttachment,
   MeetingModerationEvent,
+  OrgMeetPolicy,
+  PersonalMeetOrg,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
@@ -31,6 +33,9 @@ import { LiveDocPermissionService } from './services/live-doc-permission.service
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
 import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
+import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron.service';
+import { OrgMeetPolicyService } from './services/org-meet-policy.service';
+import { PersonalMeetOrgService } from './services/personal-meet-org.service';
 
 @Module({
   imports: [
@@ -52,6 +57,8 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
           MeetingEngagementEvent,
           MeetingAttachment,
           MeetingModerationEvent,
+          OrgMeetPolicy,
+          PersonalMeetOrg,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -67,12 +74,15 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
       MeetingEngagementEvent,
       MeetingAttachment,
       MeetingModerationEvent,
+      OrgMeetPolicy,
+      PersonalMeetOrg,
     ]),
   ],
   controllers: [MeetingSvcController, MeetingHttpController],
   providers: [
     MeetingService,
     ReminderCronService,
+    MeetingRecurrenceCronService,
     RedisService,
     MeetingSessionService,
     ChatService,
@@ -86,6 +96,8 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
     WhiteboardPermissionService,
     LiveDocPermissionService,
     MeetingModerationService,
+    OrgMeetPolicyService,
+    PersonalMeetOrgService,
     MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',

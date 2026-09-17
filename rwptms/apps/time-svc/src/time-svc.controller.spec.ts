@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { of } from 'rxjs';
 import { RpcException } from '@nestjs/microservices';
+import { NATS_PATTERNS } from '@rwptms/shared';
 import { TimeSvcController } from './time-svc.controller';
 import {
   AttendanceDispute,
@@ -80,7 +81,21 @@ describe('TimeSvcController', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    mockAgentClient.send.mockReturnValue(of({ activeSecs: 0, idleSecs: 0 }));
+    mockAgentClient.send.mockImplementation((pattern: string) => {
+      if (pattern === NATS_PATTERNS.AGENT.IS_ONLINE) {
+        return of({ online: true });
+      }
+      return of({ activeSecs: 0, idleSecs: 0 });
+    });
+    mockUserClient.send.mockImplementation((pattern: string) => {
+      if (pattern === NATS_PATTERNS.USER.GET_ORG) {
+        return of({
+          requireAgentForCheckin: false,
+          autoCheckoutOnAgentStop: false,
+        });
+      }
+      return of({ teamIds: [] });
+    });
     mockWorkforcePolicy.resolveShiftForDate.mockResolvedValue(null);
     mockWorkforcePolicy.resolveLocationPolicy.mockResolvedValue(null);
     mockWorkforcePolicy.resolveWorkModePolicy.mockResolvedValue(null);
@@ -118,6 +133,7 @@ describe('TimeSvcController', () => {
         { provide: DataSource, useValue: mockDataSource },
         { provide: 'EVENT_CLIENT', useValue: mockEventClient },
         { provide: 'AGENT_SERVICE', useValue: mockAgentClient },
+        { provide: 'TASK_SERVICE', useValue: { send: jest.fn(() => of({})) } },
         { provide: 'USER_SERVICE', useValue: mockUserClient },
         { provide: WorkforcePolicyService, useValue: mockWorkforcePolicy },
       ],
@@ -128,6 +144,28 @@ describe('TimeSvcController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('rejects checkin when agent is required and not running', async () => {
+    mockRepo.findOne.mockResolvedValueOnce(null);
+    mockUserClient.send.mockImplementation(() =>
+      of({ requireAgentForCheckin: true, autoCheckoutOnAgentStop: false }),
+    );
+    mockAgentClient.send.mockImplementation(() => of({ online: false }));
+
+    try {
+      await controller.checkin({
+        userId: 'user-1',
+        orgId: 'org-1',
+        timezone: 'UTC',
+      });
+      throw new Error('expected AGENT_NOT_RUNNING');
+    } catch (err) {
+      expect(err).toBeInstanceOf(RpcException);
+      expect((err as RpcException).getError()).toMatchObject({
+        code: 'AGENT_NOT_RUNNING',
+      });
+    }
   });
 
   it('rejects checkin when location is out of range', async () => {

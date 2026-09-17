@@ -3,6 +3,8 @@
 Base URL: `/v1`. Authenticated routes require `Authorization: Bearer <access_token>`.
 
 Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)  
+Recurring meetings FE handoff: [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md)  
+Multi-device / Switch device FE handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md)  
 Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)
 
 Swagger tags: **Meetings**, **Meetings — Public**, **Meetings — Collaboration**
@@ -15,9 +17,10 @@ Scheduled video meetings with:
 
 - Org member invites + external guest emails
 - Open join link (`/meet/join/:joinToken`) with optional passcode
+- **Optional recurrence** (daily / weekly / monthly) with a **fixed join link** for the whole series
 - LiveKit audio/video (same stack as Communication voice)
-- Email invitations with `.ics` calendar attachment
-- Optional 15-minute reminder email (`reminderEmail15MinBefore`)
+- Email invitations with `.ics` calendar attachment (includes `RRULE` when recurring)
+- Optional 15-minute reminder email before **each** occurrence (`reminderEmail15MinBefore`)
 
 ---
 
@@ -25,17 +28,32 @@ Scheduled video meetings with:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/v1/meetings` | Create meeting |
+| POST | `/v1/meetings` | Create meeting (optional `recurrence`) |
 | GET | `/v1/meetings?filter=upcoming\|past` | List meetings for current user |
 | GET | `/v1/meetings/:id` | Meeting detail + participants |
-| PATCH | `/v1/meetings/:id` | Update meeting |
-| DELETE | `/v1/meetings/:id` | Cancel meeting |
+| PATCH | `/v1/meetings/:id` | Update meeting (`scope=this\|series`) |
+| DELETE | `/v1/meetings/:id?scope=this\|series` | Cancel occurrence or whole series |
 | POST | `/v1/meetings/:id/participants` | Add internal `userIds` and/or external `emails` |
 | DELETE | `/v1/meetings/:id/participants/:participantId` | Remove invitee |
-| POST | `/v1/meetings/:id/regenerate-passcode` | New passcode (host) |
-| POST | `/v1/meetings/:id/join` | Join as logged-in user → LiveKit token |
-| POST | `/v1/meetings/:id/leave` | Leave meeting |
+| POST | `/v1/meetings/:id/regenerate-passcode` | New passcode (host; applies across series) |
+| POST | `/v1/meetings/:id/join` | Join (`mode=auto\|switch\|additional`) → LiveKit token |
+| GET | `/v1/meetings/:id/sessions/me` | My device sessions (already-in-meeting detection) |
+| POST | `/v1/meetings/:id/sessions/:sessionId/ping` | Device heartbeat (~30s) |
+| POST | `/v1/meetings/:id/sessions/:sessionId/leave` | Leave this device only |
+| POST | `/v1/meetings/:id/leave` | Leave on all devices |
 | POST | `/v1/meetings/:id/end` | End meeting (host) |
+| POST | `/v1/meetings/instant` | Start instant meeting (live now) |
+| GET | `/v1/meetings/resolve-code?code=` | Resolve short meeting code (member) |
+| POST | `/v1/meetings/join-by-code` | Join by code (member) |
+| GET | `/v1/meetings/:id/waiting` | Waiting room queue (host) |
+| POST | `/v1/meetings/:id/waiting/admit-all` | Admit all waiting |
+| POST | `/v1/meetings/:id/waiting/:ticketId/admit` | Admit one |
+| POST | `/v1/meetings/:id/waiting/:ticketId/deny` | Deny one |
+| POST | `/v1/meetings/:id/lock` | Lock meeting (host) |
+| POST | `/v1/meetings/:id/unlock` | Unlock meeting (host) |
+| GET/PATCH | `/v1/admin/meet/policy` | Org admin Meet policy (org_admin) |
+
+Meeting responses include `meetingCode`, `kind` (`scheduled` \| `instant`). Default `passcodeEnabled` for **new** meetings is `false`.
 
 ### Create body
 
@@ -49,9 +67,27 @@ Scheduled video meetings with:
   "passcodeEnabled": true,
   "reminderEmail15MinBefore": true,
   "participantUserIds": ["uuid"],
-  "externalEmails": ["guest@example.com"]
+  "externalEmails": ["guest@example.com"],
+  "recurrence": {
+    "frequency": "weekly",
+    "interval": 1,
+    "byWeekday": ["MO", "WE", "FR"],
+    "until": "2026-12-31"
+  }
 }
 ```
+
+Omit `recurrence` for a one-off meeting.
+
+**Recurrence fields**
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `frequency` | yes | `daily` \| `weekly` \| `monthly` |
+| `interval` | no | Default `1` (every N periods) |
+| `byWeekday` | no | Weekly only: `MO`…`SU` |
+| `until` | until **or** count | `YYYY-MM-DD` (max 90 days from first start) |
+| `count` | until **or** count | `2`–`52` |
 
 ### Create response (excerpt)
 
@@ -64,11 +100,55 @@ Scheduled video meetings with:
   "passcodeEnabled": true,
   "reminderEmail15MinBefore": true,
   "status": "scheduled",
-  "livekitRoom": "rwptms-meeting-..."
+  "livekitRoom": "rwptms-meeting-...",
+  "isRecurring": true,
+  "seriesId": "uuid",
+  "occurrenceIndex": 0,
+  "recurrence": {
+    "frequency": "weekly",
+    "interval": 1,
+    "byWeekday": ["MO", "WE", "FR"],
+    "until": "2026-12-31"
+  }
 }
 ```
 
 `passcode` is returned once at create/regenerate/toggle-on only.
+
+**Fixed join link:** `joinUrl` / `joinToken` belong to the series. Guests always use the same URL; the backend resolves the live or next upcoming occurrence.
+
+### Multi-device join (authenticated)
+
+Call `GET /v1/meetings/:id/sessions/me` from the lobby. If `alreadyInMeeting`, show Switch / Join as another device.
+
+```json
+POST /v1/meetings/:id/join
+{
+  "mode": "switch",
+  "device": { "label": "iPhone", "platform": "ios" },
+  "passcode": "482913"
+}
+```
+
+| `mode` | Behavior |
+|--------|----------|
+| `auto` (default) | Join if free; **409 `ALREADY_IN_MEETING`** if another device is connected |
+| `switch` | Move call to this device; displace others; LiveKit identity `u:{userId}` |
+| `additional` | Second device; identity `u:{userId}:s:{sessionId}`; `mediaDefaults` all off |
+
+Response includes `sessionId`, `joinMode`, `mediaDefaults`, `devices`, `displacedSessionIds`.
+
+Ping while connected: `POST /v1/meetings/:id/sessions/:sessionId/ping` every ~30s.  
+Leave one device: `POST /v1/meetings/:id/sessions/:sessionId/leave`.  
+Leave all: `POST /v1/meetings/:id/leave`.
+
+Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md).
+
+### Update / cancel scope
+
+- `PATCH /v1/meetings/:id` with `"scope": "series"` (default for recurring) or `"scope": "this"`
+- `DELETE /v1/meetings/:id?scope=this` — cancel one occurrence (default)
+- `DELETE /v1/meetings/:id?scope=series` — cancel the whole series
 
 ---
 
@@ -76,8 +156,36 @@ Scheduled video meetings with:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/v1/public/meetings/:joinToken` | Preview (no passcode value) |
-| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token |
+| **POST** | **`/v1/public/meetings/instant`** | **Create instant meeting without login (Taskio Meet).** Returns LiveKit tokens + `hostSecret` (once). Portal JWT create is unchanged. |
+| POST | `/v1/public/meetings/:joinToken/host` | Re-join as host with `hostSecret` |
+| POST | `/v1/public/meetings/host/:meetingId/waiting` | List waiting (body: `{ hostSecret }`) |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/:ticketId/admit` | Admit waiting guest |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/:ticketId/deny` | Deny waiting guest |
+| POST | `/v1/public/meetings/host/:meetingId/waiting/admit-all` | Admit all |
+| POST | `/v1/public/meetings/host/:meetingId/lock` | Lock room |
+| POST | `/v1/public/meetings/host/:meetingId/unlock` | Unlock room |
+| POST | `/v1/public/meetings/host/:meetingId/end` | End meeting for everyone |
+| GET | `/v1/public/meetings/:joinToken` | Preview (no passcode value); resolves series → next/live occurrence |
+| POST | `/v1/public/meetings/:joinToken/join` | Guest join → LiveKit token or `{ status: "waiting", waitingTicketId }` |
+| GET | `/v1/public/meetings/:joinToken/waiting/:ticketId` | Poll waiting room |
+| GET | `/v1/public/meetings/by-code/:code` | Preview by short code |
+| POST | `/v1/public/meetings/by-code/:code/join` | Guest join by code |
+| GET | `/v1/public/meetings/by-code/:code/waiting/:ticketId` | Poll waiting (by code) |
+
+### Public create body
+
+```json
+{
+  "displayName": "Alex",
+  "title": "Quick sync",
+  "passcodeEnabled": false,
+  "waitingRoomEnabled": false
+}
+```
+
+Response includes `meetingId`, `meetingCode`, `joinToken`, `joinUrl`, `livekitToken`, `livekitWsUrl`, `participantId`, and **`hostSecret`** (store in the browser for host controls; not returned again).
+
+**Portal meetings module is unchanged** — org members still use JWT `POST /v1/meetings` and `POST /v1/meetings/instant`.
 
 ### Guest join body
 
@@ -89,7 +197,19 @@ Scheduled video meetings with:
 }
 ```
 
-`passcode` required only when `passcodeEnabled` is true on the meeting.
+`passcode` required only when `passcodeEnabled` is true on the meeting (or org policy requires passcode).
+
+Preview also returns `guestJoinAllowed`, `meetEnabled`, `meetingCode`.
+
+### Policy errors
+
+| Code | Meaning |
+|------|---------|
+| `MEET_ORG_DISABLED` | Org disabled Meet |
+| `MEET_POLICY_LOCKED` | Org policy blocked action |
+| `MEETING_LOCKED` | Host locked the room |
+
+Hub FE handoff: [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md)
 
 ---
 
@@ -97,10 +217,10 @@ Scheduled video meetings with:
 
 | Event | When |
 |-------|------|
-| `meeting.invited` | Participant added |
+| `meeting.invited` | Participant added (ICS may include `RRULE`) |
 | `meeting.updated` | Meeting updated |
 | `meeting.cancelled` | Meeting cancelled |
-| `meeting.reminder_due` | ~15 min before start (if opted in) |
+| `meeting.reminder_due` | ~15 min before **each** occurrence start (if opted in) |
 
 ---
 
@@ -109,6 +229,7 @@ Scheduled video meetings with:
 - Microservice: `meeting-svc`
 - Database: `rwptms_meeting` (port `5445` local)
 - Env: `MEETING_DB_URL`, `LIVEKIT_*`, `PUBLIC_APP_URL`
+- Cron: daily spawn keeps an ~8-week window of upcoming occurrences materialized
 
 ```bash
 docker compose up -d postgres-meeting nats livekit

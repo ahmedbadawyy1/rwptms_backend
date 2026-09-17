@@ -7,3 +7,4 @@ export * from './issue-attachment.entity';
 export * from './issue-watcher.entity';
 export * from './issue-status-history.entity';
 export * from './issue-activity.entity';
+export * from './worklog-period-lock.entity';

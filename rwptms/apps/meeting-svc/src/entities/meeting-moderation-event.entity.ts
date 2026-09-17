@@ -11,6 +11,7 @@ export const MEETING_MODERATION_ACTIONS = [
   'mute_participant',
   'allow_unmute_changed',
   'request_unmute',
+  'kick_participant',
 ] as const;
 
 export type MeetingModerationAction =

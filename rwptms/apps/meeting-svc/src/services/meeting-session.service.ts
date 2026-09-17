@@ -6,6 +6,30 @@ import {
 } from '../constants/meeting.enums';
 import { RedisService } from './redis.service';
 
+export type MeetingDevicePlatform =
+  | 'web'
+  | 'ios'
+  | 'android'
+  | 'desktop'
+  | 'unknown';
+
+export type MeetingDeviceRole = 'primary' | 'secondary';
+
+export interface MeetingDeviceSession {
+  sessionId: string;
+  participantId: string;
+  userId: string;
+  identity: string;
+  deviceLabel: string;
+  platform: MeetingDevicePlatform;
+  role: MeetingDeviceRole;
+  connectedAt: string;
+  lastSeenAt: string;
+  micEnabled?: boolean;
+  cameraEnabled?: boolean;
+  speakerEnabled?: boolean;
+}
+
 export interface SessionParticipant {
   participantId: string;
   userId?: string | null;
@@ -35,13 +59,31 @@ export interface LiveDocWriteRequest {
 /** Same shape as live-doc write requests; whiteboard uses exclusive editor. */
 export type WhiteboardWriteRequest = LiveDocWriteRequest;
 
+export type WaitingTicketStatus = 'waiting' | 'admitted' | 'denied';
+
+export interface MeetingWaitingTicket {
+  ticketId: string;
+  status: WaitingTicketStatus;
+  displayName: string;
+  email?: string | null;
+  userId?: string | null;
+  participantId?: string | null;
+  isGuest: boolean;
+  requestedAt: string;
+  resolvedAt?: string | null;
+  joinContext?: Record<string, unknown>;
+}
+
 export interface MeetingLiveSession {
   meetingId: string;
   organizationId: string;
   startedAt: string;
   purgeAt?: string | null;
   ended: boolean;
+  waitingTickets: Record<string, MeetingWaitingTicket>;
   participants: Record<string, SessionParticipant>;
+  /** Per-device sessions for authenticated multi-device UX. */
+  devices: Record<string, MeetingDeviceSession>;
   handsRaised: Record<string, number>;
   chat: SessionChatMessage[];
   hasLiveDoc: boolean;
@@ -71,6 +113,34 @@ export interface MeetingLiveSession {
   };
 }
 
+/** Max concurrent device sessions per authenticated user in one meeting. */
+export const MAX_DEVICE_SESSIONS_PER_USER = 3;
+/** Sessions without heartbeat older than this are treated as stale. */
+export const DEVICE_SESSION_STALE_MS = 2 * 60 * 1000;
+
+export function primaryLivekitIdentity(userId: string): string {
+  return `u:${userId}`;
+}
+
+export function additionalLivekitIdentity(
+  userId: string,
+  sessionId: string,
+): string {
+  return `u:${userId}:s:${sessionId}`;
+}
+
+/** Resolve userId from LiveKit identity (supports legacy bare userId). */
+export function userIdFromLivekitIdentity(identity: string): string | null {
+  if (identity.startsWith('guest-')) return null;
+  if (identity.startsWith('u:')) {
+    const rest = identity.slice(2);
+    const sid = rest.indexOf(':s:');
+    return sid >= 0 ? rest.slice(0, sid) : rest;
+  }
+  // Legacy: identity was raw userId
+  return identity;
+}
+
 @Injectable()
 export class MeetingSessionService {
   private readonly logger = new Logger(MeetingSessionService.name);
@@ -97,7 +167,9 @@ export class MeetingSessionService {
       startedAt: new Date().toISOString(),
       purgeAt: null,
       ended: false,
+      waitingTickets: {},
       participants: {},
+      devices: {},
       handsRaised: {},
       chat: [],
       hasLiveDoc: false,
@@ -118,6 +190,9 @@ export class MeetingSessionService {
 
   /** Normalize sessions created before live-doc permission fields existed. */
   private normalize(session: MeetingLiveSession): MeetingLiveSession {
+    if (!session.devices || typeof session.devices !== 'object') {
+      session.devices = {};
+    }
     if (!Array.isArray(session.liveDocEditors)) {
       session.liveDocEditors = [];
     }
@@ -143,7 +218,54 @@ export class MeetingSessionService {
     if (!Array.isArray(session.moderation.mutedByHost)) {
       session.moderation.mutedByHost = [];
     }
+    if (!session.waitingTickets || typeof session.waitingTickets !== 'object') {
+      session.waitingTickets = {};
+    }
     return session;
+  }
+
+  async addWaitingTicket(
+    meetingId: string,
+    organizationId: string,
+    ticket: MeetingWaitingTicket,
+  ): Promise<MeetingWaitingTicket> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    session.waitingTickets[ticket.ticketId] = ticket;
+    await this.save(session);
+    return ticket;
+  }
+
+  async getWaitingTicket(
+    meetingId: string,
+    ticketId: string,
+  ): Promise<MeetingWaitingTicket | null> {
+    const session = await this.get(meetingId);
+    return session?.waitingTickets[ticketId] ?? null;
+  }
+
+  async listWaitingTickets(
+    meetingId: string,
+    status: WaitingTicketStatus = 'waiting',
+  ): Promise<MeetingWaitingTicket[]> {
+    const session = await this.get(meetingId);
+    if (!session) return [];
+    return Object.values(session.waitingTickets).filter(
+      (t) => t.status === status,
+    );
+  }
+
+  async updateWaitingTicket(
+    meetingId: string,
+    organizationId: string,
+    ticketId: string,
+    patch: Partial<MeetingWaitingTicket>,
+  ): Promise<MeetingWaitingTicket | null> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    const existing = session.waitingTickets[ticketId];
+    if (!existing) return null;
+    session.waitingTickets[ticketId] = { ...existing, ...patch };
+    await this.save(session);
+    return session.waitingTickets[ticketId];
   }
 
   async get(meetingId: string): Promise<MeetingLiveSession | null> {
@@ -385,5 +507,156 @@ export class MeetingSessionService {
   async listParticipants(meetingId: string): Promise<SessionParticipant[]> {
     const session = await this.get(meetingId);
     return session ? Object.values(session.participants) : [];
+  }
+
+  /** Active (non-stale) device sessions for a user. */
+  async getDevicesForUser(
+    meetingId: string,
+    userId: string,
+    opts?: { pruneStale?: boolean },
+  ): Promise<MeetingDeviceSession[]> {
+    const session = await this.get(meetingId);
+    if (!session || session.ended) return [];
+    if (opts?.pruneStale !== false) {
+      await this.pruneStaleDevices(meetingId);
+    }
+    const fresh = (await this.get(meetingId)) ?? session;
+    return Object.values(fresh.devices).filter((d) => d.userId === userId);
+  }
+
+  async getDeviceBySessionId(
+    meetingId: string,
+    sessionId: string,
+  ): Promise<MeetingDeviceSession | null> {
+    const session = await this.get(meetingId);
+    return session?.devices[sessionId] ?? null;
+  }
+
+  async getDeviceByIdentity(
+    meetingId: string,
+    identity: string,
+  ): Promise<MeetingDeviceSession | null> {
+    const session = await this.get(meetingId);
+    if (!session) return null;
+    return (
+      Object.values(session.devices).find((d) => d.identity === identity) ??
+      null
+    );
+  }
+
+  async upsertDeviceSession(
+    meetingId: string,
+    organizationId: string,
+    device: MeetingDeviceSession,
+  ): Promise<MeetingLiveSession> {
+    const session = await this.getOrCreate(meetingId, organizationId);
+    session.devices[device.sessionId] = device;
+    session.ended = false;
+    session.purgeAt = null;
+    await this.save(session);
+    return session;
+  }
+
+  async removeDeviceSession(
+    meetingId: string,
+    sessionId: string,
+  ): Promise<{
+    session: MeetingLiveSession | null;
+    removed: MeetingDeviceSession | null;
+    remainingForUser: number;
+  }> {
+    const session = await this.get(meetingId);
+    if (!session) {
+      return { session: null, removed: null, remainingForUser: 0 };
+    }
+    const removed = session.devices[sessionId] ?? null;
+    if (removed) {
+      delete session.devices[sessionId];
+      await this.save(session);
+    }
+    const remainingForUser = removed
+      ? Object.values(session.devices).filter((d) => d.userId === removed.userId)
+          .length
+      : 0;
+    return { session, removed, remainingForUser };
+  }
+
+  async removeDevicesForUser(
+    meetingId: string,
+    userId: string,
+    exceptSessionId?: string,
+  ): Promise<MeetingDeviceSession[]> {
+    const session = await this.get(meetingId);
+    if (!session) return [];
+    const removed: MeetingDeviceSession[] = [];
+    for (const [id, d] of Object.entries(session.devices)) {
+      if (d.userId === userId && id !== exceptSessionId) {
+        removed.push(d);
+        delete session.devices[id];
+      }
+    }
+    if (removed.length) await this.save(session);
+    return removed;
+  }
+
+  async touchDeviceSession(
+    meetingId: string,
+    sessionId: string,
+    patch?: Partial<
+      Pick<
+        MeetingDeviceSession,
+        'micEnabled' | 'cameraEnabled' | 'speakerEnabled' | 'deviceLabel'
+      >
+    >,
+  ): Promise<MeetingDeviceSession | null> {
+    const session = await this.get(meetingId);
+    if (!session?.devices[sessionId]) return null;
+    const device = session.devices[sessionId];
+    device.lastSeenAt = new Date().toISOString();
+    if (patch?.micEnabled !== undefined) device.micEnabled = patch.micEnabled;
+    if (patch?.cameraEnabled !== undefined) {
+      device.cameraEnabled = patch.cameraEnabled;
+    }
+    if (patch?.speakerEnabled !== undefined) {
+      device.speakerEnabled = patch.speakerEnabled;
+    }
+    if (patch?.deviceLabel !== undefined) device.deviceLabel = patch.deviceLabel;
+    session.devices[sessionId] = device;
+    await this.save(session);
+    return device;
+  }
+
+  async pruneStaleDevices(meetingId: string): Promise<number> {
+    const session = await this.get(meetingId);
+    if (!session) return 0;
+    const now = Date.now();
+    let pruned = 0;
+    for (const [id, d] of Object.entries(session.devices)) {
+      const last = new Date(d.lastSeenAt).getTime();
+      if (!Number.isFinite(last) || now - last > DEVICE_SESSION_STALE_MS) {
+        delete session.devices[id];
+        pruned += 1;
+      }
+    }
+    if (pruned) await this.save(session);
+    return pruned;
+  }
+
+  /** Unique people with at least one active device (or fallback participant seats). */
+  async activePeopleCount(meetingId: string): Promise<number> {
+    await this.pruneStaleDevices(meetingId);
+    const session = await this.get(meetingId);
+    if (!session) return 0;
+    const deviceUsers = new Set(
+      Object.values(session.devices).map((d) => d.userId),
+    );
+    if (deviceUsers.size > 0) {
+      // Include guest participants (no devices map entry) still in roster
+      for (const p of Object.values(session.participants)) {
+        if (!p.userId) deviceUsers.add(p.participantId);
+      }
+      return deviceUsers.size;
+    }
+    return Object.keys(session.participants).length;
   }
 }

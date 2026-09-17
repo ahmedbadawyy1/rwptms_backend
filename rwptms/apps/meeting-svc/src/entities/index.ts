@@ -10,3 +10,5 @@ export {
 export { MeetingEngagementEvent } from './meeting-engagement-event.entity';
 export { MeetingAttachment } from './meeting-attachment.entity';
 export { MeetingModerationEvent } from './meeting-moderation-event.entity';
+export { OrgMeetPolicy } from './org-meet-policy.entity';
+export { PersonalMeetOrg } from './personal-meet-org.entity';

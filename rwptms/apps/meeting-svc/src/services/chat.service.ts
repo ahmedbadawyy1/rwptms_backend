@@ -13,6 +13,7 @@ import {
   MeetingSessionService,
   type SessionChatMessage,
 } from './meeting-session.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 @Injectable()
 export class ChatService {
@@ -50,13 +51,10 @@ export class ChatService {
   }): Promise<SessionChatMessage> {
     let meeting: Meeting;
     if (input.joinToken) {
-      const found = await this.meetingRepo.findOne({
-        where: { joinToken: input.joinToken },
-      });
-      if (!found) {
-        throw new RpcException({ code: 'NOT_FOUND', message: 'Meeting not found' });
-      }
-      meeting = found;
+      meeting = await resolveMeetingFromJoinToken(
+        this.meetingRepo,
+        input.joinToken,
+      );
     } else {
       if (!input.meetingId) {
         throw new RpcException({
@@ -157,12 +155,10 @@ export class ChatService {
   }): Promise<SessionChatMessage[]> {
     let meetingId = input.meetingId;
     if (input.joinToken) {
-      const meeting = await this.meetingRepo.findOne({
-        where: { joinToken: input.joinToken },
-      });
-      if (!meeting) {
-        throw new RpcException({ code: 'NOT_FOUND', message: 'Meeting not found' });
-      }
+      const meeting = await resolveMeetingFromJoinToken(
+        this.meetingRepo,
+        input.joinToken,
+      );
       meetingId = meeting.id;
     }
     if (!meetingId) {

@@ -20,6 +20,7 @@ import {
 } from '../constants/meeting.enums';
 import { ChatService } from './chat.service';
 import { MeetingSessionService } from './meeting-session.service';
+import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 @Injectable()
 export class AttachmentService {
@@ -56,9 +57,10 @@ export class AttachmentService {
   }): Promise<Meeting> {
     let meeting: Meeting | null = null;
     if (input.joinToken) {
-      meeting = await this.meetingRepo.findOne({
-        where: { joinToken: input.joinToken },
-      });
+      meeting = await resolveMeetingFromJoinToken(
+        this.meetingRepo,
+        input.joinToken,
+      );
     } else if (input.meetingId) {
       meeting = await this.meetingRepo.findOne({
         where: {

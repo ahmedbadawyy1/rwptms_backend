@@ -7,11 +7,17 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import type { MeetingSettings, MeetingStatus } from '../constants/meeting.enums';
+import type {
+  MeetingKind,
+  MeetingRecurrenceRule,
+  MeetingSettings,
+  MeetingStatus,
+} from '../constants/meeting.enums';
 import { MeetingParticipant } from './meeting-participant.entity';
 
 @Entity('meetings')
 @Index('idx_meetings_org_starts', ['organizationId', 'startsAt'])
+@Index('idx_meetings_series_starts', ['seriesId', 'startsAt'])
 export class Meeting {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -19,8 +25,13 @@ export class Meeting {
   @Column({ name: 'organization_id', type: 'uuid' })
   organizationId!: string;
 
-  @Column({ name: 'host_user_id', type: 'uuid' })
-  hostUserId!: string;
+  /** Null for no-login personal Meet meetings (host proves with hostSecret). */
+  @Column({ name: 'host_user_id', type: 'uuid', nullable: true })
+  hostUserId!: string | null;
+
+  /** SHA-256 of one-time host secret (returned once on public create). */
+  @Column({ name: 'host_secret_hash', type: 'varchar', length: 128, nullable: true })
+  hostSecretHash!: string | null;
 
   @Column({ type: 'varchar', length: 255 })
   title!: string;
@@ -40,16 +51,34 @@ export class Meeting {
   @Column({ type: 'varchar', length: 20, default: 'scheduled' })
   status!: MeetingStatus;
 
+  @Column({ type: 'varchar', length: 20, default: 'scheduled' })
+  kind!: MeetingKind;
+
+  @Column({ name: 'meeting_code', type: 'varchar', length: 16, nullable: true, unique: true })
+  meetingCode!: string | null;
+
   @Column({ name: 'livekit_room', type: 'varchar', length: 120, unique: true })
   livekitRoom!: string;
 
-  @Column({ name: 'join_token', type: 'varchar', length: 64, unique: true })
-  joinToken!: string;
+  /** Fixed series join token on one-off meetings and series anchors; null on child occurrences. */
+  @Column({ name: 'join_token', type: 'varchar', length: 64, nullable: true, unique: true })
+  joinToken!: string | null;
+
+  /** Present only on the series anchor (occurrence_index 0). */
+  @Column({ name: 'recurrence_rule', type: 'jsonb', nullable: true })
+  recurrenceRule!: MeetingRecurrenceRule | null;
+
+  /** Shared by all occurrences in a series; equals anchor id. */
+  @Column({ name: 'series_id', type: 'uuid', nullable: true })
+  seriesId!: string | null;
+
+  @Column({ name: 'occurrence_index', type: 'int', nullable: true })
+  occurrenceIndex!: number | null;
 
   @Column({ name: 'passcode_hash', type: 'varchar', length: 128, nullable: true })
   passcodeHash!: string | null;
 
-  @Column({ name: 'passcode_enabled', type: 'boolean', default: true })
+  @Column({ name: 'passcode_enabled', type: 'boolean', default: false })
   passcodeEnabled!: boolean;
 
   @Column({ name: 'reminder_email_enabled', type: 'boolean', default: false })

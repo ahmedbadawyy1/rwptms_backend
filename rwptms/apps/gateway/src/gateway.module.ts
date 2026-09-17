@@ -8,6 +8,7 @@ import { UserController } from './controllers/user/user.controller';
 import { ProjectController } from './controllers/project/project.controller';
 import { TaskController } from './controllers/task/task.controller';
 import { TimeController } from './controllers/time/time.controller';
+import { TimesheetHttpController } from './controllers/time/timesheet.controller';
 import { AgentController } from './controllers/agent/agent.controller';
 import { ActivityController } from './controllers/activity/activity.controller';
 import { AppClassificationsController } from './controllers/app-classifications/app-classifications.controller';
@@ -36,6 +37,7 @@ import { NotionPublicPageController } from './controllers/notion/public-page.con
 import { MeetingController } from './controllers/meeting/meeting.controller';
 import { MeetingFeaturesController } from './controllers/meeting/meeting-features.controller';
 import { PublicMeetingController } from './controllers/meeting/public-meeting.controller';
+import { MeetAdminController } from './controllers/meeting/meet-admin.controller';
 import { NotionOrgResolver } from './controllers/notion/notion-org.resolver';
 import { NotionImageStorageService } from './controllers/notion/notion-image-storage.service';
 import { BillingController } from './controllers/billing/billing.controller';
@@ -85,6 +87,7 @@ import { QuotaGuard } from '@rwptms/shared';
     ProjectController,
     TaskController,
     TimeController,
+    TimesheetHttpController,
     AgentController,
     ActivityController,
     AppClassificationsController,
@@ -108,6 +111,7 @@ import { QuotaGuard } from '@rwptms/shared';
     MeetingController,
     MeetingFeaturesController,
     PublicMeetingController,
+    MeetAdminController,
     BillingController,
     InsightsController,
     SearchController,

@@ -106,7 +106,7 @@ Path alias differences (`/break/start` vs `/breaks/start`): confirm client uses 
 | Migration failure | DB URL wrong; dirty schema | Fix URL; inspect migration history; avoid `DATABASE_SYNC` in shared envs |
 | Gateway 502 via Nginx | Upstream only on 127.0.0.1; container down | Check compose; Nginx upstream config |
 | Emails not sending | SMTP misconfigured | Test SMTP; check notif-svc logs; MailHog in local |
-| CORS errors | Origin not allowed | Add to `CORS_ORIGINS` or set `ROOT_DOMAIN` for tenant wildcards |
+| CORS errors | Origin not allowed | Set `CORS_BASE_HOST` / `ROOT_DOMAIN` (prod: `taskio.digital`, staging: `staging.taskio.digital`) or add exact origins to `CORS_ORIGINS`; recreate gateway |
 | Search empty | Meilisearch down / not indexed | Verify Meilisearch in prod compose; reindex ops if available |
 
 Useful commands:

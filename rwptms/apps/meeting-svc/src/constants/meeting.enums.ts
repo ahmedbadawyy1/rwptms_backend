@@ -1,6 +1,18 @@
 export const MEETING_STATUSES = ['scheduled', 'live', 'ended', 'cancelled'] as const;
 export type MeetingStatus = (typeof MEETING_STATUSES)[number];
 
+export const MEETING_KINDS = ['scheduled', 'instant'] as const;
+export type MeetingKind = (typeof MEETING_KINDS)[number];
+
+/** Default duration for instant meetings when host does not specify end time. */
+export const INSTANT_MEETING_DURATION_MINUTES = 60;
+
+/**
+ * Synthetic org for Google Meet–style no-login meetings on Taskio Meet.
+ * Portal org meetings are unchanged; this id is only used by public create.
+ */
+export const PERSONAL_MEET_ORG_ID = '00000000-0000-4000-a000-000000000001';
+
 export const PARTICIPANT_TYPES = ['internal', 'external'] as const;
 export type ParticipantType = (typeof PARTICIPANT_TYPES)[number];
 
@@ -16,7 +28,28 @@ export type JoinSource = (typeof JOIN_SOURCES)[number];
 export interface MeetingSettings {
   muteOnEntry?: boolean;
   maxParticipants?: number;
+  /** Host admit before LiveKit token (Google Meet waiting room). */
+  waitingRoomEnabled?: boolean;
+  /** Host locked room — no new joiners while live. */
+  locked?: boolean;
 }
+
+export type {
+  MeetingRecurrenceRule,
+  RecurrenceFrequency,
+  RecurrenceWeekday,
+} from '../utils/meeting-recurrence';
+
+export {
+  RECURRENCE_FREQUENCIES,
+  RECURRENCE_WEEKDAYS,
+  RECURRENCE_SPAWN_WINDOW_MS,
+  MAX_RECURRENCE_COUNT,
+  MAX_RECURRENCE_HORIZON_DAYS,
+} from '../utils/meeting-recurrence';
+
+export const MEETING_UPDATE_SCOPES = ['this', 'series'] as const;
+export type MeetingUpdateScope = (typeof MEETING_UPDATE_SCOPES)[number];
 
 export const DEFAULT_MAX_PARTICIPANTS = 50;
 export const JOIN_WINDOW_MINUTES_BEFORE = 15;

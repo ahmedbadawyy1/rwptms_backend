@@ -104,10 +104,15 @@ The agent **does not** call `GET_SESSION_METRICS` over HTTP today; metrics are d
 
 ### Server behavior
 
-- Writes a short-lived Redis key `heartbeat:<userId>` (TTL ~60s).
-- Emits **`employee.status`** with `{ userId, orgId, status, currentApp }` for realtime consumers (managers joined on Socket.IO — see §7).
+- Writes a short-lived Redis key `heartbeat:<userId>` (TTL ~60s). `currentApp` and `workSessionId` are optional so the agent can ping while logged in but not checked in.
+- Updates `agent_installations.last_seen_at`.
+- Emits **`employee.status`** with `{ userId, orgId, status, currentApp, agentRunning: true, lastHeartbeatAt }` for realtime consumers (managers joined on Socket.IO — see §7).
 
-Use heartbeats on a fixed interval (e.g. **30–60 seconds**) while checked in. This is what makes the **live** dashboard feel current; batches carry **historical accuracy**.
+Use heartbeats on a fixed interval (e.g. **30–60 seconds**) while the agent is logged in. This is what makes the **live** dashboard feel current; batches carry **historical accuracy**.
+
+### `POST /v1/agent/presence/offline`
+
+Call on quit / logout. Clears the Redis heartbeat, emits `employee.status` with `agentRunning: false`, and `agent.stopped` (time-svc auto-checkouts when the org setting is on).
 
 ---
 

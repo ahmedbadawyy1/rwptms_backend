@@ -5,7 +5,7 @@
 **Principles:** [TASKIO_PRODUCT_PRINCIPLES.md](./TASKIO_PRODUCT_PRINCIPLES.md)  
 **Portal FE handoff:** [../frontend/09-PM-PHASE-2-PORTAL-HANDOFF.md](../frontend/09-PM-PHASE-2-PORTAL-HANDOFF.md)
 
-**Rule:** Do not start Phase 3 (timesheets) until Phase 2 exit criteria are green.
+**Rule:** Phase 2 exit accepted (portal PASS WITH GAPS). Phase 3 backend is implemented — see [PHASE_3_IMPLEMENTATION_BACKLOG.md](./PHASE_3_IMPLEMENTATION_BACKLOG.md).
 
 ---
 

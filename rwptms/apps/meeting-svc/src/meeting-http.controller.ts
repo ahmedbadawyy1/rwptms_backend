@@ -162,44 +162,31 @@ export class MeetingHttpController {
 
     if (event.event === 'participant_left' && event.participant?.identity) {
       const identity = event.participant.identity;
-      if (identity.startsWith('guest-')) {
-        const participantId = identity.slice('guest-'.length);
-        await this.participantRepo
-          .createQueryBuilder()
-          .update()
-          .set({ leftAt: new Date() })
-          .where(
-            'meeting_id = :mid AND id = :pid AND left_at IS NULL',
-            { mid: meeting.id, pid: participantId },
-          )
-          .execute();
-        await this.sessionService.removeParticipant(meeting.id, participantId);
-      } else {
-        await this.participantRepo
-          .createQueryBuilder()
-          .update()
-          .set({ leftAt: new Date() })
-          .where(
-            'meeting_id = :mid AND user_id = :uid AND left_at IS NULL',
-            { mid: meeting.id, uid: identity },
-          )
-          .execute();
-        await this.sessionService.removeParticipant(meeting.id, identity);
-      }
-
-      const active = await this.sessionService.activeCount(meeting.id);
-      if (
-        active === 0 &&
-        meeting.status === 'live' &&
-        meeting.endsAt.getTime() <= Date.now()
-      ) {
-        try {
-          await this.meetingService.endAsSystem(meeting.id);
-        } catch (err) {
-          this.logger.warn(
-            `Auto-end failed for ${meeting.id}: ${(err as Error).message}`,
-          );
+      try {
+        const result = await this.meetingService.onLivekitIdentityLeft(
+          meeting.id,
+          identity,
+        );
+        if (result.personLeft) {
+          const active = await this.sessionService.activePeopleCount(meeting.id);
+          if (
+            active === 0 &&
+            meeting.status === 'live' &&
+            meeting.endsAt.getTime() <= Date.now()
+          ) {
+            try {
+              await this.meetingService.endAsSystem(meeting.id);
+            } catch (err) {
+              this.logger.warn(
+                `Auto-end failed for ${meeting.id}: ${(err as Error).message}`,
+              );
+            }
+          }
         }
+      } catch (err) {
+        this.logger.warn(
+          `participant_left handler failed: ${(err as Error).message}`,
+        );
       }
     }
 

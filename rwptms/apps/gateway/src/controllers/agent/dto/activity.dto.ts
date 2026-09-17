@@ -106,9 +106,11 @@ export class ActivityBatchDto {
 }
 
 export class HeartbeatDto {
-  @ApiProperty({ example: 'Google Chrome' })
+  @ApiPropertyOptional({ example: 'Google Chrome' })
+  @IsOptional()
   @IsString()
-  currentApp!: string;
+  @MaxLength(255)
+  currentApp?: string;
 
   @ApiProperty({ enum: ACTIVITY_TYPE_VALUES, example: 'active' })
   @IsIn(ACTIVITY_TYPE_VALUES)
