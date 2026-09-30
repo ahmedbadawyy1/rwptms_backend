@@ -37,7 +37,7 @@ export interface AccessPayload {
   sub: string;
   org: string;
   role: UserRole;
-  aud?: 'workspace' | 'platform' | 'mfa-challenge' | 'login-session';
+  aud?: 'workspace' | 'platform' | 'mfa-challenge' | 'login-session' | 'meet';
   /** Billing / tier plan slug from billing-svc (e.g. free, team, business). */
   orgPlan?: string;
   /** Current subscription status (trialing | active | past_due | canceled | unpaid). */
@@ -480,5 +480,30 @@ export class TokenService {
       algorithms: ['RS256'],
       audience: 'mfa-challenge',
     }) as MfaPayload;
+  }
+
+  /** Taskio Meet session — sub is TaskioIdentity id; no workspace org claims. */
+  issueMeetToken(taskioIdentityId: string): {
+    accessToken: string;
+    expiresIn: number;
+  } {
+    const jti = uuidv4();
+    const accessToken = jwt.sign(
+      { sub: taskioIdentityId, aud: 'meet', jti },
+      this.privateKey,
+      { algorithm: 'RS256', expiresIn: ACCESS_TTL_SEC },
+    );
+    return { accessToken, expiresIn: ACCESS_TTL_SEC };
+  }
+
+  verifyMeetToken(token: string): { taskioIdentityId: string; jti: string } {
+    const decoded = jwt.verify(token, this.publicKey, {
+      algorithms: ['RS256'],
+      audience: 'meet',
+    }) as { sub: string; aud: string; jti: string };
+    if (decoded.aud !== 'meet' || !decoded.sub) {
+      throw new Error('Invalid meet token');
+    }
+    return { taskioIdentityId: decoded.sub, jti: decoded.jti };
   }
 }

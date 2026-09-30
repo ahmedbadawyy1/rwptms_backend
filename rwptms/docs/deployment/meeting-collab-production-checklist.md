@@ -6,6 +6,7 @@ Related:
 
 - [ubuntu-production.md](./ubuntu-production.md)
 - [docker-compose-operations.md](./docker-compose-operations.md)
+- **Taskio Meet (public create / migration):** [taskio-meet-devops-setup.md](./taskio-meet-devops-setup.md)
 - API: [36-meeting-collab-features.md](../api/36-meeting-collab-features.md)
 - FE: [meeting-room-collab-ui.md](../frontend/apps/meeting-svc/meeting-room-collab-ui.md)
 

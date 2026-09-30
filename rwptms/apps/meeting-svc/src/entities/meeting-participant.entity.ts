@@ -9,9 +9,12 @@ import {
 } from 'typeorm';
 import type {
   JoinSource,
+  ParticipantIdentityType,
+  ParticipantLifecycleStatus,
   ParticipantRole,
   ParticipantType,
   RsvpStatus,
+  TaskioIdentityProvider,
 } from '../constants/meeting.enums';
 import { Meeting } from './meeting.entity';
 
@@ -33,6 +36,34 @@ export class MeetingParticipant {
 
   @Column({ name: 'user_id', type: 'uuid', nullable: true })
   userId!: string | null;
+
+  @Column({ name: 'taskio_identity_id', type: 'uuid', nullable: true })
+  taskioIdentityId!: string | null;
+
+  @Column({
+    name: 'identity_type',
+    type: 'varchar',
+    length: 32,
+    default: 'GUEST',
+  })
+  identityType!: ParticipantIdentityType;
+
+  @Column({
+    name: 'lifecycle_status',
+    type: 'varchar',
+    length: 20,
+    default: 'invited',
+  })
+  lifecycleStatus!: ParticipantLifecycleStatus;
+
+  @Column({ name: 'external_provider', type: 'varchar', length: 20, nullable: true })
+  externalProvider!: TaskioIdentityProvider | null;
+
+  @Column({ name: 'external_subject_id', type: 'varchar', length: 255, nullable: true })
+  externalSubjectId!: string | null;
+
+  @Column({ name: 'avatar_url', type: 'text', nullable: true })
+  avatarUrl!: string | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   email!: string | null;

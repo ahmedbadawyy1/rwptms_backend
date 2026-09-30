@@ -30,6 +30,11 @@ export const NATS_PATTERNS = {
     EXPORT_ORG_DATA: 'auth.export_org_data',
     /** GDPR delete: revoke refresh tokens for org members. */
     DELETE_ORG_DATA: 'auth.delete_org_data',
+    /** Issue JWT with aud=meet (sub = TaskioIdentity id). */
+    MEET_ISSUE_TOKEN: 'auth.meet_issue_token',
+    /** Verify Google or Microsoft id_token for Meet sign-in. */
+    MEET_VERIFY_OIDC: 'auth.meet_verify_oidc',
+    MEET_VALIDATE_TOKEN: 'auth.meet_validate_token',
   },
   USER: {
     CREATE_ORG_AND_USER: 'user.create_org_and_user',
@@ -750,6 +755,8 @@ export const NATS_PATTERNS = {
     CREATE_INSTANT: 'meeting.create_instant',
     /** No-login instant meeting for Taskio Meet (hostSecret, not JWT). */
     CREATE_PUBLIC_INSTANT: 'meeting.create_public_instant',
+    /** No-login scheduled meeting for Taskio Meet (hostSecret, not JWT). */
+    CREATE_PUBLIC_SCHEDULED: 'meeting.create_public_scheduled',
     /** Re-join as host with hostSecret. */
     HOST_CLAIM: 'meeting.host_claim',
     RESOLVE_CODE: 'meeting.resolve_code',
@@ -770,6 +777,14 @@ export const NATS_PATTERNS = {
     EXPORT_ORG_DATA: 'meeting.export_org_data',
     /** GDPR delete: meeting-svc hard delete by org. */
     DELETE_ORG_DATA: 'meeting.delete_org_data',
+    /** Taskio Meet identity: list meetings for TaskioIdentity (not personal org). */
+    MEET_LIST_MINE: 'meeting.meet_list_mine',
+    MEET_CREATE_INSTANT: 'meeting.meet_create_instant',
+    MEET_CREATE_SCHEDULED: 'meeting.meet_create_scheduled',
+    MEET_JOIN: 'meeting.meet_join',
+    MEET_ENSURE_LOCAL_IDENTITY: 'meeting.meet_ensure_local_identity',
+    MEET_GET_IDENTITY: 'meeting.meet_get_identity',
+    MEET_UPSERT_OIDC_IDENTITY: 'meeting.meet_upsert_oidc_identity',
   },
   COLLAB: {
     WHITEBOARD_CREATE: 'collab.whiteboard_create',

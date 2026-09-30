@@ -25,6 +25,7 @@ import { OrgApiKey } from './entities/org-api-key.entity';
 import { OAuthClient } from './entities/oauth-client.entity';
 import { OAuthAuthorizationCode } from './entities/oauth-authorization-code.entity';
 import { EnterpriseSecretService } from './services/enterprise-secret.service';
+import { MeetOidcService } from './services/meet-oidc.service';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { EnterpriseSecretService } from './services/enterprise-secret.service';
     EnterpriseSecretService,
     ApiKeyService,
     OAuthService,
+    MeetOidcService,
     {
       provide: 'EVENT_CLIENT',
       useFactory: (config: ConfigService) =>

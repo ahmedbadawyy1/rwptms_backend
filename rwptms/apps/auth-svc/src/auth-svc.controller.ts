@@ -17,6 +17,7 @@ import { RedisService } from './services/redis.service';
 import { EnterpriseAuthService } from './services/enterprise-auth.service';
 import { ApiKeyService } from './services/api-key.service';
 import { OAuthService } from './services/oauth.service';
+import { MeetOidcService } from './services/meet-oidc.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { createHash } from 'crypto';
@@ -135,6 +136,7 @@ export class AuthSvcController {
     private readonly enterpriseAuth: EnterpriseAuthService,
     private readonly apiKeyService: ApiKeyService,
     private readonly oauthService: OAuthService,
+    private readonly meetOidcService: MeetOidcService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
     @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
@@ -1536,5 +1538,40 @@ export class AuthSvcController {
     },
   ) {
     return this.oauthService.exchangeToken(payload);
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.MEET_ISSUE_TOKEN)
+  meetIssueToken(@Payload() payload: { taskioIdentityId: string }) {
+    if (!payload.taskioIdentityId?.trim()) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'taskioIdentityId is required',
+      });
+    }
+    return this.tokenService.issueMeetToken(payload.taskioIdentityId.trim());
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.MEET_VERIFY_OIDC)
+  async meetVerifyOidc(
+    @Payload() payload: { provider: 'GOOGLE' | 'MICROSOFT'; idToken: string },
+  ) {
+    return this.meetOidcService.verify(payload.provider, payload.idToken);
+  }
+
+  @MessagePattern(NATS_PATTERNS.AUTH.MEET_VALIDATE_TOKEN)
+  meetValidateToken(@Payload() payload: { accessToken: string }) {
+    try {
+      const decoded = this.tokenService.verifyMeetToken(payload.accessToken);
+      return {
+        aud: 'meet',
+        taskioIdentityId: decoded.taskioIdentityId,
+        jti: decoded.jti,
+      };
+    } catch {
+      throw new RpcException({
+        code: 'TOKEN_EXPIRED',
+        message: 'Invalid or expired meet token',
+      });
+    }
   }
 }

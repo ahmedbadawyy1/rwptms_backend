@@ -5,7 +5,8 @@ Base URL: `/v1`. Authenticated routes require `Authorization: Bearer <access_tok
 Frontend guide: [31-meetings-frontend-integration.md](./31-meetings-frontend-integration.md)  
 Recurring meetings FE handoff: [recurring-meetings-frontend.md](../frontend/apps/meeting-svc/recurring-meetings-frontend.md)  
 Multi-device / Switch device FE handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-svc/multi-device-sessions-frontend.md)  
-Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)
+Collaboration features: [36-meeting-collab-features.md](./36-meeting-collab-features.md)  
+**DevOps (Taskio Meet public create + migration):** [taskio-meet-devops-setup.md](../deployment/taskio-meet-devops-setup.md)
 
 Swagger tags: **Meetings**, **Meetings — Public**, **Meetings — Collaboration**
 
@@ -157,6 +158,7 @@ Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-s
 | Method | Path | Description |
 |--------|------|-------------|
 | **POST** | **`/v1/public/meetings/instant`** | **Create instant meeting without login (Taskio Meet).** Returns LiveKit tokens + `hostSecret` (once). Portal JWT create is unchanged. |
+| **POST** | **`/v1/public/meetings/schedule`** | **Schedule a future meeting without login.** Returns join link, code, `hostSecret`. No LiveKit token until host/guest join (opens 15 minutes before start). |
 | POST | `/v1/public/meetings/:joinToken/host` | Re-join as host with `hostSecret` |
 | POST | `/v1/public/meetings/host/:meetingId/waiting` | List waiting (body: `{ hostSecret }`) |
 | POST | `/v1/public/meetings/host/:meetingId/waiting/:ticketId/admit` | Admit waiting guest |
@@ -184,6 +186,22 @@ Frontend handoff: [multi-device-sessions-frontend.md](../frontend/apps/meeting-s
 ```
 
 Response includes `meetingId`, `meetingCode`, `joinToken`, `joinUrl`, `livekitToken`, `livekitWsUrl`, `participantId`, and **`hostSecret`** (store in the browser for host controls; not returned again).
+
+### Public schedule body
+
+`POST /v1/public/meetings/schedule`
+
+```json
+{
+  "displayName": "Alex",
+  "title": "Weekly sync",
+  "startsAt": "2026-10-02T14:00:00.000Z",
+  "endsAt": "2026-10-02T15:00:00.000Z",
+  "timezone": "Asia/Dubai"
+}
+```
+
+Length must be 15 minutes–8 hours. `startsAt` must be in the future. Response includes `hostSecret`, `joinUrl`, `meetingCode`, `startsAt`, `endsAt` (no LiveKit token until join). Host starts the room with `POST /v1/public/meetings/:joinToken/host` from 15 minutes before start.
 
 **Portal meetings module is unchanged** — org members still use JWT `POST /v1/meetings` and `POST /v1/meetings/instant`.
 

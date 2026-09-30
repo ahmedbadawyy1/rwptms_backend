@@ -320,6 +320,16 @@ export async function updateLivekitParticipantPermissions(
   });
 }
 
+export async function updateLivekitParticipantMetadata(
+  config: LivekitConfig,
+  roomName: string,
+  identity: string,
+  metadata: string,
+): Promise<void> {
+  const client = createRoomClient(config);
+  await client.updateParticipant(roomName, identity, { metadata });
+}
+
 export async function sendLivekitRoomData(
   config: LivekitConfig,
   roomName: string,

@@ -38,6 +38,8 @@ import { MeetingController } from './controllers/meeting/meeting.controller';
 import { MeetingFeaturesController } from './controllers/meeting/meeting-features.controller';
 import { PublicMeetingController } from './controllers/meeting/public-meeting.controller';
 import { MeetAdminController } from './controllers/meeting/meet-admin.controller';
+import { MeetAuthController } from './controllers/meeting/meet-auth.controller';
+import { MeetController } from './controllers/meeting/meet.controller';
 import { NotionOrgResolver } from './controllers/notion/notion-org.resolver';
 import { NotionImageStorageService } from './controllers/notion/notion-image-storage.service';
 import { BillingController } from './controllers/billing/billing.controller';
@@ -112,6 +114,8 @@ import { QuotaGuard } from '@rwptms/shared';
     MeetingFeaturesController,
     PublicMeetingController,
     MeetAdminController,
+    MeetAuthController,
+    MeetController,
     BillingController,
     InsightsController,
     SearchController,

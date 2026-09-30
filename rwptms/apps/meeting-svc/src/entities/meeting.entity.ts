@@ -8,6 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import type {
+  MeetingAccessPolicy,
   MeetingKind,
   MeetingRecurrenceRule,
   MeetingSettings,
@@ -28,6 +29,13 @@ export class Meeting {
   /** Null for no-login personal Meet meetings (host proves with hostSecret). */
   @Column({ name: 'host_user_id', type: 'uuid', nullable: true })
   hostUserId!: string | null;
+
+  /** Taskio Meet persistent owner (local / Google / Microsoft identity). */
+  @Column({ name: 'organizer_identity_id', type: 'uuid', nullable: true })
+  organizerIdentityId!: string | null;
+
+  @Column({ name: 'access_policy', type: 'jsonb', default: () => "'{}'" })
+  accessPolicy!: MeetingAccessPolicy;
 
   /** SHA-256 of one-time host secret (returned once on public create). */
   @Column({ name: 'host_secret_hash', type: 'varchar', length: 128, nullable: true })

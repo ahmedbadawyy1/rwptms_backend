@@ -2,7 +2,8 @@
 
 **Product:** `meet.taskio.digital` — guest-first video meetings, separate from the workspace portal.  
 **Backend:** existing `meeting-svc` via gateway (`/v1/meetings`, `/v1/public/meetings`, `/v1/admin/meet/policy`).  
-**Portal meetings module:** unchanged and still valid for workspace-embedded meetings.
+**Portal meetings module:** unchanged and still valid for workspace-embedded meetings.  
+**DevOps (migration + CORS + LiveKit):** [taskio-meet-devops-setup.md](../../../deployment/taskio-meet-devops-setup.md)
 
 Related API / product docs:
 
@@ -240,8 +241,9 @@ Use `livekitWsUrl` from join response — do not hardcode LiveKit in FE env unle
 
 | Action | Method | Path |
 |--------|--------|------|
-| Instant | POST | `/meetings/instant` |
-| Schedule | POST | `/meetings` |
+| Instant | POST | `/public/meetings/instant` |
+| Schedule (no login) | POST | `/public/meetings/schedule` |
+| Schedule (portal JWT) | POST | `/meetings` |
 | List | GET | `/meetings?filter=upcoming\|past` |
 | Member join | POST | `/meetings/:id/join` |
 | Resolve code | GET | `/meetings/resolve-code?code=` |

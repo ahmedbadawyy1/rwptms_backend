@@ -13,6 +13,62 @@ export const INSTANT_MEETING_DURATION_MINUTES = 60;
  */
 export const PERSONAL_MEET_ORG_ID = '00000000-0000-4000-a000-000000000001';
 
+export const TASKIO_IDENTITY_PROVIDERS = [
+  'LOCAL',
+  'GOOGLE',
+  'MICROSOFT',
+] as const;
+export type TaskioIdentityProvider = (typeof TASKIO_IDENTITY_PROVIDERS)[number];
+
+export const PARTICIPANT_IDENTITY_TYPES = [
+  'TASKIO_USER',
+  'EXTERNAL_AUTHENTICATED',
+  'GUEST',
+] as const;
+export type ParticipantIdentityType = (typeof PARTICIPANT_IDENTITY_TYPES)[number];
+
+export const PARTICIPANT_LIFECYCLE_STATUSES = [
+  'invited',
+  'waiting',
+  'admitted',
+  'joined',
+  'left',
+  'rejected',
+  'kicked',
+] as const;
+export type ParticipantLifecycleStatus =
+  (typeof PARTICIPANT_LIFECYCLE_STATUSES)[number];
+
+export const MEET_ACCESS_MODES = [
+  'taskio_only',
+  'invited_only',
+  'anyone_with_link',
+  'anyone_with_link_approval',
+] as const;
+export type MeetAccessMode = (typeof MEET_ACCESS_MODES)[number];
+
+export interface MeetingAccessPolicy {
+  mode: MeetAccessMode;
+  allowGuests: boolean;
+  allowExternalWithoutAccount: boolean;
+  requireAuthentication: boolean;
+}
+
+export const DEFAULT_MEET_ACCESS_POLICY: MeetingAccessPolicy = {
+  mode: 'anyone_with_link_approval',
+  allowGuests: true,
+  allowExternalWithoutAccount: true,
+  requireAuthentication: false,
+};
+
+export const INVITATION_STATUSES = [
+  'pending',
+  'accepted',
+  'declined',
+  'expired',
+] as const;
+export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
+
 export const PARTICIPANT_TYPES = ['internal', 'external'] as const;
 export type ParticipantType = (typeof PARTICIPANT_TYPES)[number];
 

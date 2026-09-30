@@ -12,6 +12,7 @@ import { GlobalExceptionFilter } from '@rwptms/shared';
 import { RequestIdInterceptor, TimeoutInterceptor } from '@rwptms/shared';
 import { JwtStrategy } from './auth/jwt.strategy';
 import { PlatformJwtStrategy } from './auth/platform-jwt.strategy';
+import { MeetJwtStrategy } from './auth/meet-jwt.strategy';
 import { MultipartSkipValidationInterceptor } from './common/interceptors/multipart-skip-validation.interceptor';
 import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-validation.pipe';
 
@@ -40,6 +41,7 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
     OrgRateLimitMiddleware,
     JwtStrategy,
     PlatformJwtStrategy,
+    MeetJwtStrategy,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     {

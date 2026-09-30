@@ -16,6 +16,8 @@ import {
   MeetingModerationEvent,
   OrgMeetPolicy,
   PersonalMeetOrg,
+  TaskioIdentity,
+  MeetingInvitation,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
@@ -36,6 +38,9 @@ import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.servi
 import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron.service';
 import { OrgMeetPolicyService } from './services/org-meet-policy.service';
 import { PersonalMeetOrgService } from './services/personal-meet-org.service';
+import { TaskioIdentityService } from './services/taskio-identity.service';
+import { MeetingIdentityService } from './services/meeting-identity.service';
+import { TaskioMeetService } from './services/taskio-meet.service';
 
 @Module({
   imports: [
@@ -59,6 +64,8 @@ import { PersonalMeetOrgService } from './services/personal-meet-org.service';
           MeetingModerationEvent,
           OrgMeetPolicy,
           PersonalMeetOrg,
+          TaskioIdentity,
+          MeetingInvitation,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -76,6 +83,8 @@ import { PersonalMeetOrgService } from './services/personal-meet-org.service';
       MeetingModerationEvent,
       OrgMeetPolicy,
       PersonalMeetOrg,
+      TaskioIdentity,
+      MeetingInvitation,
     ]),
   ],
   controllers: [MeetingSvcController, MeetingHttpController],
@@ -98,6 +107,9 @@ import { PersonalMeetOrgService } from './services/personal-meet-org.service';
     MeetingModerationService,
     OrgMeetPolicyService,
     PersonalMeetOrgService,
+    TaskioIdentityService,
+    MeetingIdentityService,
+    TaskioMeetService,
     MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',

@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsEmail,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
@@ -82,6 +83,60 @@ export class CreatePublicInstantMeetingDto {
   passcodeEnabled?: boolean;
 
   @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  waitingRoomEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({ example: 50 })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(500)
+  maxParticipants?: number;
+}
+
+/** No-login scheduled meeting (Taskio Meet). Portal JWT schedule is unchanged. */
+export class CreatePublicScheduledMeetingDto {
+  @ApiPropertyOptional({ example: 'Weekly sync', maxLength: 255 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  title?: string;
+
+  @ApiPropertyOptional({ example: 'Alex' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  displayName?: string;
+
+  @ApiProperty({ example: '2026-10-02T14:00:00.000Z' })
+  @IsISO8601()
+  startsAt!: string;
+
+  @ApiProperty({ example: '2026-10-02T15:00:00.000Z' })
+  @IsISO8601()
+  endsAt!: string;
+
+  @ApiPropertyOptional({ example: 'Asia/Dubai' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  passcodeEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Host admit before LiveKit. Defaults on for public schedule.',
+  })
   @IsOptional()
   @IsBoolean()
   waitingRoomEnabled?: boolean;

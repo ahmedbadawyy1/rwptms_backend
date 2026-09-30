@@ -12,6 +12,8 @@ import {
   MeetingModerationEvent,
   OrgMeetPolicy,
   PersonalMeetOrg,
+  TaskioIdentity,
+  MeetingInvitation,
 } from '../entities';
 
 dotenv.config();
@@ -32,6 +34,8 @@ export default new DataSource({
     MeetingModerationEvent,
     OrgMeetPolicy,
     PersonalMeetOrg,
+    TaskioIdentity,
+    MeetingInvitation,
   ],
   migrations: ['apps/meeting-svc/src/database/migrations/*.ts'],
 });

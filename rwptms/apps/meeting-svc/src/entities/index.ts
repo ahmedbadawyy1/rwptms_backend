@@ -12,3 +12,5 @@ export { MeetingAttachment } from './meeting-attachment.entity';
 export { MeetingModerationEvent } from './meeting-moderation-event.entity';
 export { OrgMeetPolicy } from './org-meet-policy.entity';
 export { PersonalMeetOrg } from './personal-meet-org.entity';
+export { TaskioIdentity } from './taskio-identity.entity';
+export { MeetingInvitation } from './meeting-invitation.entity';

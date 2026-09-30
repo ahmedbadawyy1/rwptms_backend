@@ -18,6 +18,7 @@ import type {
   CreateInstantMeetingInput,
   CreateMeetingInput,
   CreatePublicInstantInput,
+  CreatePublicScheduledInput,
   UpdateMeetingInput,
 } from './services/meeting.service';
 import type { OrgMeetPolicyPatch } from './services/org-meet-policy.service';
@@ -31,6 +32,8 @@ import { WhiteboardPermissionService } from './services/whiteboard-permission.se
 import { LiveDocPermissionService } from './services/live-doc-permission.service';
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
+import { TaskioMeetService } from './services/taskio-meet.service';
+import type { JoinIdentityContext } from './services/meeting-identity.service';
 
 @Controller()
 export class MeetingSvcController {
@@ -46,6 +49,7 @@ export class MeetingSvcController {
     private readonly liveDocPermission: LiveDocPermissionService,
     private readonly meetingRecordingService: MeetingRecordingService,
     private readonly meetingModerationService: MeetingModerationService,
+    private readonly taskioMeetService: TaskioMeetService,
     @InjectRepository(Meeting) private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
@@ -77,6 +81,88 @@ export class MeetingSvcController {
     @Payload() p: CreatePublicInstantInput,
   ) {
     return this.meetingService.createPublicInstant(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.CREATE_PUBLIC_SCHEDULED)
+  createPublicScheduled(@Payload() p: CreatePublicScheduledInput) {
+    return this.meetingService.createPublicScheduled(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_LIST_MINE)
+  meetListMine(
+    @Payload() p: { taskioIdentityId: string; filter?: 'upcoming' | 'past' },
+  ) {
+    return this.taskioMeetService.listMine(p.taskioIdentityId, p.filter);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_CREATE_INSTANT)
+  meetCreateInstant(
+    @Payload()
+    p: { taskioIdentityId: string } & import('./services/taskio-meet.service').MeetCreateInstantInput,
+  ) {
+    const { taskioIdentityId, ...input } = p;
+    return this.taskioMeetService.createInstant(taskioIdentityId, input);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_CREATE_SCHEDULED)
+  meetCreateScheduled(
+    @Payload()
+    p: {
+      taskioIdentityId: string;
+    } & import('./services/taskio-meet.service').MeetCreateScheduledInput,
+  ) {
+    const { taskioIdentityId, ...input } = p;
+    return this.taskioMeetService.createScheduled(taskioIdentityId, input);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_JOIN)
+  meetJoin(
+    @Payload()
+    p: {
+      joinToken: string;
+      identityContext: JoinIdentityContext;
+      passcode?: string;
+      displayName?: string;
+      email?: string;
+    },
+  ) {
+    return this.taskioMeetService.join(p.joinToken, p.identityContext, {
+      passcode: p.passcode,
+      displayName: p.displayName,
+      email: p.email,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_ENSURE_LOCAL_IDENTITY)
+  meetEnsureLocalIdentity(
+    @Payload()
+    p: {
+      workspaceUserId: string;
+      email?: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
+  ) {
+    return this.taskioMeetService.ensureLocalIdentity(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_GET_IDENTITY)
+  meetGetIdentity(@Payload() p: { taskioIdentityId: string }) {
+    return this.taskioMeetService.getIdentity(p.taskioIdentityId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_UPSERT_OIDC_IDENTITY)
+  meetUpsertOidcIdentity(
+    @Payload()
+    p: {
+      provider: 'GOOGLE' | 'MICROSOFT';
+      providerSubject: string;
+      email?: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
+  ) {
+    return this.taskioMeetService.upsertOidcIdentity(p);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.HOST_CLAIM)
@@ -138,6 +224,7 @@ export class MeetingSvcController {
       orgId?: string;
       meetingId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.listWaiting(
@@ -145,6 +232,7 @@ export class MeetingSvcController {
       p.userId,
       p.orgId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -157,6 +245,7 @@ export class MeetingSvcController {
       meetingId: string;
       ticketId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.admitWaiting(
@@ -165,6 +254,7 @@ export class MeetingSvcController {
       p.orgId,
       p.ticketId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -177,6 +267,7 @@ export class MeetingSvcController {
       meetingId: string;
       ticketId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.denyWaiting(
@@ -185,6 +276,7 @@ export class MeetingSvcController {
       p.orgId,
       p.ticketId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -196,6 +288,7 @@ export class MeetingSvcController {
       orgId?: string;
       meetingId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.admitAllWaiting(
@@ -203,6 +296,7 @@ export class MeetingSvcController {
       p.userId,
       p.orgId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 

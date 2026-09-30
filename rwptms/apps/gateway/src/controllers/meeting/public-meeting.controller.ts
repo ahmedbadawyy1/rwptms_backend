@@ -42,6 +42,7 @@ import {
 } from './dto/meeting-features.dto';
 import {
   CreatePublicInstantMeetingDto,
+  CreatePublicScheduledMeetingDto,
   HostClaimDto,
   HostSecretDto,
 } from './dto/meet-hub.dto';
@@ -97,6 +98,27 @@ export class PublicMeetingController {
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE_PUBLIC_INSTANT, body),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('schedule')
+  @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Schedule a meeting without login (Taskio Meet)',
+    description:
+      'Creates a future meeting and returns join link, code, and hostSecret. ' +
+      'Host joins later via POST …/:joinToken/host (opens 15 minutes before start). ' +
+      'Portal JWT POST /v1/meetings is unchanged.',
+  })
+  @ApiCreatedResponse({ description: 'Scheduled meeting created; includes hostSecret once.' })
+  async createPublicScheduled(
+    @Body() body: CreatePublicScheduledMeetingDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.CREATE_PUBLIC_SCHEDULED, body),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
