@@ -124,7 +124,7 @@ export class PublicMeetingController {
   }
 
   @Post('host/:meetingId/waiting')
-  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Throttle({ default: { limit: 180, ttl: 60000 } })
   @ApiOperation({ summary: 'List waiting guests (hostSecret, no JWT)' })
   async hostWaitingList(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
@@ -279,7 +279,7 @@ export class PublicMeetingController {
   }
 
   @Get('by-code/:code/waiting/:ticketId')
-  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @Throttle({ default: { limit: 300, ttl: 60000 } })
   @ApiOperation({ summary: 'Poll waiting room status (guest, by code)' })
   async pollWaitingByCode(
     @Param('code') code: string,
@@ -359,7 +359,7 @@ export class PublicMeetingController {
   }
 
   @Get(':joinToken/waiting/:ticketId')
-  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @Throttle({ default: { limit: 300, ttl: 60000 } })
   @ApiOperation({ summary: 'Poll waiting room status (guest, by join link)' })
   async pollWaiting(
     @Param('joinToken') joinToken: string,

@@ -20,9 +20,10 @@ import { MultipartAwareValidationPipe } from './common/pipes/multipart-aware-val
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     CacheModule.register({ isGlobal: true }),
-    // Global throttle is mainly to protect auth + write endpoints.
-    // Media-heavy pages (screenshots thumbnails) can easily exceed 100 GETs on load.
-    ThrottlerModule.forRoot([{ name: 'global', ttl: 900 * 1000, limit: 1000 }]),
+    // Must be named `default` so @Throttle({ default: ... }) overrides apply.
+    // (Previously named `global`, so route limits were ignored and every IP
+    // shared one 1000/15min bucket — waiting-room polls hit ThrottlerException.)
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 900 * 1000, limit: 1000 }]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       useFactory: (config: ConfigService) => {
