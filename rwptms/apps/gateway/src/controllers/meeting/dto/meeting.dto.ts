@@ -35,7 +35,7 @@ export class MeetingSettingsDto {
 
   @ApiPropertyOptional({
     example: 50,
-    description: 'Maximum concurrent participants (default 50).',
+    description: 'Maximum concurrent participants (default 200).',
   })
   @IsOptional()
   maxParticipants?: number;

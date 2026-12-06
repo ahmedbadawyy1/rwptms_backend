@@ -107,7 +107,7 @@ export {
 export const MEETING_UPDATE_SCOPES = ['this', 'series'] as const;
 export type MeetingUpdateScope = (typeof MEETING_UPDATE_SCOPES)[number];
 
-export const DEFAULT_MAX_PARTICIPANTS = 50;
+export const DEFAULT_MAX_PARTICIPANTS = 200;
 export const JOIN_WINDOW_MINUTES_BEFORE = 15;
 export const MEETING_SESSION_GRACE_MINUTES = 10;
 export const MEETING_CHAT_HISTORY_LIMIT = 200;

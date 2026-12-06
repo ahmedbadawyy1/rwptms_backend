@@ -107,7 +107,7 @@ export async function generateLivekitToken(
 export async function ensureLivekitRoom(
   config: LivekitConfig,
   roomName: string,
-  maxParticipants = 50,
+  maxParticipants = 200,
 ): Promise<void> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
