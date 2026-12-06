@@ -287,4 +287,72 @@ export class MeetController {
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }
+
+  @Post('meetings/:meetingId/moderation/mute-all')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Mute all participants (Meet host session)' })
+  async muteAll(
+    @Param('meetingId') meetingId: string,
+    @Body() body: { allowParticipantsToUnmute?: boolean },
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_MUTE_ALL, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        allowParticipantsToUnmute: body?.allowParticipantsToUnmute ?? true,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/moderation/mute-participant')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Mute one participant (Meet host session)' })
+  async muteParticipant(
+    @Param('meetingId') meetingId: string,
+    @Body()
+    body: {
+      participantId?: string;
+      identity?: string;
+      lockUnmute?: boolean;
+    },
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(
+        NATS_PATTERNS.MEETING.MODERATION_MUTE_PARTICIPANT,
+        {
+          meetingId,
+          taskioIdentityId: req.user.taskioIdentityId,
+          participantId: body.participantId,
+          identity: body.identity,
+          lockUnmute: body.lockUnmute ?? true,
+        },
+      ),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/moderation/unmute-participant')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Allow one participant to unmute (Meet host session)' })
+  async unmuteParticipant(
+    @Param('meetingId') meetingId: string,
+    @Body() body: { participantId?: string; identity?: string },
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(
+        NATS_PATTERNS.MEETING.MODERATION_UNMUTE_PARTICIPANT,
+        {
+          meetingId,
+          taskioIdentityId: req.user.taskioIdentityId,
+          participantId: body.participantId,
+          identity: body.identity,
+        },
+      ),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
 }

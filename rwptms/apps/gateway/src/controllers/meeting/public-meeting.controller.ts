@@ -44,6 +44,8 @@ import {
   CreatePublicInstantMeetingDto,
   CreatePublicScheduledMeetingDto,
   HostClaimDto,
+  HostMuteAllDto,
+  HostMuteParticipantDto,
   HostSecretDto,
 } from './dto/meet-hub.dto';
 
@@ -242,6 +244,81 @@ export class PublicMeetingController {
         meetingId,
         hostSecret: body.hostSecret,
       }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/moderation/mute-all')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Mute all participants (hostSecret)' })
+  async hostMuteAll(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostMuteAllDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_MUTE_ALL, {
+        meetingId,
+        hostSecret: body.hostSecret,
+        allowParticipantsToUnmute: body.allowParticipantsToUnmute ?? true,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/moderation/mute-participant')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Mute one participant (hostSecret)' })
+  async hostMuteParticipant(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostMuteParticipantDto,
+    @Req() req: { requestId?: string },
+  ) {
+    if (!body.participantId && !body.identity) {
+      throw new ForbiddenException({
+        code: 'VALIDATION_ERROR',
+        message: 'participantId or identity is required',
+      });
+    }
+    const data = await firstValueFrom(
+      this.meetingClient.send(
+        NATS_PATTERNS.MEETING.MODERATION_MUTE_PARTICIPANT,
+        {
+          meetingId,
+          hostSecret: body.hostSecret,
+          participantId: body.participantId,
+          identity: body.identity,
+          lockUnmute: body.lockUnmute ?? true,
+        },
+      ),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('host/:meetingId/moderation/unmute-participant')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Allow one participant to unmute (hostSecret)' })
+  async hostUnmuteParticipant(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostMuteParticipantDto,
+    @Req() req: { requestId?: string },
+  ) {
+    if (!body.participantId && !body.identity) {
+      throw new ForbiddenException({
+        code: 'VALIDATION_ERROR',
+        message: 'participantId or identity is required',
+      });
+    }
+    const data = await firstValueFrom(
+      this.meetingClient.send(
+        NATS_PATTERNS.MEETING.MODERATION_UNMUTE_PARTICIPANT,
+        {
+          meetingId,
+          hostSecret: body.hostSecret,
+          participantId: body.participantId,
+          identity: body.identity,
+        },
+      ),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }

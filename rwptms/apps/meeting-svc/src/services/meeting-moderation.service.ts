@@ -18,6 +18,14 @@ import {
   MeetingParticipant,
 } from '../entities';
 import { MeetingSessionService } from './meeting-session.service';
+import { verifyHostSecret } from '../utils/host-secret.util';
+
+type HostAccessOpts = {
+  orgId?: string;
+  userId?: string;
+  hostSecret?: string;
+  taskioIdentityId?: string;
+};
 
 @Injectable()
 export class MeetingModerationService {
@@ -65,9 +73,92 @@ export class MeetingModerationService {
     }
   }
 
+  private async getMeetingForHostAccess(
+    meetingId: string,
+    opts: HostAccessOpts,
+  ): Promise<Meeting> {
+    if (opts.hostSecret || opts.taskioIdentityId) {
+      const meeting = await this.meetingRepo.findOne({
+        where: { id: meetingId },
+        relations: ['participants'],
+      });
+      if (!meeting) {
+        throw new RpcException({
+          code: 'NOT_FOUND',
+          message: 'Meeting not found',
+        });
+      }
+      if (opts.hostSecret) {
+        if (!verifyHostSecret(opts.hostSecret, meeting.hostSecretHash)) {
+          throw new RpcException({
+            code: 'FORBIDDEN',
+            message: 'Invalid host secret',
+          });
+        }
+        return meeting;
+      }
+      if (meeting.organizerIdentityId === opts.taskioIdentityId) {
+        return meeting;
+      }
+      const hostParticipant = (meeting.participants ?? []).some(
+        (p) =>
+          p.role === 'host' && p.taskioIdentityId === opts.taskioIdentityId,
+      );
+      if (hostParticipant) return meeting;
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only the meeting host can perform this action',
+      });
+    }
+    if (!opts.orgId || !opts.userId) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only the meeting host can perform this action',
+      });
+    }
+    const meeting = await this.getMeetingOrThrow(meetingId, opts.orgId);
+    this.assertHost(meeting, opts.userId);
+    return meeting;
+  }
+
+  private async resolveHostSkipIds(meetingId: string, userId?: string) {
+    const skip = new Set<string>();
+    if (userId) skip.add(userId);
+    const hostRows = await this.participantRepo.find({
+      where: { meetingId, role: 'host' },
+    });
+    for (const row of hostRows) {
+      skip.add(row.id);
+      if (row.userId) skip.add(row.userId);
+    }
+    return skip;
+  }
+
+  private async resolveTargetParticipant(
+    meetingId: string,
+    opts: { participantId?: string; identity?: string },
+  ) {
+    const sessionParticipants =
+      await this.sessionService.listParticipants(meetingId);
+    const target = sessionParticipants.find((p) => {
+      if (opts.participantId && p.participantId === opts.participantId) {
+        return true;
+      }
+      if (opts.identity && p.identity === opts.identity) return true;
+      return false;
+    });
+    if (!target) {
+      throw new RpcException({
+        code: 'NOT_FOUND',
+        message: 'Participant not found in live session',
+      });
+    }
+    return target;
+  }
+
   private async recordAudit(
     meetingId: string,
-    actorUserId: string,
+    actorUserId: string | null,
     action: MeetingModerationEvent['action'],
     targetParticipantId?: string | null,
     metadata?: Record<string, unknown>,
@@ -145,20 +236,35 @@ export class MeetingModerationService {
 
   async muteAll(
     meetingId: string,
-    orgId: string,
-    userId: string,
+    orgId: string | undefined,
+    userId: string | undefined,
     allowParticipantsToUnmute = true,
+    access: HostAccessOpts = {},
   ) {
-    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      orgId: orgId ?? access.orgId,
+      userId: userId ?? access.userId,
+      hostSecret: access.hostSecret,
+      taskioIdentityId: access.taskioIdentityId,
+    });
     const allowUnmute = allowParticipantsToUnmute !== false;
     const participants = await this.sessionService.listParticipants(meetingId);
+    const skip = await this.resolveHostSkipIds(meetingId, userId ?? access.userId);
     const mutedByHost = participants
-      .filter((p) => p.userId !== userId)
+      .filter(
+        (p) =>
+          !skip.has(p.participantId) &&
+          !(p.userId && skip.has(p.userId)),
+      )
       .map((p) => p.participantId);
 
     for (const participant of participants) {
-      if (participant.userId === userId) continue;
+      if (
+        skip.has(participant.participantId) ||
+        (participant.userId && skip.has(participant.userId))
+      ) {
+        continue;
+      }
       await this.applyMuteToIdentity(meeting.livekitRoom, participant.identity);
       await this.updateIdentityPolicy(
         meeting.livekitRoom,
@@ -169,17 +275,23 @@ export class MeetingModerationService {
 
     const state = await this.sessionService.setModerationState(
       meetingId,
-      orgId,
+      meeting.organizationId,
       {
         muteAllActive: true,
         allowParticipantsToUnmute: allowUnmute,
         mutedByHost,
       },
     );
-    await this.recordAudit(meetingId, userId, 'mute_all', null, {
-      allowParticipantsToUnmute: allowUnmute,
-      mutedParticipantIds: mutedByHost,
-    });
+    await this.recordAudit(
+      meetingId,
+      userId ?? access.userId ?? meeting.hostUserId ?? null,
+      'mute_all',
+      null,
+      {
+        allowParticipantsToUnmute: allowUnmute,
+        mutedParticipantIds: mutedByHost,
+      },
+    );
     await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
       type: 'meeting.mute_all',
       moderation: state,
@@ -217,22 +329,27 @@ export class MeetingModerationService {
 
   async muteParticipant(
     meetingId: string,
-    orgId: string,
-    userId: string,
-    targetParticipantId: string,
+    orgId: string | undefined,
+    userId: string | undefined,
+    targetParticipantId: string | undefined,
     lockUnmute = true,
+    access: HostAccessOpts & { identity?: string } = {},
   ) {
-    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
-    const sessionParticipants = await this.sessionService.listParticipants(meetingId);
-    const target = sessionParticipants.find((p) => p.participantId === targetParticipantId);
-    if (!target) {
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Participant not found in live session',
-      });
-    }
-    if (target.userId === userId) {
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      orgId: orgId ?? access.orgId,
+      userId: userId ?? access.userId,
+      hostSecret: access.hostSecret,
+      taskioIdentityId: access.taskioIdentityId,
+    });
+    const target = await this.resolveTargetParticipant(meetingId, {
+      participantId: targetParticipantId,
+      identity: access.identity,
+    });
+    const skip = await this.resolveHostSkipIds(meetingId, userId ?? access.userId);
+    if (
+      skip.has(target.participantId) ||
+      (target.userId && skip.has(target.userId))
+    ) {
       throw new RpcException({
         code: 'FORBIDDEN',
         message: 'Host cannot mute themselves with this endpoint',
@@ -243,17 +360,28 @@ export class MeetingModerationService {
       await this.updateIdentityPolicy(meeting.livekitRoom, target.identity, false);
     }
     const current = await this.sessionService.getModerationState(meetingId);
-    const nextMuted = Array.from(new Set([...current.mutedByHost, targetParticipantId]));
-    const state = await this.sessionService.setModerationState(meetingId, orgId, {
-      mutedByHost: nextMuted,
-      muteAllActive: current.muteAllActive || nextMuted.length > 0,
-    });
-    await this.recordAudit(meetingId, userId, 'mute_participant', targetParticipantId, {
-      lockUnmute,
-    });
+    const nextMuted = Array.from(
+      new Set([...current.mutedByHost, target.participantId]),
+    );
+    const state = await this.sessionService.setModerationState(
+      meetingId,
+      meeting.organizationId,
+      {
+        mutedByHost: nextMuted,
+        muteAllActive: current.muteAllActive || nextMuted.length > 0,
+      },
+    );
+    await this.recordAudit(
+      meetingId,
+      userId ?? access.userId ?? meeting.hostUserId ?? null,
+      'mute_participant',
+      target.participantId,
+      { lockUnmute },
+    );
     await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
       type: 'meeting.participant_muted',
-      participantId: targetParticipantId,
+      participantId: target.participantId,
+      identity: target.identity,
       moderation: state,
     });
     return state;
@@ -261,33 +389,53 @@ export class MeetingModerationService {
 
   async unmuteParticipant(
     meetingId: string,
-    orgId: string,
-    userId: string,
-    targetParticipantId: string,
+    orgId: string | undefined,
+    userId: string | undefined,
+    targetParticipantId: string | undefined,
+    access: HostAccessOpts & { identity?: string } = {},
   ) {
-    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
-    const sessionParticipants = await this.sessionService.listParticipants(meetingId);
-    const target = sessionParticipants.find((p) => p.participantId === targetParticipantId);
-    if (!target) {
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Participant not found in live session',
-      });
-    }
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      orgId: orgId ?? access.orgId,
+      userId: userId ?? access.userId,
+      hostSecret: access.hostSecret,
+      taskioIdentityId: access.taskioIdentityId,
+    });
+    const target = await this.resolveTargetParticipant(meetingId, {
+      participantId: targetParticipantId,
+      identity: access.identity,
+    });
     await this.updateIdentityPolicy(meeting.livekitRoom, target.identity, true);
     const current = await this.sessionService.getModerationState(meetingId);
-    const nextMuted = current.mutedByHost.filter((id) => id !== targetParticipantId);
-    const state = await this.sessionService.setModerationState(meetingId, orgId, {
-      mutedByHost: nextMuted,
-      muteAllActive: current.muteAllActive,
-    });
-    await this.recordAudit(meetingId, userId, 'request_unmute', targetParticipantId, {});
-    await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
-      type: 'meeting.unmute_requested',
-      participantId: targetParticipantId,
-      moderation: state,
-    }, 'meeting.control', [target.identity]);
+    const nextMuted = current.mutedByHost.filter(
+      (id) => id !== target.participantId,
+    );
+    const state = await this.sessionService.setModerationState(
+      meetingId,
+      meeting.organizationId,
+      {
+        mutedByHost: nextMuted,
+        muteAllActive: current.muteAllActive,
+      },
+    );
+    await this.recordAudit(
+      meetingId,
+      userId ?? access.userId ?? meeting.hostUserId ?? null,
+      'request_unmute',
+      target.participantId,
+      {},
+    );
+    await sendLivekitRoomData(
+      this.livekit,
+      meeting.livekitRoom,
+      {
+        type: 'meeting.unmute_requested',
+        participantId: target.participantId,
+        identity: target.identity,
+        moderation: state,
+      },
+      'meeting.control',
+      [target.identity],
+    );
     return state;
   }
 

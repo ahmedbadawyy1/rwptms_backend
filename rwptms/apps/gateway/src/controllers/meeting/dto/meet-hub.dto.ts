@@ -177,6 +177,39 @@ export class HostSecretDto {
   hostSecret!: string;
 }
 
+export class HostMuteAllDto extends HostSecretDto {
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'When true (default), participants may unmute themselves after mute-all.',
+    default: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowParticipantsToUnmute?: boolean;
+}
+
+export class HostMuteParticipantDto extends HostSecretDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'LiveKit identity when participantId is unknown.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  identity?: string;
+
+  @ApiPropertyOptional({ example: true, default: true })
+  @IsOptional()
+  @IsBoolean()
+  lockUnmute?: boolean;
+}
+
 export class JoinByCodeDto {
   @ApiProperty({ example: 'abc-defg-hij' })
   @IsString()

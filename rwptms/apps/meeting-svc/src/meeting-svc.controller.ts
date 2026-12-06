@@ -1102,8 +1102,10 @@ export class MeetingSvcController {
     @Payload()
     p: {
       meetingId: string;
-      orgId: string;
-      userId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
       allowParticipantsToUnmute: boolean;
     },
   ) {
@@ -1112,6 +1114,12 @@ export class MeetingSvcController {
       p.orgId,
       p.userId,
       p.allowParticipantsToUnmute,
+      {
+        hostSecret: p.hostSecret,
+        taskioIdentityId: p.taskioIdentityId,
+        orgId: p.orgId,
+        userId: p.userId,
+      },
     );
   }
 
@@ -1138,9 +1146,12 @@ export class MeetingSvcController {
     @Payload()
     p: {
       meetingId: string;
-      orgId: string;
-      userId: string;
-      participantId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+      participantId?: string;
+      identity?: string;
       lockUnmute?: boolean;
     },
   ) {
@@ -1150,6 +1161,13 @@ export class MeetingSvcController {
       p.userId,
       p.participantId,
       p.lockUnmute,
+      {
+        hostSecret: p.hostSecret,
+        taskioIdentityId: p.taskioIdentityId,
+        orgId: p.orgId,
+        userId: p.userId,
+        identity: p.identity,
+      },
     );
   }
 
@@ -1158,9 +1176,12 @@ export class MeetingSvcController {
     @Payload()
     p: {
       meetingId: string;
-      orgId: string;
-      userId: string;
-      participantId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+      participantId?: string;
+      identity?: string;
     },
   ) {
     return this.meetingModerationService.unmuteParticipant(
@@ -1168,6 +1189,13 @@ export class MeetingSvcController {
       p.orgId,
       p.userId,
       p.participantId,
+      {
+        hostSecret: p.hostSecret,
+        taskioIdentityId: p.taskioIdentityId,
+        orgId: p.orgId,
+        userId: p.userId,
+        identity: p.identity,
+      },
     );
   }
 
