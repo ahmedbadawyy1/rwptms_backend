@@ -339,7 +339,7 @@ export class PublicMeetingController {
   }
 
   @Post('by-code/:code/join')
-  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Throttle({ default: { limit: 240, ttl: 60000 } })
   @ApiOperation({ summary: 'Join meeting as guest by short code (no auth)' })
   async guestJoinByCode(
     @Param('code') code: string,
@@ -395,7 +395,7 @@ export class PublicMeetingController {
   }
 
   @Post(':joinToken/join')
-  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Throttle({ default: { limit: 240, ttl: 60000 } })
   @ApiOperation({ summary: 'Join meeting as guest (no auth)' })
   @ApiParam({ name: 'joinToken', example: 'xK9mP2nQ7rT4vW8yZ1aB3cD5eF6gH7i' })
   @ApiOkResponse({ type: MeetingLivekitJoinResponseDto })
