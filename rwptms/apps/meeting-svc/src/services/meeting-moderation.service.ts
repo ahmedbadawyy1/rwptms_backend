@@ -124,14 +124,39 @@ export class MeetingModerationService {
   private async resolveHostSkipIds(meetingId: string, userId?: string) {
     const skip = new Set<string>();
     if (userId) skip.add(userId);
+    const meeting = await this.meetingRepo.findOne({ where: { id: meetingId } });
+    if (meeting?.hostUserId) skip.add(meeting.hostUserId);
     const hostRows = await this.participantRepo.find({
       where: { meetingId, role: 'host' },
     });
     for (const row of hostRows) {
       skip.add(row.id);
       if (row.userId) skip.add(row.userId);
+      if (row.taskioIdentityId) skip.add(row.taskioIdentityId);
+    }
+    // Also skip live session identities tied to host participant rows.
+    const live = await this.sessionService.listParticipants(meetingId);
+    for (const p of live) {
+      if (
+        skip.has(p.participantId) ||
+        (p.userId && skip.has(p.userId))
+      ) {
+        skip.add(p.identity);
+        skip.add(p.participantId);
+      }
     }
     return skip;
+  }
+
+  private shouldSkipHostMute(
+    skip: Set<string>,
+    participant: { participantId: string; userId?: string | null; identity: string },
+  ) {
+    return (
+      skip.has(participant.participantId) ||
+      skip.has(participant.identity) ||
+      Boolean(participant.userId && skip.has(participant.userId))
+    );
   }
 
   private async resolveTargetParticipant(
@@ -251,18 +276,11 @@ export class MeetingModerationService {
     const participants = await this.sessionService.listParticipants(meetingId);
     const skip = await this.resolveHostSkipIds(meetingId, userId ?? access.userId);
     const mutedByHost = participants
-      .filter(
-        (p) =>
-          !skip.has(p.participantId) &&
-          !(p.userId && skip.has(p.userId)),
-      )
+      .filter((p) => !this.shouldSkipHostMute(skip, p))
       .map((p) => p.participantId);
 
     for (const participant of participants) {
-      if (
-        skip.has(participant.participantId) ||
-        (participant.userId && skip.has(participant.userId))
-      ) {
+      if (this.shouldSkipHostMute(skip, participant)) {
         continue;
       }
       await this.applyMuteToIdentity(meeting.livekitRoom, participant.identity);
@@ -346,13 +364,10 @@ export class MeetingModerationService {
       identity: access.identity,
     });
     const skip = await this.resolveHostSkipIds(meetingId, userId ?? access.userId);
-    if (
-      skip.has(target.participantId) ||
-      (target.userId && skip.has(target.userId))
-    ) {
+    if (this.shouldSkipHostMute(skip, target)) {
       throw new RpcException({
         code: 'FORBIDDEN',
-        message: 'Host cannot mute themselves with this endpoint',
+        message: 'Cannot mute the meeting host',
       });
     }
     await this.applyMuteToIdentity(meeting.livekitRoom, target.identity);
