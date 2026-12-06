@@ -330,7 +330,8 @@ services:
       - rwptms_network
 
   minio:
-    image: minio/minio:latest
+    # Docker Hub removed minio/minio; pgsty/silo is the public S3-compatible replacement.
+    image: pgsty/silo:RELEASE.2026-11-09T00-00-00Z
     ports:
       - '9000:9000'
       - '9001:9001'
@@ -344,7 +345,7 @@ services:
       - rwptms_network
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:RELEASE.2026-11-09T00-00-00Z
     depends_on:
       - minio
     entrypoint: /bin/sh

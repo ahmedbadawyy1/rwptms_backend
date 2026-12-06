@@ -47,9 +47,28 @@ git reset --hard "origin/\$BRANCH"
 echo "==> Logging in to GHCR..."
 echo "\$GITHUB_TOKEN" | docker login ghcr.io --username x-access-token --password-stdin
 
-echo "==> Pulling image (tag: \$IMAGE_TAG)..."
+# Prefer public S3 image if server still pins the removed Docker Hub minio/minio.
+if [ -f "\$APP_DIR/.env.production" ] && grep -qE '^MINIO_IMAGE=minio/minio' "\$APP_DIR/.env.production"; then
+  echo "==> Updating MINIO_IMAGE to pgsty/silo (Docker Hub removed minio/minio)"
+  sed -i.bak 's|^MINIO_IMAGE=minio/minio.*|MINIO_IMAGE=pgsty/silo:RELEASE.2026-11-09T00-00-00Z|' \
+    "\$APP_DIR/.env.production"
+fi
+
+# Pull only the services being deployed — do not pull the whole stack
+# (avoids failing on unrelated images like MinIO during a gateway-only deploy).
+PULL_SERVICES=""
+for SERVICE in \$SERVICES; do
+  if [ "\$SERVICE" = "ws-gateway" ]; then
+    PULL_SERVICES="\$PULL_SERVICES ws-gateway-1 ws-gateway-2"
+  else
+    PULL_SERVICES="\$PULL_SERVICES \$SERVICE"
+  fi
+done
+
+echo "==> Pulling image(s) (tag: \$IMAGE_TAG):\$PULL_SERVICES"
 RWPTMS_IMAGE_TAG=\$IMAGE_TAG RWPTMS_REGISTRY=\$REGISTRY \
-  docker compose --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml pull
+  docker compose --env-file \$APP_DIR/.env.production -f \$APP_DIR/docker-compose.prod.yml \
+  pull \$PULL_SERVICES
 
 # 3. Recreate only the changed service containers
 #    ws-gateway source maps to two compose services (ws-gateway-1, ws-gateway-2)

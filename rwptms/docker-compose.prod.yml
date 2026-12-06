@@ -315,8 +315,8 @@ services:
       - rwptms_network
 
   minio:
-    # Pin a real tag from https://hub.docker.com/r/minio/minio/tags (RELEASE.2026-* was invalid).
-    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
+    # Docker Hub removed minio/minio; pgsty/silo is the public S3-compatible replacement.
+    image: ${MINIO_IMAGE:-pgsty/silo:RELEASE.2026-11-09T00-00-00Z}
     restart: unless-stopped
     env_file:
       - ${RWPTMS_ENV_FILE:-.env.production}
