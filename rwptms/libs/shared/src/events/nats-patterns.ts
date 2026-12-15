@@ -83,6 +83,8 @@ export const NATS_PATTERNS = {
     CHECK_ORG_ACTIVE: 'user.check_org_active',
     /** Billing quota reconciliation: count active members in org. */
     COUNT_BY_ORG: 'user.count_by_org',
+    /** Active/invited/inactive/suspended/total counts for an org (same-org caller). */
+    GET_MEMBER_COUNTS: 'user.get_member_counts',
     /** Internal: active user ids in org (cron/report-svc; no end-user JWT). */
     LIST_ORG_MEMBER_IDS: 'user.list_org_member_ids',
     /** Internal: active manager-tier recipients (manager/org_admin/super_admin) for cron emails. */
@@ -117,6 +119,8 @@ export const NATS_PATTERNS = {
     /** Billing quota: count active projects in org. */
     COUNT_BY_ORG: 'project.count_by_org',
     LIST: 'project.list',
+    /** Map project ids to id, name, status (caller must be in org). */
+    RESOLVE_NAMES: 'project.resolve_names',
     GET_BY_ID: 'project.get_by_id',
     LIST_MEMBERS: 'project.list_members',
     UPDATE: 'project.update',
@@ -400,6 +404,10 @@ export const NATS_PATTERNS = {
     THUMBNAIL: 'screenshot.thumbnail',
     DELETE: 'screenshot.delete',
     RECONCILE_FROM_STORAGE: 'screenshot.reconcile_from_storage',
+    /** Batch backfill file sizes/thumbnails from object storage (internal/cron). */
+    BACKFILL_OBJECTS: 'screenshot.backfill_objects',
+    /** Sum file_size for org (billing reconcile). */
+    SUM_STORAGE_BYTES: 'screenshot.sum_storage_bytes',
     /** GDPR export: screenshot-svc contribution (metadata only). */
     EXPORT_ORG_DATA: 'screenshot.export_org_data',
     /** GDPR delete: screenshot-svc hard delete by org. */

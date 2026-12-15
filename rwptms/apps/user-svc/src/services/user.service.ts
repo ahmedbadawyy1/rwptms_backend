@@ -335,4 +335,39 @@ export class UserService {
     await this.userRepo.save(user);
     return user;
   }
+
+  /**
+   * Billable seats = active. Total = all statuses (invited, inactive, suspended included).
+   */
+  async getMemberCounts(orgId: string): Promise<{
+    total: number;
+    active: number;
+    invited: number;
+    inactive: number;
+    suspended: number;
+  }> {
+    const rows = await this.userRepo
+      .createQueryBuilder('user')
+      .select('user.status', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .where('user.organization_id = :orgId', { orgId })
+      .groupBy('user.status')
+      .getRawMany<{ status: string; count: string }>();
+    const out = {
+      total: 0,
+      active: 0,
+      invited: 0,
+      inactive: 0,
+      suspended: 0,
+    };
+    for (const row of rows) {
+      const n = Number(row.count) || 0;
+      out.total += n;
+      const key = row.status as keyof typeof out;
+      if (key !== 'total' && key in out) {
+        out[key] += n;
+      }
+    }
+    return out;
+  }
 }

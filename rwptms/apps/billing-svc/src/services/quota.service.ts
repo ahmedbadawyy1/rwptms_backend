@@ -66,6 +66,9 @@ export class QuotaService {
     private readonly billingService: BillingService,
     @Optional() @Inject('USER_SERVICE') private readonly userClient?: ClientProxy,
     @Optional() @Inject('PROJECT_SERVICE') private readonly projectClient?: ClientProxy,
+    @Optional()
+    @Inject('SCREENSHOT_SERVICE')
+    private readonly screenshotClient?: ClientProxy,
     @Optional() @Inject('EVENT_CLIENT') private readonly eventClient?: ClientProxy,
   ) {}
 
@@ -135,6 +138,13 @@ export class QuotaService {
   }
 
   async getUsage(orgId: string): Promise<OrgUsageView> {
+    try {
+      await this.reconcileOrg(orgId);
+    } catch (err) {
+      this.logger.warn(
+        `getUsage reconcile skipped for ${orgId}: ${(err as Error).message}`,
+      );
+    }
     const ent = await this.billingService.getEntitlements(orgId);
     const limits = await this.getLimits(orgId);
     const { start, end } = this.currentPeriod();
@@ -367,6 +377,23 @@ export class QuotaService {
         await this.upsertSnapshot(orgId, 'projects', count, null, null);
       } catch (err) {
         this.logger.warn(`Reconcile projects failed for ${orgId}: ${(err as Error).message}`);
+      }
+    }
+
+    if (this.screenshotClient) {
+      try {
+        const result = await firstValueFrom(
+          this.screenshotClient.send(NATS_PATTERNS.SCREENSHOT.SUM_STORAGE_BYTES, {
+            orgId,
+            callerService: 'billing-svc',
+          }),
+        );
+        const bytes = Number(result?.totalBytes ?? 0);
+        await this.upsertSnapshot(orgId, 'storage_bytes', bytes, null, null);
+      } catch (err) {
+        this.logger.warn(
+          `Reconcile storage failed for ${orgId}: ${(err as Error).message}`,
+        );
       }
     }
   }

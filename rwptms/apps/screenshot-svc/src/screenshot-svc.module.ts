@@ -85,6 +85,19 @@ import { StorageService } from './services/storage.service';
         }),
       inject: [ConfigService],
     },
+    {
+      provide: 'BILLING_SERVICE',
+      useFactory: (config: ConfigService) =>
+        ClientProxyFactory.create({
+          transport: Transport.NATS,
+          options: {
+            servers: [
+              config.get<string>('NATS_URL') ?? 'nats://localhost:4222',
+            ],
+          },
+        }),
+      inject: [ConfigService],
+    },
   ],
 })
 export class ScreenshotSvcModule {}

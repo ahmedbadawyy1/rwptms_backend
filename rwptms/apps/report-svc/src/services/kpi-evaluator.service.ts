@@ -6,6 +6,7 @@ import { NATS_PATTERNS } from '@rwptms/shared';
 import { KpiThreshold, KpiAlert } from '../entities';
 import type { ProductivityReport } from '../entities/productivity-report.entity';
 import type { KpiAlertSeverity } from '../entities/kpi-alert.entity';
+import { triggerWhenLow } from './kpi-metric-names';
 
 @Injectable()
 export class KpiEvaluatorService {
@@ -19,15 +20,6 @@ export class KpiEvaluatorService {
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
-  }
-
-  private triggerWhenLow(metricName: string): boolean {
-    return new Set([
-      'productivity_pct',
-      'attendance_compliance_pct',
-      'policy_adjusted_productivity_score',
-      'focus_ratio_pct',
-    ]).has(metricName);
   }
 
   async evaluateKpiThresholds(
@@ -94,7 +86,7 @@ export class KpiEvaluatorService {
           ? parseFloat(String(th.warningThreshold))
           : null;
       let severity: KpiAlertSeverity | null = null;
-      if (this.triggerWhenLow(th.metricName)) {
+      if (triggerWhenLow(th.metricName)) {
         if (critical != null && value <= critical) severity = 'critical';
         else if (warning != null && value <= warning) severity = 'warning';
       } else {

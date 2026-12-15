@@ -1,11 +1,13 @@
 import { CircuitBreaker } from './circuit-breaker';
 import {
   getDefaultNatsRpcTimeoutMs,
+  isDownstreamOutage,
   wrapResilientNatsClient,
 } from './resilient-nats.client';
-import { of, throwError, TimeoutError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { delay } from 'rxjs/operators';
 import { RpcException } from '@nestjs/microservices';
+import { CircuitBreakerRegistry } from './circuit-breaker';
 
 describe('CircuitBreaker', () => {
   it('opens after threshold failures in window', () => {
@@ -71,6 +73,55 @@ describe('wrapResilientNatsClient', () => {
         done();
       },
     });
+  });
+
+  it('does not open the circuit on UNAUTHORIZED login failures', (done) => {
+    const registry = new CircuitBreakerRegistry();
+    const inner = {
+      send: () =>
+        throwError(
+          () =>
+            new RpcException({
+              code: 'UNAUTHORIZED',
+              message: 'Invalid credentials',
+            }),
+        ),
+      emit: jest.fn(),
+      connect: jest.fn(),
+      close: jest.fn(),
+    };
+    const wrapped = wrapResilientNatsClient(inner as never, {
+      serviceKey: 'AUTH_SERVICE',
+      timeoutMs: 100,
+      registry,
+    });
+    let remaining = 6;
+    const onDone = () => {
+      remaining -= 1;
+      if (remaining > 0) return;
+      expect(registry.get('AUTH_SERVICE').getState()).toBe('closed');
+      expect(registry.get('AUTH_SERVICE').canExecute()).toBe(true);
+      done();
+    };
+    for (let i = 0; i < 6; i++) {
+      wrapped.send('auth.login', {}).subscribe({
+        error: () => onDone(),
+      });
+    }
+  });
+});
+
+describe('isDownstreamOutage', () => {
+  it('treats UNAUTHORIZED as a business error', () => {
+    expect(
+      isDownstreamOutage(
+        new RpcException({ code: 'UNAUTHORIZED', message: 'Invalid credentials' }),
+      ),
+    ).toBe(false);
+  });
+
+  it('treats bare Errors as outages', () => {
+    expect(isDownstreamOutage(new Error('NATS connection lost'))).toBe(true);
   });
 });
 

@@ -10,6 +10,8 @@ export const SCREENSHOT_STATUS_VALUES = [
   'pending',
   'uploaded',
   'deleted',
+  /** Object key in DB but file missing from storage (seed/import drift). */
+  'missing_object',
 ] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUS_VALUES)[number];
 

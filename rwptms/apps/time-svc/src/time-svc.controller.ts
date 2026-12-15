@@ -305,6 +305,15 @@ export class TimeSvcController {
             den > 0
               ? String(Math.round((live.activeSecs / den) * 10000) / 100)
               : null;
+        } else {
+          s.productivityPct = null;
+        }
+      }
+      for (const s of sessions) {
+        const act = s.activeSecs ?? 0;
+        const idl = s.idleSecs ?? 0;
+        if (act + idl <= 0) {
+          s.productivityPct = null;
         }
       }
     } catch {
@@ -1968,13 +1977,17 @@ export class TimeSvcController {
   @MessagePattern(NATS_PATTERNS.TIME.LIST_ATTENDANCE_DISPUTES)
   async listAttendanceDisputes(@Payload() payload: DisputePayload) {
     const elevated = this.canOverridePolicy(payload.authRole);
-    const targetUserId =
-      elevated && payload.userIdFilter ? payload.userIdFilter : payload.userId;
     const qb = this.attendanceDisputeRepo
       .createQueryBuilder('d')
       .where('d.organization_id = :orgId', { orgId: payload.orgId })
-      .andWhere('d.user_id = :uid', { uid: targetUserId })
       .orderBy('d.created_at', 'DESC');
+    if (elevated) {
+      if (payload.userIdFilter) {
+        qb.andWhere('d.user_id = :uid', { uid: payload.userIdFilter });
+      }
+    } else {
+      qb.andWhere('d.user_id = :uid', { uid: payload.userId });
+    }
     if (payload.status) qb.andWhere('d.status = :status', { status: payload.status });
     if (payload.date) qb.andWhere('d.date = :date', { date: payload.date });
     return qb.getMany();
@@ -2049,13 +2062,44 @@ export class TimeSvcController {
         message: 'Dispute not found',
       });
     }
+    if (dispute.userId === payload.userId) {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'You cannot review your own dispute',
+      });
+    }
     if (!payload.status || !['approved', 'rejected', 'under_review'].includes(payload.status)) {
       throw new RpcException({
         code: 'VALIDATION_ERROR',
         message: 'status must be approved, rejected, or under_review',
       });
     }
-    dispute.status = payload.status as AttendanceDispute['status'];
+    if (
+      payload.status === 'rejected' &&
+      !(payload.managerNote?.trim())
+    ) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'managerNote is required when rejecting',
+      });
+    }
+    const nextStatus = payload.status as AttendanceDispute['status'];
+    const previousStatus = dispute.status;
+    const allowedFrom = new Set(['pending', 'under_review']);
+    if (['approved', 'rejected'].includes(nextStatus)) {
+      if (!allowedFrom.has(previousStatus)) {
+        throw new RpcException({
+          code: 'CONFLICT',
+          message: `Cannot ${nextStatus} dispute in status ${previousStatus}`,
+        });
+      }
+    } else if (nextStatus === 'under_review' && previousStatus !== 'pending') {
+      throw new RpcException({
+        code: 'CONFLICT',
+        message: 'under_review is only allowed from pending',
+      });
+    }
+    dispute.status = nextStatus;
     dispute.managerNote = payload.managerNote?.trim() || null;
     dispute.reviewedBy = payload.userId;
     dispute.reviewedAt = new Date();
@@ -2081,6 +2125,20 @@ export class TimeSvcController {
       date: updated.date,
       managerNote: updated.managerNote,
       reviewedAt: updated.reviewedAt?.toISOString?.() ?? new Date().toISOString(),
+    });
+    this.emit('audit.log', {
+      orgId: updated.organizationId,
+      userId: payload.userId,
+      action: 'review_attendance_dispute',
+      resourceType: 'attendance_dispute',
+      resourceId: updated.id,
+      oldValues: { status: previousStatus },
+      newValues: {
+        status: updated.status,
+        managerNote: updated.managerNote,
+        reviewedBy: updated.reviewedBy,
+      },
+      timestamp: new Date().toISOString(),
     });
     return updated;
   }
@@ -2618,7 +2676,7 @@ export class TimeSvcController {
           : null;
       await this.sessionRepo.update(payload.workSessionId, {
         totalSecs,
-        ...(pct != null && { productivityPct: String(pct) }),
+        productivityPct: pct != null ? String(pct) : null,
       });
     }
 

@@ -5,8 +5,11 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
+  HeadObjectCommand,
+  GetObjectCommand,
   type PutObjectCommandInput,
 } from '@aws-sdk/client-s3';
+import type { Readable } from 'stream';
 import { createHmac } from 'crypto';
 import {
   getConfigValue,
@@ -61,6 +64,34 @@ export class StorageService {
     await this.s3.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: storagePath }),
     );
+  }
+
+  async headObjectSize(storagePath: string): Promise<number | null> {
+    try {
+      const res = await this.s3.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: storagePath }),
+      );
+      return res.ContentLength ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async getObjectBuffer(storagePath: string): Promise<Buffer | null> {
+    try {
+      const res = await this.s3.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: storagePath }),
+      );
+      const body = res.Body;
+      if (!body) return null;
+      const chunks: Buffer[] = [];
+      for await (const chunk of body as Readable) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    } catch {
+      return null;
+    }
   }
 
   /** List all object keys under a prefix (paginated). */

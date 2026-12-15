@@ -95,7 +95,30 @@ export class ScreenshotSvcController {
     @Inject('TIME_SERVICE') private readonly timeClient: ClientProxy,
     @Inject('AGENT_SERVICE') private readonly agentClient: ClientProxy,
     @Inject('USER_SERVICE') private readonly userClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {}
+
+  private async recordStorageDelta(
+    orgId: string,
+    delta: number,
+  ): Promise<void> {
+    if (delta === 0) return;
+    try {
+      await firstValueFrom(
+        this.billingClient
+          .send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
+            orgId,
+            metric: 'storage_bytes',
+            delta,
+          })
+          .pipe(timeout(8000), catchError(() => of(null))),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `storage_bytes delta failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   private emit(event: string, payload: Record<string, unknown>): void {
     this.eventClient.emit(event, payload);
@@ -561,14 +584,19 @@ export class ScreenshotSvcController {
     if (!isOwner && !isManager) {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
-    const signedUrl = screenshot.thumbnailPath
-      ? this.storageService.generateSignedUrl(
-          screenshot.thumbnailPath,
-          payload.userId,
-          300,
-        )
-      : null;
-    return { signedUrl, thumbnailPath: screenshot.thumbnailPath };
+    if (screenshot.status === 'missing_object' || !screenshot.thumbnailPath) {
+      return {
+        signedUrl: null,
+        thumbnailPath: screenshot.thumbnailPath,
+        unavailable: true,
+      };
+    }
+    const signedUrl = this.storageService.generateSignedUrl(
+      screenshot.thumbnailPath,
+      payload.userId,
+      300,
+    );
+    return { signedUrl, thumbnailPath: screenshot.thumbnailPath, unavailable: false };
   }
 
   @MessagePattern(NATS_PATTERNS.SCREENSHOT.DELETE)
@@ -610,6 +638,16 @@ export class ScreenshotSvcController {
       throw new RpcException({ code: 'FORBIDDEN', message: 'Access denied.' });
     }
 
+    const storageBytes =
+      Number(screenshot.fileSize ?? 0) +
+      (screenshot.thumbnailPath
+        ? Number(
+            (await this.storageService.headObjectSize(
+              screenshot.thumbnailPath,
+            )) ?? 0,
+          )
+        : 0);
+
     try {
       if (screenshot.storagePath)
         await this.storageService.deleteFromS3(screenshot.storagePath);
@@ -625,6 +663,7 @@ export class ScreenshotSvcController {
       storagePath: null,
       thumbnailPath: null,
     });
+    await this.recordStorageDelta(payload.orgId, -storageBytes);
     return { deleted: true };
   }
 
@@ -698,6 +737,18 @@ export class ScreenshotSvcController {
         where: { storagePath: key },
       });
       if (existing) {
+        const thumbPath = `screenshots/${orgId}/${userId}/${dateStr}/${fileId}-thumb.webp`;
+        const patch: Partial<Screenshot> = {};
+        if (!existing.fileSize) {
+          const sz = await this.storageService.headObjectSize(key);
+          if (sz != null) patch.fileSize = String(sz);
+        }
+        if (!existing.thumbnailPath && keySet.has(thumbPath)) {
+          patch.thumbnailPath = thumbPath;
+        }
+        if (Object.keys(patch).length > 0) {
+          await this.screenshotRepo.update(existing.id, patch);
+        }
         skippedExisting++;
         continue;
       }
@@ -738,6 +789,117 @@ export class ScreenshotSvcController {
       skippedExisting,
       skippedNotMatched,
       skippedNotMember,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.SCREENSHOT.SUM_STORAGE_BYTES)
+  async sumStorageBytes(
+    @Payload() payload: { orgId: string; callerService?: string },
+  ) {
+    assertNatsInternalCaller(payload.callerService, ['billing-svc']);
+    const orgId = payload.orgId?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    const row = await this.screenshotRepo
+      .createQueryBuilder('s')
+      .select('COALESCE(SUM(CAST(s.file_size AS BIGINT)), 0)', 'total')
+      .where('s.organization_id = :orgId', { orgId })
+      .andWhere('s.status = :st', { st: 'uploaded' })
+      .getRawOne<{ total: string }>();
+    return { totalBytes: Number(row?.total ?? 0) };
+  }
+
+  @MessagePattern(NATS_PATTERNS.SCREENSHOT.BACKFILL_OBJECTS)
+  async backfillObjects(
+    @Payload()
+    payload: {
+      orgId: string;
+      limit?: number;
+      afterId?: string;
+      callerService?: string;
+    },
+  ) {
+    assertNatsInternalCaller(payload.callerService, [
+      'gateway',
+      'billing-svc',
+      'report-svc',
+    ]);
+    const orgId = payload.orgId?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    const limit = Math.min(Math.max(payload.limit ?? 50, 1), 200);
+    const qb = this.screenshotRepo
+      .createQueryBuilder('s')
+      .where('s.organization_id = :orgId', { orgId })
+      .andWhere('s.status IN (:...statuses)', {
+        statuses: ['uploaded', 'pending'],
+      })
+      .orderBy('s.id', 'ASC')
+      .take(limit);
+    if (payload.afterId?.trim()) {
+      qb.andWhere('s.id > :afterId', { afterId: payload.afterId.trim() });
+    }
+    const rows = await qb.getMany();
+    let updated = 0;
+    let missing = 0;
+    let thumbsCreated = 0;
+
+    for (const s of rows) {
+      if (!s.storagePath) {
+        missing++;
+        await this.screenshotRepo.update(s.id, { status: 'missing_object' });
+        continue;
+      }
+      const mainSize = await this.storageService.headObjectSize(s.storagePath);
+      if (mainSize == null) {
+        missing++;
+        await this.screenshotRepo.update(s.id, { status: 'missing_object' });
+        continue;
+      }
+      const patch: Partial<Screenshot> = {};
+      if (!s.fileSize) patch.fileSize = String(mainSize);
+
+      let thumbPath = s.thumbnailPath;
+      if (!thumbPath && s.storagePath.endsWith('.webp')) {
+        thumbPath = s.storagePath.replace(/\.webp$/, '-thumb.webp');
+      }
+      if (thumbPath) {
+        const thumbExists =
+          (await this.storageService.headObjectSize(thumbPath)) != null;
+        if (!thumbExists) {
+          const buf = await this.storageService.getObjectBuffer(s.storagePath);
+          if (buf) {
+            const thumbBuf = await this.imageService.generateThumbnail(buf);
+            await this.storageService.uploadToS3(thumbBuf, thumbPath);
+            patch.thumbnailPath = thumbPath;
+            thumbsCreated++;
+          }
+        } else if (!s.thumbnailPath) {
+          patch.thumbnailPath = thumbPath;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        await this.screenshotRepo.update(s.id, patch);
+        updated++;
+      }
+    }
+
+    const lastId = rows.length > 0 ? rows[rows.length - 1].id : null;
+    return {
+      processed: rows.length,
+      updated,
+      missing,
+      thumbsCreated,
+      lastId,
+      hasMore: rows.length === limit,
     };
   }
 

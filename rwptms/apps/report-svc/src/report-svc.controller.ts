@@ -37,6 +37,7 @@ import { ProductivityExportDataService } from './services/productivity-export-da
 import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ProjectReportsService } from './services/project-reports.service';
 import { TimeIntelligenceService } from './services/time-intelligence.service';
+import { normalizeKpiMetricName } from './services/kpi-metric-names';
 type ReportQuery = {
   userId: string;
   orgId: string;
@@ -602,9 +603,17 @@ export class ReportSvcController {
         ),
     );
     const users = (usersRes as { data?: { id: string }[] }).data ?? [];
+    const rosterCount =
+      (usersRes as { meta?: { total: number } }).meta?.total ?? users.length;
     const userIds = users.map((u) => u.id);
     if (userIds.length === 0) {
-      return { productivityReports: [], appUsageSummaries: [], breakdown: [] };
+      return {
+        rosterCount,
+        membersWithData: 0,
+        productivityReports: [],
+        appUsageSummaries: [],
+        breakdown: [],
+      };
     }
     const reports = await this.reportRepo
       .createQueryBuilder('r')
@@ -625,7 +634,10 @@ export class ReportSvcController {
       reports: reports.filter((r) => r.userId === uid),
       summaries: summaries.filter((s) => s.userId === uid),
     }));
+    const membersWithData = new Set(reports.map((r) => r.userId)).size;
     return {
+      rosterCount,
+      membersWithData,
       productivityReports: reports,
       appUsageSummaries: summaries,
       breakdown,
@@ -2087,10 +2099,25 @@ export class ReportSvcController {
       alertEmployee?: boolean;
     },
   ) {
-    const rec = await this.thresholdRepo.save(
-      this.thresholdRepo.create({
+    const metricName = normalizeKpiMetricName(payload.metricName);
+    let rec = await this.thresholdRepo.findOne({
+      where: { organizationId: payload.orgId, metricName, isActive: true },
+    });
+    if (rec) {
+      rec.warningThreshold =
+        payload.warningThreshold != null
+          ? String(payload.warningThreshold)
+          : null;
+      rec.criticalThreshold =
+        payload.criticalThreshold != null
+          ? String(payload.criticalThreshold)
+          : null;
+      if (payload.alertManager != null) rec.alertManager = payload.alertManager;
+      if (payload.alertEmployee != null) rec.alertEmployee = payload.alertEmployee;
+    } else {
+      rec = this.thresholdRepo.create({
         organizationId: payload.orgId,
-        metricName: payload.metricName,
+        metricName,
         warningThreshold:
           payload.warningThreshold != null
             ? String(payload.warningThreshold)
@@ -2102,9 +2129,9 @@ export class ReportSvcController {
         alertManager: payload.alertManager ?? true,
         alertEmployee: payload.alertEmployee ?? false,
         isActive: true,
-      }),
-    );
-    return rec;
+      });
+    }
+    return this.thresholdRepo.save(rec);
   }
 
   @MessagePattern(NATS_PATTERNS.REPORT.UPDATE_THRESHOLD)
@@ -2123,8 +2150,9 @@ export class ReportSvcController {
         code: 'NOT_FOUND',
         message: 'Threshold not found',
       });
-    if (payload.metricName != null)
-      existing.metricName = String(payload.metricName);
+    if (payload.metricName != null) {
+      existing.metricName = normalizeKpiMetricName(String(payload.metricName));
+    }
     if (payload.warningThreshold !== undefined)
       existing.warningThreshold =
         payload.warningThreshold != null

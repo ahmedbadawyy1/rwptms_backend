@@ -1,0 +1,25 @@
+{
+  "orgId": "3aecc847-7d33-4c9d-9d26-63feefde366f",
+  "scanned": 32651,
+  "updated": 0,
+  "missing": 32651,
+  "thumbs": 0,
+  "totalBytes": 0,
+  "sampleMissing": [
+    "screenshots/3aecc847-7d33-4c9d-9d26-63feefde366f/c6e29ffc-e699-4ec4-90e2-0c4a702c1320/00c4cc3e-962a-47ce-a1a4-212561a5344a.jpg",
+    "screenshots/3aecc847-7d33-4c9d-9d26-63feefde366f/17863ff2-00dd-4a32-9a23-f3fcbac42c48/00c526b9-511d-4757-bffa-ea62383cdb01.jpg",
+    "screenshots/3aecc847-7d33-4c9d-9d26-63feefde366f/fd779395-f257-4f46-ab46-e740a2872287/00c8349e-0b52-45af-b6c3-3d159efed8f1.jpg",
+    "screenshots/3aecc847-7d33-4c9d-9d26-63feefde366f/021ea597-d5fc-4187-82db-dfb1d8369b4e/00cb3da4-fd7c-4831-905f-a7ac8b440809.jpg",
+    "screenshots/3aecc847-7d33-4c9d-9d26-63feefde366f/fd779395-f257-4f46-ab46-e740a2872287/00ce7f88-dd53-42fd-89fd-5f38e1341dfd.jpg"
+  ],
+  "statusCounts": [
+    {
+      "status": "deleted",
+      "n": 7679
+    },
+    {
+      "status": "missing_object",
+      "n": 32751
+    }
+  ]
+}

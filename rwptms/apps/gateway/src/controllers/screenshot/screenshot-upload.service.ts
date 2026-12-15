@@ -31,6 +31,7 @@ export class ScreenshotUploadService {
     @Inject('TIME_SERVICE') private timeClient: ClientProxy,
     @Inject('AGENT_SERVICE') private agentClient: ClientProxy,
     @Inject('SCREENSHOT_SERVICE') private screenshotClient: ClientProxy,
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
   ) {
     const resolvedS3 = resolveS3Config(this.config);
     this.bucket = resolvedS3.bucket;
@@ -174,6 +175,21 @@ export class ScreenshotUploadService {
     const retentionDays = (config?.screenshotRetentionDays as number) ?? 30;
 
     // 8. Send metadata only to screenshot-svc (avoids NATS MAX_PAYLOAD_EXCEEDED)
+    const totalBytes = webpBuffer.length + thumbBuffer.length;
+    try {
+      await firstValueFrom(
+        this.billingClient
+          .send(NATS_PATTERNS.BILLING.RECORD_USAGE, {
+            orgId,
+            metric: 'storage_bytes',
+            delta: totalBytes,
+          })
+          .pipe(timeout(8000), catchError(() => of(null))),
+      );
+    } catch {
+      /* quota record is best-effort; metadata upload still proceeds */
+    }
+
     const data = await firstValueFrom(
       this.screenshotClient
         .send(NATS_PATTERNS.SCREENSHOT.UPLOAD_METADATA, {

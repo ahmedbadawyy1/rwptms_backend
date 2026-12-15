@@ -450,13 +450,26 @@ export class UserSvcController {
   @MessagePattern(NATS_PATTERNS.USER.GET_ORG_STATS)
   async getOrgStats(@Payload() payload: { userId: string; orgId: string }) {
     await this.userService.assertSameOrg(payload.userId, payload.orgId);
-    const [userCount, teamCount] = await Promise.all([
+    const [userCount, teamCount, memberCounts] = await Promise.all([
       this.userRepo.count({ where: { organizationId: payload.orgId } }),
       this.teamService
         .listTeams(payload.orgId, { page: 1, limit: 1 })
         .then((r) => r.meta.total),
+      this.userService.getMemberCounts(payload.orgId),
     ]);
-    return { userCount, teamCount };
+    return {
+      userCount,
+      teamCount,
+      memberCounts,
+      /** Active users — aligns with billing seats_used after reconcile. */
+      seatsUsed: memberCounts.active,
+    };
+  }
+
+  @MessagePattern(NATS_PATTERNS.USER.GET_MEMBER_COUNTS)
+  async getMemberCounts(@Payload() payload: { userId: string; orgId: string }) {
+    await this.userService.assertSameOrg(payload.userId, payload.orgId);
+    return this.userService.getMemberCounts(payload.orgId);
   }
 
   @MessagePattern(NATS_PATTERNS.USER.LIST_USERS)

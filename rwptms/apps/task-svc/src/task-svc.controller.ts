@@ -3241,29 +3241,52 @@ export class TaskSvcController {
       userId: string;
       orgId: string;
       authRole?: string;
-      projectId: string;
+      projectId?: string;
       from?: string;
       to?: string;
       userIdFilter?: string;
     },
   ) {
-    if (!payload.projectId) {
-      throw new RpcException({
-        code: 'VALIDATION_ERROR',
-        message: 'projectId is required',
-      });
+    const role = (payload.authRole ?? '').trim().toLowerCase();
+    const seeAllOrg = ['manager', 'org_admin', 'super_admin'].includes(role);
+    const projectId = payload.projectId?.trim();
+
+    if (projectId) {
+      await this.taskService.assertProjectMembership(
+        payload.userId,
+        payload.orgId,
+        projectId,
+        payload.authRole,
+      );
     }
-    await this.taskService.assertProjectMembership(
-      payload.userId,
-      payload.orgId,
-      payload.projectId,
-      payload.authRole,
-    );
+
     const qb = this.issueRepo
       .createQueryBuilder('i')
       .where('i.organization_id = :orgId', { orgId: payload.orgId })
-      .andWhere('i.project_id = :pid', { pid: payload.projectId })
       .andWhere('i.archived_at IS NULL');
+
+    if (projectId) {
+      qb.andWhere('i.project_id = :pid', { pid: projectId });
+    } else if (!seeAllOrg) {
+      const listed = await firstValueFrom(
+        this.projectClient.send(NATS_PATTERNS.PROJECT.LIST, {
+          userId: payload.userId,
+          orgId: payload.orgId,
+          role: payload.authRole,
+          page: 1,
+          limit: 500,
+          status: 'active',
+        }),
+      );
+      const accessibleIds = (listed?.data ?? []).map(
+        (p: { id: string }) => p.id,
+      ) as string[];
+      if (accessibleIds.length === 0) {
+        return { items: [] };
+      }
+      qb.andWhere('i.project_id IN (:...pids)', { pids: accessibleIds });
+    }
+
     if (payload.userIdFilter) {
       qb.andWhere('i.assignee_id = :aid', { aid: payload.userIdFilter });
     }

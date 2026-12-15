@@ -1,6 +1,6 @@
 {
   "items": [
-    { "appName": "ArcGIS (match Esri)", "category": "productive", "matchPattern": "%ArcGIS%" },
+    { "appName": "ArcGIS", "category": "productive", "matchPattern": "%ArcGIS%" },
     { "appName": "QGIS", "category": "productive" },
     { "appName": "ArcMap", "category": "productive" },
     { "appName": "ArcGIS Pro", "category": "productive" },

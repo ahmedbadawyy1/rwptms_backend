@@ -41,6 +41,7 @@ import {
   ReportPaginatedResponseDto,
   ReportPaginationQueryDto,
   ReportQueryDto,
+  TimeReportRangeQueryDto,
   ReportSuccessResponseDto,
   TriggerOrgDailyDigestDto,
   TriggerOrgDailyDigestResponseDto,
@@ -1317,16 +1318,9 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Planned vs actual hours by issue' })
-  @ApiQuery({ name: 'projectId', required: true })
-  @ApiQuery({ name: 'from', required: true })
-  @ApiQuery({ name: 'to', required: true })
-  @ApiQuery({ name: 'userId', required: false })
   async plannedVsActual(
     @CurrentUser() user: IAuthUser,
-    @Query('projectId') projectId: string,
-    @Query('from') from: string,
-    @Query('to') to: string,
-    @Query('userId') filterUserId: string | undefined,
+    @Query() query: TimeReportRangeQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -1334,10 +1328,10 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
-        projectId,
-        from,
-        to,
-        filterUserId: filterUserId?.trim(),
+        projectId: query.projectId?.trim(),
+        from: query.from,
+        to: query.to,
+        filterUserId: query.userId?.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -1347,14 +1341,9 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Approved hours utilization and cost' })
-  @ApiQuery({ name: 'from', required: true })
-  @ApiQuery({ name: 'to', required: true })
-  @ApiQuery({ name: 'userId', required: false })
   async utilization(
     @CurrentUser() user: IAuthUser,
-    @Query('from') from: string,
-    @Query('to') to: string,
-    @Query('userId') filterUserId: string | undefined,
+    @Query() query: TimeReportRangeQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -1362,9 +1351,9 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
-        from,
-        to,
-        filterUserId: filterUserId?.trim(),
+        from: query.from,
+        to: query.to,
+        filterUserId: query.userId?.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -1374,14 +1363,9 @@ export class ReportController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
   @ApiOperation({ summary: 'Billable vs non-billable approved hours by project' })
-  @ApiQuery({ name: 'from', required: true })
-  @ApiQuery({ name: 'to', required: true })
-  @ApiQuery({ name: 'projectId', required: false })
   async billableByProject(
     @CurrentUser() user: IAuthUser,
-    @Query('from') from: string,
-    @Query('to') to: string,
-    @Query('projectId') projectId: string | undefined,
+    @Query() query: TimeReportRangeQueryDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
@@ -1389,9 +1373,9 @@ export class ReportController {
         userId: user.userId,
         orgId: user.orgId,
         authRole: user.role,
-        from,
-        to,
-        projectId: projectId?.trim(),
+        from: query.from,
+        to: query.to,
+        projectId: query.projectId?.trim(),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

@@ -750,7 +750,12 @@ export class AuthSvcController {
               limit: usageResult.projects?.limit ?? null,
             },
             storageGb: {
-              used: Math.round((usageResult.storage?.usedBytes ?? 0) / (1024 * 1024 * 1024)),
+              used:
+                Math.round(
+                  ((usageResult.storage?.usedBytes ?? 0) /
+                    (1024 * 1024 * 1024)) *
+                    100,
+                ) / 100,
               limit: usageResult.storage?.limitGb ?? null,
             },
           }

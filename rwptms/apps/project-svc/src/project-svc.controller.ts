@@ -576,6 +576,33 @@ export class ProjectSvcController {
     };
   }
 
+  @MessagePattern(NATS_PATTERNS.PROJECT.RESOLVE_NAMES)
+  async resolveNames(
+    @Payload()
+    payload: { userId: string; orgId: string; projectIds: string[] },
+  ) {
+    const orgId = payload.orgId?.trim();
+    if (!orgId) {
+      throw new RpcException({
+        code: 'VALIDATION_ERROR',
+        message: 'orgId is required',
+      });
+    }
+    const ids = [...new Set((payload.projectIds ?? []).filter((id) => !!id?.trim()))];
+    if (ids.length === 0) {
+      return {};
+    }
+    const rows = await this.projectRepo.find({
+      where: { organizationId: orgId, id: In(ids) },
+      select: ['id', 'name', 'status'],
+    });
+    const out: Record<string, { id: string; name: string; status: string }> = {};
+    for (const r of rows) {
+      out[r.id] = { id: r.id, name: r.name, status: r.status };
+    }
+    return out;
+  }
+
   @MessagePattern(NATS_PATTERNS.PROJECT.GET_BY_ID)
   async getById(
     @Payload()
