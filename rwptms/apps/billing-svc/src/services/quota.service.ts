@@ -39,7 +39,12 @@ export interface UsageMetricView {
 export interface OrgUsageView {
   seats: UsageMetricView;
   projects: UsageMetricView;
-  storage: { usedBytes: number; limitGb: number | null; available: boolean };
+  storage: {
+    usedBytes: number;
+    usedGb: number;
+    limitGb: number | null;
+    available: boolean;
+  };
   features: Record<string, UsageMetricView>;
   plan: {
     slug: string;
@@ -196,6 +201,8 @@ export class QuotaService {
       },
       storage: {
         usedBytes: storageUsed,
+        usedGb:
+          Math.round((storageUsed / (1024 * 1024 * 1024)) * 100) / 100,
         limitGb: storageLimitGb,
         available: storageLimitGb == null || storageUsed < storageLimitGb * 1024 * 1024 * 1024,
       },

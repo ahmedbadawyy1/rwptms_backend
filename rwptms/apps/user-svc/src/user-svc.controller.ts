@@ -7,7 +7,14 @@ import {
 } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { ClientProxy } from '@nestjs/microservices';
-import { NATS_PATTERNS, UserStatus, UserRole, NATS_INTERNAL_CALLERS, assertNatsInternalCaller } from '@rwptms/shared';
+import {
+  NATS_PATTERNS,
+  UserStatus,
+  UserRole,
+  NATS_INTERNAL_CALLERS,
+  assertNatsInternalCaller,
+  normalizePersonName,
+} from '@rwptms/shared';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryFailedError, FindOptionsWhere, In } from 'typeorm';
 import { User } from './entities/user.entity';
@@ -85,8 +92,8 @@ export class UserSvcController {
         authUserId: payload.userId,
         organizationId: org.id,
         email: payload.email.toLowerCase(),
-        firstName: (payload.firstName ?? '').trim(),
-        lastName: (payload.lastName ?? '').trim(),
+        firstName: normalizePersonName(payload.firstName),
+        lastName: normalizePersonName(payload.lastName),
         role: UserRole.ORG_ADMIN,
         status: UserStatus.ACTIVE,
         timezone: payload.timezone ?? 'UTC',
@@ -266,8 +273,12 @@ export class UserSvcController {
     }
     user.role = payload.role as never;
     user.status = UserStatus.ACTIVE;
-    if (payload.firstName?.trim()) user.firstName = payload.firstName.trim();
-    if (payload.lastName?.trim()) user.lastName = payload.lastName.trim();
+    if (payload.firstName?.trim()) {
+      user.firstName = normalizePersonName(payload.firstName);
+    }
+    if (payload.lastName?.trim()) {
+      user.lastName = normalizePersonName(payload.lastName);
+    }
     const updated = await this.userRepo.save(user);
 
     const peerUserIds = await this.userService.listActiveUserIdsInOrgExcluding(
@@ -584,8 +595,8 @@ export class UserSvcController {
         authUserId,
         organizationId: payload.orgId,
         email,
-        firstName: payload.firstName ?? '',
-        lastName: payload.lastName ?? '',
+        firstName: normalizePersonName(payload.firstName),
+        lastName: normalizePersonName(payload.lastName),
         avatarUrl: payload.avatarUrl ?? null,
         role: payload.role as never,
         status: UserStatus.INVITED,
@@ -1206,8 +1217,8 @@ export class UserSvcController {
         authUserId,
         organizationId: payload.orgId,
         email,
-        firstName: payload.firstName ?? '',
-        lastName: payload.lastName ?? '',
+        firstName: normalizePersonName(payload.firstName),
+        lastName: normalizePersonName(payload.lastName),
         role: role as never,
         status: UserStatus.ACTIVE,
       }),
@@ -1414,8 +1425,8 @@ export class UserSvcController {
           authUserId,
           organizationId: org.id,
           email,
-          firstName: (payload.firstName ?? '').trim(),
-          lastName: (payload.lastName ?? '').trim(),
+          firstName: normalizePersonName(payload.firstName),
+          lastName: normalizePersonName(payload.lastName),
           role: UserRole.ORG_ADMIN,
           status: membershipActive ? UserStatus.ACTIVE : UserStatus.INVITED,
           timezone: payload.timezone ?? 'UTC',

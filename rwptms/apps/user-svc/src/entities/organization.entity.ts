@@ -38,7 +38,7 @@ export class Organization {
   @Column({
     name: 'work_days',
     type: 'varchar',
-    default: '1,2,3,4,5',
+    default: '0,1,2,3,4',
     length: 50,
   })
   workDays!: string;

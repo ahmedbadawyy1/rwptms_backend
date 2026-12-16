@@ -347,6 +347,9 @@ export class StorageUsageDto {
   @ApiProperty({ example: 1073741824, description: 'Bytes used across org storage pool' })
   usedBytes!: number;
 
+  @ApiProperty({ example: 1.0, description: 'Rounded gigabytes derived from usedBytes' })
+  usedGb!: number;
+
   @ApiPropertyOptional({ example: 50, nullable: true })
   limitGb!: number | null;
 

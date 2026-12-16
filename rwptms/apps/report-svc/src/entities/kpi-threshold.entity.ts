@@ -2,10 +2,15 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
 @Entity('kpi_thresholds')
+@Index('uq_kpi_thresholds_org_metric_active', ['organizationId', 'metricName'], {
+  unique: true,
+  where: '"is_active" = true',
+})
 export class KpiThreshold {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

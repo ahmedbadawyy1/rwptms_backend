@@ -198,7 +198,7 @@ export class ScreenshotUploadService {
           workSessionId: session.sessionId ?? null,
           storagePath: fullPath,
           thumbnailPath: thumbPath,
-          fileSize: webpBuffer.length,
+          fileSize: totalBytes,
           checksum: computedChecksum,
           capturedAt: capturedAt.toISOString(),
           retentionDays,

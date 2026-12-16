@@ -11,7 +11,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
 import { RpcException } from '@nestjs/microservices';
 import type { ProjectCapabilityResource } from '@rwptms/shared';
-import { NATS_PATTERNS } from '@rwptms/shared';
+import { NATS_PATTERNS, roundHours } from '@rwptms/shared';
 import { Issue, Worklog, WorklogPeriodLock } from '../entities';
 import type { IssueWorkflowStatus } from '../constants/issue.enums';
 import { WORKLOG_SOURCES } from '../constants/issue.enums';
@@ -453,8 +453,10 @@ export class IssueService {
       ...issue,
       tags: issue.labels,
       estimatedHours:
-        issue.originalEst != null ? String(issue.originalEst / 3600) : null,
-      actualHours: String((issue.timeLogged ?? 0) / 3600),
+        issue.originalEst != null
+          ? String(roundHours(issue.originalEst / 3600))
+          : null,
+      actualHours: String(roundHours((issue.timeLogged ?? 0) / 3600)),
       parentTaskId: issue.parentId,
       versionId: issue.versionId ?? null,
       columnId,

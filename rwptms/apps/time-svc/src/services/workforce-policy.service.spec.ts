@@ -2,15 +2,15 @@ import { WorkforcePolicyService } from './workforce-policy.service';
 import { Shift } from '../entities';
 
 describe('WorkforcePolicyService.normalizeWorkdays', () => {
-  it('falls back to Mon-Fri when input is missing', () => {
+  it('falls back to Sun-Thu when input is missing', () => {
     expect(WorkforcePolicyService.normalizeWorkdays(undefined)).toEqual([
-      1, 2, 3, 4, 5,
+      0, 1, 2, 3, 4,
     ]);
     expect(WorkforcePolicyService.normalizeWorkdays(null)).toEqual([
-      1, 2, 3, 4, 5,
+      0, 1, 2, 3, 4,
     ]);
     expect(WorkforcePolicyService.normalizeWorkdays([])).toEqual([
-      1, 2, 3, 4, 5,
+      0, 1, 2, 3, 4,
     ]);
   });
 
@@ -20,9 +20,9 @@ describe('WorkforcePolicyService.normalizeWorkdays', () => {
     ).toEqual([1, 3, 5, 6]);
   });
 
-  it('accepts a fully empty workdays-after-cleaning case as Mon-Fri', () => {
+  it('accepts a fully empty workdays-after-cleaning case as Sun-Thu', () => {
     expect(WorkforcePolicyService.normalizeWorkdays([7, 8, 9])).toEqual([
-      1, 2, 3, 4, 5,
+      0, 1, 2, 3, 4,
     ]);
   });
 
@@ -91,10 +91,10 @@ describe('WorkforcePolicyService.buildShiftWindow', () => {
     expect(w.endUtc.getTime()).toBeGreaterThan(w.startUtc.getTime());
   });
 
-  it('falls back to Mon-Fri when workdays column is missing on the shift', () => {
+  it('falls back to Sun-Thu when workdays column is missing on the shift', () => {
     const legacy = { ...baseShift, workdays: undefined as unknown as number[] };
     const mon = service.buildShiftWindow('2026-05-04', legacy);
     expect(mon.isWorkday).toBe(true);
-    expect(mon.workdays).toEqual([1, 2, 3, 4, 5]);
+    expect(mon.workdays).toEqual([0, 1, 2, 3, 4]);
   });
 });

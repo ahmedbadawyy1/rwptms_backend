@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
+import { normalizePersonName } from '@rwptms/shared';
 import { User } from '../entities/user.entity';
 import { Organization } from '../entities/organization.entity';
 import { UserStatus, type UserRole } from '@rwptms/shared';
@@ -317,7 +318,14 @@ export class UserService {
   ): Promise<User> {
     const user = await this.getUser(id, requestOrgId);
     const oldRole = user.role;
-    Object.assign(user, dto);
+    const patch = { ...dto };
+    if (patch.firstName != null) {
+      patch.firstName = normalizePersonName(patch.firstName);
+    }
+    if (patch.lastName != null) {
+      patch.lastName = normalizePersonName(patch.lastName);
+    }
+    Object.assign(user, patch);
     const updated = await this.userRepo.save(user);
     return updated;
   }

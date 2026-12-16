@@ -11,7 +11,13 @@ import {
 } from 'typeorm';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { getIsoDateRangeUtcBounds, NATS_PATTERNS, assertNatsInternalCaller } from '@rwptms/shared';
+import {
+  getIsoDateRangeUtcBounds,
+  NATS_PATTERNS,
+  assertNatsInternalCaller,
+  roundHours,
+  secondsToHours,
+} from '@rwptms/shared';
 import { DateTime } from 'luxon';
 import {
   Issue,
@@ -1439,8 +1445,8 @@ export class TaskSvcController {
         title: i.title,
         priority: i.priority,
         dueDate: i.dueDate,
-        estimatedHours: i.originalEst / 3600,
-        actualHours: i.timeLogged / 3600,
+        estimatedHours: roundHours((i.originalEst ?? 0) / 3600),
+        actualHours: roundHours((i.timeLogged ?? 0) / 3600),
         status: i.status,
         assignee: i.assigneeId,
       }));
@@ -1454,8 +1460,8 @@ export class TaskSvcController {
       title: i.title,
       priority: i.priority,
       dueDate: i.dueDate,
-      estimatedHours: i.originalEst / 3600,
-      actualHours: i.timeLogged / 3600,
+      estimatedHours: roundHours((i.originalEst ?? 0) / 3600),
+      actualHours: roundHours((i.timeLogged ?? 0) / 3600),
       status: i.status,
       assignee: i.assigneeId,
     }));
@@ -1748,8 +1754,8 @@ export class TaskSvcController {
       tasksStarted,
       tasksCompleted,
       tasksOverdue,
-      estimatedHours: parseFloat(row?.est ?? '0') || 0,
-      actualHours: parseFloat(row?.act ?? '0') || 0,
+      estimatedHours: roundHours(parseFloat(row?.est ?? '0') || 0),
+      actualHours: roundHours(parseFloat(row?.act ?? '0') || 0),
       completedStoryPoints: parseFloat(storyPointRow?.completed ?? '0') || 0,
       expectedStoryPoints: parseFloat(storyPointRow?.expected ?? '0') || 0,
     };
@@ -1855,13 +1861,12 @@ export class TaskSvcController {
       .groupBy('w.issue_id')
       .getRawMany<{ issueId: string; sumSpent: string }>();
     const worklogIssueIds = worklogRows.map((r) => r.issueId);
-    const actualHours =
-      (worklogRows.reduce(
+    const actualHours = secondsToHours(
+      worklogRows.reduce(
         (sum, r) => sum + (parseInt(r.sumSpent ?? '0', 10) || 0),
         0,
-      ) /
-        3600) ||
-      0;
+      ),
+    );
 
     const completedQb = this.issueRepo
       .createQueryBuilder('i')
@@ -1927,7 +1932,7 @@ export class TaskSvcController {
         )
         .where('i.id IN (:...ids)', { ids: includedIssueIds })
         .getRawOne<{ est: string; missingEst: string }>();
-      estimatedHours = parseFloat(estRow?.est ?? '0') || 0;
+      estimatedHours = roundHours(parseFloat(estRow?.est ?? '0') || 0);
       const missingEst = parseInt(estRow?.missingEst ?? '0', 10) || 0;
       pctMissingEstimates = (missingEst / includedIssueIds.length) * 100;
 
@@ -2048,8 +2053,8 @@ export class TaskSvcController {
       .getMany();
 
     return issues.map((issue) => {
-      const est = (issue.originalEst ?? 0) / 3600;
-      const act = (issue.timeLogged ?? 0) / 3600;
+      const est = roundHours((issue.originalEst ?? 0) / 3600);
+      const act = roundHours((issue.timeLogged ?? 0) / 3600);
       let efficiencyPct: number | null = null;
       if (est > 0) {
         efficiencyPct = Math.min(100, Math.round((act / est) * 100));

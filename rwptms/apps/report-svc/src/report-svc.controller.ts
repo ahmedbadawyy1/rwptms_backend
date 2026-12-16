@@ -2039,7 +2039,7 @@ export class ReportSvcController {
   ) {
     const page = Math.max(1, Number(payload.page) || 1);
     const limit = Math.min(
-      100,
+      500,
       Math.max(1, Number(payload.limit) || 20),
     );
     const [data, total] = await this.alertRepo.findAndCount({

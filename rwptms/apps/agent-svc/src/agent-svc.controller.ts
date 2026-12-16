@@ -9,6 +9,7 @@ import {
   getCalendarDayUtcBounds,
   todayIsoDateInTimezone,
   assertNatsInternalCaller,
+  secondsToHours,
 } from '@rwptms/shared';
 import { ActivityLog, AppClassification, AgentInstallation } from './entities';
 import type { ActivityType, AppCategory } from './entities/activity-log.entity';
@@ -573,6 +574,52 @@ export class AgentSvcController {
       appName: r.appName,
       totalSecs: parseInt(r.totalSecs, 10) || 0,
     }));
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.LIST_SEEN_APP_NAMES)
+  async listSeenAppNames(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
+    const orgId = assertOrgId(payload.orgId);
+    const rows = await this.activityRepo
+      .createQueryBuilder('a')
+      .select('DISTINCT a.app_name', 'appName')
+      .where('a.organization_id = :orgId', { orgId })
+      .andWhere('a.app_name IS NOT NULL')
+      .andWhere("TRIM(a.app_name) != ''")
+      .orderBy('a.app_name', 'ASC')
+      .getRawMany<{ appName: string }>();
+    return rows.map((r) => r.appName);
+  }
+
+  @MessagePattern(NATS_PATTERNS.AGENT.LIST_UNCATEGORIZED_APPS)
+  async listUncategorizedApps(
+    @Payload() payload: { userId: string; orgId: string },
+  ) {
+    const orgId = assertOrgId(payload.orgId);
+    const weekStart = DateTime.utc().minus({ days: 7 }).toJSDate();
+    const rows = await this.activityRepo
+      .createQueryBuilder('a')
+      .select('a.app_name', 'appName')
+      .addSelect('COALESCE(SUM(a.duration_secs), 0)', 'totalSecs')
+      .where('a.organization_id = :orgId', { orgId })
+      .andWhere('a.started_at >= :weekStart', { weekStart })
+      .groupBy('a.app_name')
+      .orderBy('COALESCE(SUM(a.duration_secs), 0)', 'DESC')
+      .getRawMany<{ appName: string; totalSecs: string }>();
+
+    const out: Array<{ appName: string; usageHoursThisWeek: number }> = [];
+    for (const row of rows) {
+      const appName = row.appName?.trim();
+      if (!appName) continue;
+      const category = await this.classifier.classifyApp(orgId, appName);
+      if (category !== 'uncategorized') continue;
+      out.push({
+        appName,
+        usageHoursThisWeek: secondsToHours(row.totalSecs),
+      });
+    }
+    return out;
   }
 
   @MessagePattern(NATS_PATTERNS.AGENT.LIST_CLASSIFICATIONS)

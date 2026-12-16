@@ -389,6 +389,8 @@ export const NATS_PATTERNS = {
     BULK_UPSERT_CLASSIFICATIONS: 'agent.bulk_upsert_classifications',
     /** Resolve category per app name using same logic as activity ingest (exact + optional ILIKE patterns). */
     RESOLVE_APP_CATEGORIES: 'agent.resolve_app_categories',
+    LIST_UNCATEGORIZED_APPS: 'agent.list_uncategorized_apps',
+    LIST_SEEN_APP_NAMES: 'agent.list_seen_app_names',
     LIST_INSTALLATIONS_FOR_ORG: 'agent.list_installations_for_org',
     DEREGISTER_INSTALLATION: 'agent.deregister_installation',
     /** GDPR export: agent-svc contribution (compliance-svc). */

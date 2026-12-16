@@ -30,6 +30,8 @@ export class StorageService {
     this.bucket = resolvedS3.bucket;
     this.signingKey = getScreenshotSigningKey(this.config);
     this.baseUrl =
+      getConfigValue(this.config, 'SCREENSHOT_PUBLIC_BASE_URL') ??
+      getConfigValue(this.config, 'PUBLIC_API_URL') ??
       getConfigValue(this.config, 'GATEWAY_URL') ??
       getRequiredConfig(this.config, 'GATEWAY_URL', {
         productionOnly: true,

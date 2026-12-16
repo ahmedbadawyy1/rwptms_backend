@@ -159,11 +159,11 @@ export class WorkforcePolicyService {
   }
 
   /**
-   * Normalize a workdays array. Returns Mon-Fri ([1..5]) when input is missing
+   * Normalize a workdays array. Returns Sun-Thu ([0,1,2,3,4]) when input is missing
    * or invalid. Values are clamped to 0..6 (0=Sun ... 6=Sat) and de-duplicated.
    */
   static normalizeWorkdays(input?: number[] | null): number[] {
-    if (!Array.isArray(input) || input.length === 0) return [1, 2, 3, 4, 5];
+    if (!Array.isArray(input) || input.length === 0) return [0, 1, 2, 3, 4];
     const cleaned = Array.from(
       new Set(
         input
@@ -171,7 +171,7 @@ export class WorkforcePolicyService {
           .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
       ),
     ).sort((a, b) => a - b);
-    return cleaned.length > 0 ? cleaned : [1, 2, 3, 4, 5];
+    return cleaned.length > 0 ? cleaned : [0, 1, 2, 3, 4];
   }
 
   buildShiftWindow(date: string, shift: Shift, timezone?: string) {

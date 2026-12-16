@@ -174,8 +174,8 @@ export class AuthSvcController {
             orgName: orgName.trim(),
             userId: user.id,
             email: user.email,
-            firstName: firstName?.trim(),
-            lastName: lastName?.trim(),
+            firstName,
+            lastName,
             timezone: timezone?.trim() || undefined,
           }),
         )) as { orgId: string; slug?: string; organization?: { plan?: string; slug?: string } };

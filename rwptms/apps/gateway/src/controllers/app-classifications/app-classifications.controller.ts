@@ -84,6 +84,42 @@ export class AppClassificationsController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Get('uncategorized')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Apps seen in activity with no classification rule' })
+  @ApiResponse({ status: 200, description: 'Uncategorized apps (last 7 days usage)' })
+  async listUncategorized(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_UNCATEGORIZED_APPS, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('seen-apps')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.ORG_ADMIN)
+  @ApiOperation({ summary: 'Distinct app names observed for the organization' })
+  @ApiResponse({ status: 200, description: 'App names' })
+  async listSeenApps(
+    @CurrentUser() user: IAuthUser,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.agentClient.send(NATS_PATTERNS.AGENT.LIST_SEEN_APP_NAMES, {
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post('bulk')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ORG_ADMIN)
