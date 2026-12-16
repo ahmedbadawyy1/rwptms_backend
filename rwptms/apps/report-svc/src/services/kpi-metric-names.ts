@@ -52,3 +52,25 @@ export function normalizeKpiMetricName(raw: string): string {
 export function triggerWhenLow(metricName: string): boolean {
   return !KPI_HIGH_IS_BAD.has(metricName);
 }
+
+const METRIC_LABELS: Record<string, string> = {
+  productivity_pct: 'Productivity %',
+  policy_adjusted_productivity_score: 'Policy-adjusted productivity',
+  idle_pct: 'Idle %',
+  focus_ratio_pct: 'Focus ratio %',
+  task_overdue_count: 'Task overdue count',
+  distracting_app_pct: 'Distracting app %',
+  late_checkin_count: 'Late check-in count',
+  early_exit_count: 'Early exit count',
+  net_overtime_secs: 'Net overtime (secs)',
+  attendance_compliance_pct: 'Attendance compliance %',
+  activeHours: 'Active Hours',
+  active_hours: 'Active Hours',
+};
+
+export function kpiMetricLabel(metricName: string): string {
+  return (
+    METRIC_LABELS[metricName] ??
+    metricName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  );
+}

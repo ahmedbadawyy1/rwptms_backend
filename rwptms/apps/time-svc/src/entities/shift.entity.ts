@@ -40,12 +40,12 @@ export class Shift {
   @Column({ name: 'grace_period_mins', type: 'int', default: 0 })
   gracePeriodMins!: number;
 
-  // Working days of the week, 0 = Sunday ... 6 = Saturday (default Sun–Thu).
+  // Working days of the week, 0 = Sunday ... 6 = Saturday (default Mon–Fri).
   @Column({
     name: 'workdays',
     type: 'smallint',
     array: true,
-    default: () => "'{0,1,2,3,4}'",
+    default: () => "'{1,2,3,4,5}'",
   })
   workdays!: number[];
 

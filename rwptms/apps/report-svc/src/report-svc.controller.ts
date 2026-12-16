@@ -37,7 +37,10 @@ import { ProductivityExportDataService } from './services/productivity-export-da
 import { OrgDailyDigestService } from './services/org-daily-digest.service';
 import { ProjectReportsService } from './services/project-reports.service';
 import { TimeIntelligenceService } from './services/time-intelligence.service';
-import { normalizeKpiMetricName } from './services/kpi-metric-names';
+import {
+  kpiMetricLabel,
+  normalizeKpiMetricName,
+} from './services/kpi-metric-names';
 type ReportQuery = {
   userId: string;
   orgId: string;
@@ -2069,12 +2072,16 @@ export class ReportSvcController {
       100,
       Math.max(1, Number(payload.limit) || 20),
     );
-    const [data, total] = await this.thresholdRepo.findAndCount({
-      where: { organizationId: payload.orgId },
+    const [rows, total] = await this.thresholdRepo.findAndCount({
+      where: { organizationId: payload.orgId, isActive: true },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
     });
+    const data = rows.map((row) => ({
+      ...row,
+      metricLabel: kpiMetricLabel(row.metricName),
+    }));
     return {
       data,
       meta: {
