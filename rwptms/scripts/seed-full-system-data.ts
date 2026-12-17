@@ -687,12 +687,18 @@ async function runSanityChecks(timeDb: Client, reportDb: Client, cfg: Config) {
 }
 
 function buildConfig(): Config {
+  const orgId = getArg('--org-id');
+  if (!orgId) {
+    throw new Error(
+      'Pass --org-id=<uuid>. This seed does not target a default workspace.',
+    );
+  }
   const orgSize = (getArg('--org-size') ?? 'medium') as OrgSize;
   const users = getInt('--users', ORG_USER_DEFAULTS[orgSize] ?? ORG_USER_DEFAULTS.medium);
   const days = Math.min(180, Math.max(30, getInt('--days', 60)));
   const randomSeed = getInt('--seed', 1337);
   return {
-    orgId: getArg('--org-id') ?? '08d1ffc7-7bfd-48be-b0f3-602cab67cd5f',
+    orgId,
     users,
     days,
     orgSize,

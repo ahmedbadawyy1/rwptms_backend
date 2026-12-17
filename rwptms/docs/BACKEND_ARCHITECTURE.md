@@ -462,7 +462,7 @@ Platform routes require a platform JWT from `POST /v1/platform/auth/login`.
 
 | Mode | Compose file | Use case |
 |------|--------------|----------|
-| **Hybrid dev** | `docker-compose.yml` (infra only) | Hot-reload Nest apps on host; see `stsrat.md` |
+| **Hybrid dev** | `docker-compose.yml` (infra only) | Hot-reload Nest apps on host; see `README.md` |
 | **Full Docker** | `docker-compose.prod.yml` | Production-like local or server deploy |
 
 Environment flag `DEPLOYMENT_MODE=cloud_saas` enables SaaS-specific behavior (billing, tenant tiers).
@@ -511,7 +511,7 @@ It is **not** bundled into the Nest gateway Docker image.
 
 | Document | Contents |
 |----------|----------|
-| [`../stsrat.md`](../stsrat.md) | How to run all services (Docker + hybrid) |
+| [`../README.md`](../README.md) | How to run the backend locally and in Docker |
 | [`api/01-auth.md`](api/01-auth.md) | Auth API contract |
 | [`api/35-customer-portal-saas-frontend-guide.md`](api/35-customer-portal-saas-frontend-guide.md) | SaaS frontend handoff |
 | [`api/36-multi-org-login.md`](api/36-multi-org-login.md) | Multi-org login flow |

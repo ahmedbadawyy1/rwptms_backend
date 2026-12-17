@@ -91,7 +91,6 @@
     "platform:migrate:super-admins": "tsx scripts/migrate-super-admins-to-platform.ts",
     "smoke:test": "tsx scripts/smoke-test.ts",
     "seed:full-system": "tsx scripts/seed-full-system-data.ts",
-    "seed:strategizeit-year": "tsx scripts/seed-strategizeit-year.ts",
     "schema:sync:all": "bash ./scripts/schema-sync-all.sh",
     "docker:prod:up": "docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build",
     "docker:prod:down": "docker compose --env-file .env.production -f docker-compose.prod.yml down",

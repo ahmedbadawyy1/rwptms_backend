@@ -5044,7 +5044,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"appName\": \"Google Chrome\",\n  \"activityType\": \"active\",\n  \"orgId\": \"3aecc847-7d33-4c9d-9d26-63feefde366f\",\n  \"workSessionId\": \"a1b2c3d4-1111-2222-3333-444455556666\",\n  \"activeTabUrl\": \"https://app.rwptms.com/projects/board\"\n}"
+              "raw": "{\n  \"appName\": \"Google Chrome\",\n  \"activityType\": \"active\",\n  \"orgId\": \"00000000-0000-4000-8000-000000000001\",\n  \"workSessionId\": \"a1b2c3d4-1111-2222-3333-444455556666\",\n  \"activeTabUrl\": \"https://app.rwptms.com/projects/board\"\n}"
             },
             "description": "Endpoint: POST /v1/agent/activity/heartbeat\nBody fields: JSON object (see example body)."
           }

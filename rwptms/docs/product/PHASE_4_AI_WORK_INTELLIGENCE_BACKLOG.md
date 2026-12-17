@@ -479,7 +479,6 @@ NL analytics (4E) and meeting digests may ship as **beta** after GA of 4A–4D.
 ## 14. References
 
 - Product strategy §17 AI Work Intelligence — [TASKIO_GLOBAL_PRODUCT_STRATEGY.md](./TASKIO_GLOBAL_PRODUCT_STRATEGY.md)
-- Sales positioning (Coming Soon) — `Sales-Documentation/03-Core-Features.md`
 - Existing standup API — gateway `POST /v1/insights/standup/generate`
 - Phase 3 gate — [PHASE_3_IMPLEMENTATION_BACKLOG.md](./PHASE_3_IMPLEMENTATION_BACKLOG.md)
 
