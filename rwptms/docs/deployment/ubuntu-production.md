@@ -50,7 +50,7 @@ The production Compose file keeps the API, Socket.IO gateway, comm webhook, and 
 
 ### Public IP, no domain yet (temporary)
 
-Until you have DNS + Nginx + TLS, you can expose **Gateway**, **WebSocket (ws-gateway)**, and **LiveKit signaling** on `0.0.0.0` so browsers anywhere can reach **`http://YOUR_PUBLIC_IP:port`**. Replace `YOUR_PUBLIC_IP` (e.g. `20.109.33.156`).
+Until you have DNS + Nginx + TLS, you can expose **Gateway**, **WebSocket (ws-gateway)**, and **LiveKit signaling** on `0.0.0.0` so browsers anywhere can reach **`http://YOUR_PUBLIC_IP:port`**. Replace `YOUR_PUBLIC_IP` with your server address.
 
 **1. Firewall on the VM** (in addition to section 2, or instead of only 80/443 while testing):
 
@@ -117,23 +117,23 @@ Copy the template and replace every placeholder:
 cp .env.production.example .env.production
 ```
 
-Important values — edit `.env.production` in the same style as local `.env`. Example below uses server IP **20.109.33.156** (replace with your IP or domain; add HTTPS/WSS when you terminate TLS on Nginx).
+Important values — edit `.env.production` in the same style as local `.env`. Example below uses server IP **YOUR_PUBLIC_IP** (replace with your IP or domain; add HTTPS/WSS when you terminate TLS on Nginx).
 
 ```env
 NODE_ENV=production
 
 # Public URLs (emails, invite links, clients — match Nginx listeners)
-PUBLIC_APP_URL=http://20.109.33.156:5173
-RESET_PASSWORD_BASE_URL=http://20.109.33.156:5173
+PUBLIC_APP_URL=http://YOUR_PUBLIC_IP:5173
+RESET_PASSWORD_BASE_URL=http://YOUR_PUBLIC_IP:5173
 # Use explicit ports when not using Nginx on 80/443 (see "Public IP, no domain yet" below)
-GATEWAY_URL=http://20.109.33.156:3000
-RWPTMS_WS_URL=http://20.109.33.156:3011
-LIVEKIT_WS_URL=ws://20.109.33.156:7880
+GATEWAY_URL=http://YOUR_PUBLIC_IP:3000
+RWPTMS_WS_URL=http://YOUR_PUBLIC_IP:3011
+LIVEKIT_WS_URL=ws://YOUR_PUBLIC_IP:7880
 
 GATEWAY_PORT=3000
 PORT=3000
-CORS_ORIGINS=http://20.109.33.156:5173,http://20.109.33.156:3000
-WS_CORS_ORIGINS=http://20.109.33.156:5173
+CORS_ORIGINS=http://YOUR_PUBLIC_IP:5173,http://YOUR_PUBLIC_IP:3000
+WS_CORS_ORIGINS=http://YOUR_PUBLIC_IP:5173
 WS_PORT=3011
 COMM_HTTP_PORT=3012
 
@@ -142,19 +142,19 @@ NATS_URL=nats://nats:4222
 REDIS_URL=redis://redis:6379
 
 POSTGRES_USER=rwptms
-POSTGRES_PASSWORD=rwptms_secret
+POSTGRES_PASSWORD=change-this-postgres-password
 
-AUTH_DB_URL=postgresql://rwptms:rwptms_secret@postgres-auth:5432/rwptms_auth
-USERS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-users:5432/rwptms_users
-PROJECTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-projects:5432/rwptms_projects
-TASKS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-tasks:5432/rwptms_tasks
-TIME_DB_URL=postgresql://rwptms:rwptms_secret@postgres-time:5432/rwptms_time
-AGENT_DB_URL=postgresql://rwptms:rwptms_secret@postgres-agent:5432/rwptms_agent
-SCREENSHOTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-screenshots:5432/rwptms_screenshots
-REPORTS_DB_URL=postgresql://rwptms:rwptms_secret@postgres-reports:5432/rwptms_reports
-NOTIF_DB_URL=postgresql://rwptms:rwptms_secret@postgres-notif:5432/rwptms_notif
-ADMIN_DB_URL=postgresql://rwptms:rwptms_secret@postgres-admin:5432/rwptms_admin
-COMM_DB_URL=postgresql://rwptms:rwptms_secret@postgres-comm:5432/rwptms_comm
+AUTH_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-auth:5432/rwptms_auth
+USERS_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-users:5432/rwptms_users
+PROJECTS_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-projects:5432/rwptms_projects
+TASKS_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-tasks:5432/rwptms_tasks
+TIME_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-time:5432/rwptms_time
+AGENT_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-agent:5432/rwptms_agent
+SCREENSHOTS_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-screenshots:5432/rwptms_screenshots
+REPORTS_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-reports:5432/rwptms_reports
+NOTIF_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-notif:5432/rwptms_notif
+ADMIN_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-admin:5432/rwptms_admin
+COMM_DB_URL=postgresql://rwptms:change-this-postgres-password@postgres-comm:5432/rwptms_comm
 
 # JWT: paths inside the container (Compose mounts ./secrets to /run/secrets)
 JWT_ACCESS_SECRET=/run/secrets/jwt-access-private.pem
@@ -163,8 +163,8 @@ MFA_ENCRYPTION_KEY=replace-with-64-char-hex-key
 
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
-SMTP_USER=ahmedbadwee2@gmail.com
-SMTP_PASS=bdyx nzen oxzp priz
+SMTP_USER=you@example.com
+SMTP_PASS=replace-with-smtp-password
 MAIL_FROM=RWPTMS <no-reply@taskio.com>
 
 
@@ -187,7 +187,7 @@ LIVEKIT_RTC_PORT_RANGE_START=50000
 LIVEKIT_RTC_PORT_RANGE_END=50100
 ```
 
-Replace every `change-this-*` and `replace-with-*` value with strong secrets. If the frontend is served on port 80 only, set `PUBLIC_APP_URL` and `RESET_PASSWORD_BASE_URL` to `http://20.109.33.156` (no port). When you use a domain and HTTPS, use `https://` / `wss://` for the same variables.
+Replace every `change-this-*` and `replace-with-*` value with strong secrets. If the frontend is served on port 80 only, set `PUBLIC_APP_URL` and `RESET_PASSWORD_BASE_URL` to `http://YOUR_PUBLIC_IP` (no port). When you use a domain and HTTPS, use `https://` / `wss://` for the same variables.
 
 ### Generating `MFA_ENCRYPTION_KEY`, `SCREENSHOT_SIGNING_KEY`, and LiveKit keys on the server
 

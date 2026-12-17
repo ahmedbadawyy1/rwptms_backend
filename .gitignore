@@ -7,13 +7,15 @@ dist/
 
 # Environment & secrets (never commit)
 .env
-.env.local
-.env.*.local
-rwptms/.env
-rwptms/.env.docker
-rwptms/envbackend
-rwptms/secrets/
+.env.*
+!.env.example
+!.env.*.example
+**/envbackend
 *.pem
+*.key
+*.p12
+*.pfx
+secrets/
 
 # Cursor / local editor state
 .cursor/
@@ -39,6 +41,26 @@ rwptms/uploads/
 # Misc
 *.docx
 
-.env*
-
+# Local database backups
 rwptms/backups/
+
+# Internal sales, scratch notes, and client-specific ops (not part of the app)
+Sales-Documentation/
+/stsrat.md
+/ali.md
+/bugs.md
+/chat.md
+/comm.md
+/featurelist.md
+/report.md
+/,ref)
+/RWPTMS_Cursor_Tasks.md
+/RWPTMS_Cursor_Tasks_old.md
+/RWPTMS_AutoChannel_System.md
+/RWPTMS_Communication_System_Spec.txt
+/RWPTMS_projects.md
+/RWPTMS_JIRA_PARITY.md
+rwptms/scripts/seed-strategizeit-year.ts
+rwptms/scripts/seed-org-demo-data.ts
+rwptms/scripts/data-audit/
+rwptms/docs/ops/data-audit/

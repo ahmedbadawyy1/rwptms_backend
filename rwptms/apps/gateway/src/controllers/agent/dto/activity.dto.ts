@@ -117,7 +117,7 @@ export class HeartbeatDto {
   activityType!: ActivityType;
 
   /** Ignored — server sets org from JWT. Kept optional for older clients. */
-  @ApiPropertyOptional({ example: '3aecc847-7d33-4c9d-9d26-63feefde366f' })
+  @ApiPropertyOptional({ example: '00000000-0000-4000-8000-000000000001' })
   @IsOptional()
   @IsUUID()
   orgId?: string;

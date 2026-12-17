@@ -2,7 +2,7 @@
 
 -- Usage:
 --   psql "$YOUR_DB_URL" \
---     -v target_org_id="'08d1ffc7-7bfd-48be-b0f3-602cab67cd5f'" \
+--     -v target_org_id="'00000000-0000-0000-0000-000000000000'" \
 --     -v copies_per_table=50 \
 --     -f scripts/seed-org-demo-data.sql
 --
@@ -16,7 +16,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $$
 DECLARE
-  v_org_id text := COALESCE(NULLIF(:'target_org_id', ''), '08d1ffc7-7bfd-48be-b0f3-602cab67cd5f');
+  v_org_id text := NULLIF(:'target_org_id', '');
   v_copies int := GREATEST(COALESCE(NULLIF(:'copies_per_table', '')::int, 30), 1);
   v_tbl record;
   v_cols text;
@@ -24,6 +24,10 @@ DECLARE
   v_org_filter text;
   v_sql text;
 BEGIN
+  IF v_org_id IS NULL OR v_org_id = '' THEN
+    RAISE EXCEPTION 'target_org_id is required (psql -v target_org_id='''<uuid>''')';
+  END IF;
+
   RAISE NOTICE 'Seeding org_id=% with % copies per table', v_org_id, v_copies;
 
   FOR v_tbl IN

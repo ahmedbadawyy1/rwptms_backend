@@ -1,6 +1,6 @@
 # Permission matrix (JP-001 / §11)
 
-This document maps **RWPTMS_projects.md §11** to **enforcement in code** (JP-002).
+This document is the project permission contract and where it is enforced in code (JP-002).
 
 ## Roles
 
@@ -61,4 +61,4 @@ Exact HTTP routes change with versioning; the **capability** names above are the
 When adding a new **mutating** task or project RPC, either:
 
 1. Call **`CHECK_CAPABILITY`** with the right capability, or  
-2. Document an intentional exception here and in **`RWPTMS_JIRA_PARITY.md`**.
+2. Document an intentional exception here.

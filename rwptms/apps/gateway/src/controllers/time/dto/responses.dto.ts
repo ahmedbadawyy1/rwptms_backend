@@ -33,7 +33,7 @@ export class TimeActiveCheckinDataDto {
   @ApiProperty({ example: 'f4e73e9c-f3ce-46f7-9e69-f9b9ce09d90f' })
   userId!: string;
 
-  @ApiProperty({ example: '3aecc847-7d33-4c9d-9d26-63feefde366f' })
+  @ApiProperty({ example: '00000000-0000-4000-8000-000000000001' })
   organizationId!: string;
 
   @ApiProperty({ example: 'active' })
