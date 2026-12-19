@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { Repository } from 'typeorm';
@@ -7,8 +7,12 @@ import { timeout } from 'rxjs/operators';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { OrgMeetPolicy } from '../entities';
 import { PERSONAL_MEET_ORG_ID } from '../constants/meeting.enums';
+import { RedisService } from './redis.service';
 
 const NESTED_RPC_TIMEOUT_MS = 3_000;
+/** Within the required 60–300s window. */
+export const ORG_MEET_POLICY_CACHE_TTL_SEC = 180;
+export const ORG_MEET_POLICY_CACHE_PREFIX = 'meet:policy:';
 
 export interface OrgMeetPolicyPatch {
   meetEnabled?: boolean;
@@ -50,11 +54,28 @@ export interface EffectiveMeetPolicy {
 
 @Injectable()
 export class OrgMeetPolicyService {
+  private readonly logger = new Logger(OrgMeetPolicyService.name);
+
   constructor(
     @InjectRepository(OrgMeetPolicy)
     private readonly policyRepo: Repository<OrgMeetPolicy>,
     @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
+    private readonly redis: RedisService,
   ) {}
+
+  policyCacheKey(orgId: string): string {
+    return `${ORG_MEET_POLICY_CACHE_PREFIX}${orgId}`;
+  }
+
+  async invalidateCache(orgId: string): Promise<void> {
+    try {
+      await this.redis.del(this.policyCacheKey(orgId));
+    } catch (err) {
+      this.logger.warn(
+        `Org meet policy cache invalidate failed: ${(err as Error).message}`,
+      );
+    }
+  }
 
   private defaultPolicy(orgId: string): OrgMeetPolicy {
     return this.policyRepo.create({
@@ -109,6 +130,17 @@ export class OrgMeetPolicyService {
   }
 
   async getEffective(orgId: string): Promise<EffectiveMeetPolicy> {
+    try {
+      const cached = await this.redis.get(this.policyCacheKey(orgId));
+      if (cached) {
+        return JSON.parse(cached) as EffectiveMeetPolicy;
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Org meet policy cache read failed: ${(err as Error).message}`,
+      );
+    }
+
     const raw = await this.getOrCreate(orgId);
     const [
       planMeet,
@@ -126,7 +158,7 @@ export class OrgMeetPolicyService {
       this.planAllows(orgId, 'collab.meetings.livedoc'),
     ]);
 
-    return {
+    const effective: EffectiveMeetPolicy = {
       organizationId: orgId,
       meetEnabled: this.flag(raw.meetEnabled, planMeet),
       allowInstantMeetings: this.flag(raw.allowInstantMeetings, planMeet),
@@ -145,12 +177,25 @@ export class OrgMeetPolicyService {
       maxConcurrentLiveMeetings: raw.maxConcurrentLiveMeetings,
       raw,
     };
+    try {
+      await this.redis.set(
+        this.policyCacheKey(orgId),
+        JSON.stringify(effective),
+        ORG_MEET_POLICY_CACHE_TTL_SEC,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Org meet policy cache write failed: ${(err as Error).message}`,
+      );
+    }
+    return effective;
   }
 
   async update(orgId: string, patch: OrgMeetPolicyPatch): Promise<EffectiveMeetPolicy> {
     const row = await this.getOrCreate(orgId);
     Object.assign(row, patch);
     await this.policyRepo.save(row);
+    await this.invalidateCache(orgId);
     return this.getEffective(orgId);
   }
 

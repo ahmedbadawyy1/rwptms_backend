@@ -27,20 +27,25 @@ Guests inherit the **host org** entitlements.
 
 ---
 
-## LiveKit data-channel schemas (reactions / raise hand)
+## LiveKit data-channel schemas (chat / reactions / raise hand)
 
-Primary transport is client-side via LiveKit `publishData`. Backend optional log: `POST /v1/meetings/:id/engagement-events`.
+Chat POST still persists the message. The server then broadcasts a RELIABLE `meeting.chat.message` packet on topic `meeting.chat`. `GET` chat remains the history/hydration API.
+
+Raise hand and reactions go through authenticated HTTP. The sender is the JWT / Meet identity / guest `sessionSecret` participant — never a payload `participantId`. Clients may also publish `meeting.intent.*` on topic `meeting.intent`; if a LiveKit data webhook is received, the server derives the sender from the LiveKit participant.
+
+Join and token-refresh responses include `handsRaised`. Room metadata is updated with the same map for late joiners.
 
 ```json
-{ "type": "reaction", "emoji": "👏", "participantId": "...", "ts": 1710000000000 }
+{ "type": "meeting.chat.message", "id": "...", "senderIdentity": "u:...", "senderName": "Ada", "body": "Hello", "createdAt": "...", "replyTo": null }
 ```
 
 ```json
-{ "type": "hand_raised", "participantId": "...", "raised": true, "ts": 1710000000000 }
+{ "type": "meeting.reaction", "emoji": "👏", "participantId": "...", "identity": "u:..." }
 ```
 
-- Reactions: `reliable: false`
-- Raise hand: `reliable: true`
+```json
+{ "type": "meeting.hand_changed", "participantId": "...", "raised": true, "handsRaised": { "...": 1 } }
+```
 
 ---
 
@@ -59,6 +64,12 @@ Primary transport is client-side via LiveKit `publishData`. Backend optional log
 | GET | `/v1/meetings/:id/recordings/:recordingId` | recording |
 | GET | `/v1/meetings/:id/recordings/:recordingId/download` | recording |
 | POST | `/v1/meetings/:id/engagement-events` | reactions |
+| POST | `/v1/meetings/:id/hands` | reactions. Body `{ raised }` |
+| POST | `/v1/meetings/:id/hands/lower-all` | reactions (host/co-host) |
+| POST | `/v1/meetings/:id/reactions` | reactions. Body `{ emoji }` |
+| POST | `/v1/meet/meetings/:meetingId/hands` | Meet JWT. Body `{ raised }` |
+| POST | `/v1/meet/meetings/:meetingId/hands/lower-all` | Meet JWT host/co-host |
+| POST | `/v1/meet/meetings/:meetingId/reactions` | Meet JWT. Body `{ emoji }` |
 | POST | `/v1/meetings/:id/attachments/presign` | attachments |
 | POST | `/v1/meetings/:id/attachments/:attachmentId/complete` | attachments |
 | GET | `/v1/meetings/:id/attachments` | attachments (list for refresh / other users) |
@@ -77,13 +88,27 @@ Primary transport is client-side via LiveKit `publishData`. Backend optional log
 | POST | `/v1/meetings/:id/live-doc/export` | livedoc |
 | DELETE | `/v1/meetings/:id/live-doc` | livedoc |
 | GET | `/v1/meetings/:id/moderation` | meetings |
-| POST | `/v1/meetings/:id/moderation/mute-all` | meetings (host) |
-| POST | `/v1/meetings/:id/moderation/allow-unmute` | meetings (host) |
-| POST | `/v1/meetings/:id/moderation/mute-participant` | meetings (host) |
-| POST | `/v1/meetings/:id/moderation/unmute-participant` | meetings (host) |
-| POST | `/v1/meetings/:id/moderation/kick` | meetings (host) |
+| POST | `/v1/meetings/:id/moderation/mute-all` | meetings (host/co-host) |
+| POST | `/v1/meetings/:id/moderation/allow-unmute` | meetings (host/co-host) |
+| POST | `/v1/meetings/:id/moderation/mute-participant` | meetings (host/co-host) |
+| POST | `/v1/meetings/:id/moderation/unmute-participant` | meetings (host/co-host) |
+| POST | `/v1/meetings/:id/co-hosts` | meetings (host only). Body `{ participantId }` |
+| DELETE | `/v1/meetings/:id/co-hosts/:participantId` | meetings (host only) |
+| POST | `/v1/meet/meetings/:meetingId/co-hosts` | Meet JWT host only. Body `{ participantId }` |
+| DELETE | `/v1/meet/meetings/:meetingId/co-hosts/:participantId` | Meet JWT host only |
+| POST | `/v1/public/meetings/host/:meetingId/co-hosts` | public hostSecret. Body `{ hostSecret, participantId }` |
+| DELETE | `/v1/public/meetings/host/:meetingId/co-hosts/:participantId?hostSecret=` | public hostSecret |
+| POST | `/v1/meetings/:id/moderation/kick` | meetings (host/co-host). Body `{ participantId, ban? }` |
+| GET | `/v1/meetings/:id/bans` | meetings (host/co-host) |
+| DELETE | `/v1/meetings/:id/bans/:banId` | meetings (host/co-host) |
+| POST | `/v1/meet/meetings/:meetingId/moderation/kick` | Meet JWT host/co-host. Body `{ participantId?, identity?, ban? }` |
+| GET | `/v1/meet/meetings/:meetingId/bans` | Meet JWT host/co-host |
+| DELETE | `/v1/meet/meetings/:meetingId/bans/:banId` | Meet JWT host/co-host |
+| POST | `/v1/public/meetings/host/:meetingId/moderation/kick` | public hostSecret. Body `{ hostSecret, participantId?, identity?, ban? }` |
+| GET | `/v1/public/meetings/host/:meetingId/bans?hostSecret=` | public hostSecret |
+| DELETE | `/v1/public/meetings/host/:meetingId/bans/:banId?hostSecret=` | public hostSecret |
 
-LiveKit data topic `meeting.control` also carries: `meeting.waiting_updated`, `meeting.room_locked`, `meeting.participant_kicked` (see [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md)).
+LiveKit data topic `meeting.control` also carries: `meeting.waiting_updated`, `meeting.room_locked`, `meeting.participant_kicked`, `meeting.role_changed` (see [meet-hub-frontend.md](../frontend/apps/meeting-svc/meet-hub-frontend.md)).
 
 ### Recording modes
 
@@ -199,6 +224,9 @@ Download requires **live participant** in Redis session roster and `scan_status=
 |---|---|
 | POST | `/v1/public/meetings/:joinToken/chat` |
 | GET | `/v1/public/meetings/:joinToken/chat` |
+| POST | `/v1/public/meetings/:joinToken/hands` | Body `{ participantId, sessionSecret, raised }` |
+| POST | `/v1/public/meetings/:joinToken/reactions` | Body `{ participantId, sessionSecret, emoji }` |
+| POST | `/v1/public/meetings/host/:meetingId/hands/lower-all` | Body `{ hostSecret }` |
 | POST | `/v1/public/meetings/:joinToken/attachments/presign` |
 | POST | `/v1/public/meetings/:joinToken/attachments/:attachmentId/complete` |
 | GET | `/v1/public/meetings/:joinToken/attachments` |

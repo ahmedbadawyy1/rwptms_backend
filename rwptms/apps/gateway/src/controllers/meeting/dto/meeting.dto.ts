@@ -49,6 +49,32 @@ export class MeetingSettingsDto {
   @IsOptional()
   @IsBoolean()
   locked?: boolean;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'When false, non-host joiners wait until a host or co-host is present. Default true.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  joinBeforeHost?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['everyone', 'host_cohosts', 'host_only'],
+    default: 'everyone',
+    description: 'Who may publish screen share.',
+  })
+  @IsOptional()
+  @IsIn(['everyone', 'host_cohosts', 'host_only'])
+  screenSharePolicy?: 'everyone' | 'host_cohosts' | 'host_only';
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'When true, host/co-host may take over an active screen share.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowScreenShareTakeover?: boolean;
 }
 
 export class MeetingRecurrenceDto {
@@ -397,6 +423,76 @@ export class JoinMeetingDto {
   device?: JoinDeviceDto;
 }
 
+export class RefreshMeetingTokenDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Device session id returned by join.',
+  })
+  @IsUUID()
+  sessionId!: string;
+}
+
+export class RefreshMeetTokenDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Optional device session id when the Meet user also has one.',
+  })
+  @IsOptional()
+  @IsUUID()
+  sessionId?: string;
+}
+
+export class RefreshPublicMeetingTokenDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Session secret returned by guest/host join.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(16)
+  sessionSecret?: string;
+
+  @ApiPropertyOptional({
+    description: 'Admitted waiting-room ticket id, accepted as guest proof.',
+  })
+  @IsOptional()
+  @IsString()
+  ticketId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Host secret for public host refresh.',
+  })
+  @IsOptional()
+  @IsString()
+  hostSecret?: string;
+}
+
+export class ScreenShareClaimDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Device session id from join. Required for workspace JWT claim/release.',
+  })
+  @IsOptional()
+  @IsUUID()
+  sessionId?: string;
+}
+
+export class ScreenSharePolicyDto {
+  @ApiPropertyOptional({ enum: ['everyone', 'host_cohosts', 'host_only'] })
+  @IsOptional()
+  @IsIn(['everyone', 'host_cohosts', 'host_only'])
+  screenSharePolicy?: 'everyone' | 'host_cohosts' | 'host_only';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowScreenShareTakeover?: boolean;
+}
+
 export class SessionPingDto {
   @ApiPropertyOptional({ example: true })
   @IsOptional()
@@ -412,6 +508,12 @@ export class SessionPingDto {
   @IsOptional()
   @IsBoolean()
   speakerEnabled?: boolean;
+}
+
+export class PromoteCohostDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
 }
 
 export class GuestJoinMeetingDto {

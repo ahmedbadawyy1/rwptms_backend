@@ -205,7 +205,7 @@ Avoid cream/terracotta “AI defaults” and dense admin chrome. Use Taskio blue
 
 - If `passcodeEnabled === false`, **hide** passcode field.
 - If `guestJoinAllowed === false`, show clear org-disabled state (no dead “Join”).
-- On `{ status: "waiting" }` → waiting screen with brand mark + “The host will let you in soon”.
+- On `{ status: "waiting" }` → store `waitingTicketId` and `ticketSecret`, then show the waiting screen with brand mark + “The host will let you in soon”. Poll `GET /public/meetings/:joinToken/waiting/:ticketId?ticketSecret=`.
 
 ### 5.4 Meet room
 
@@ -251,7 +251,7 @@ Use `livekitWsUrl` from join response — do not hardcode LiveKit in FE env unle
 | Guest preview | GET | `/public/meetings/:joinToken` |
 | Guest join | POST | `/public/meetings/:joinToken/join` |
 | Guest by code | GET/POST | `/public/meetings/by-code/:code` … |
-| Waiting poll | GET | `/public/meetings/:joinToken/waiting/:ticketId` |
+| Waiting poll | GET | `/public/meetings/:joinToken/waiting/:ticketId?ticketSecret=` |
 | Host waiting | GET/POST | `/meetings/:id/waiting…` |
 | Lock / unlock | POST | `/meetings/:id/lock` · `/unlock` |
 | Kick | POST | `/meetings/:id/moderation/kick` |

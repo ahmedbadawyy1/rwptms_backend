@@ -241,7 +241,13 @@ curl -sS -X POST "$GATEWAY/v1/public/meetings/$JOIN_TOKEN/join" \
 If waiting room is on (default for instant):
 
 ```json
-{ "status": "waiting", "waitingTicketId": "...", "meetingId": "..." }
+{ "status": "waiting", "waitingTicketId": "...", "ticketSecret": "...", "meetingId": "..." }
+```
+
+Poll until admitted (keep `ticketSecret` from the join response):
+
+```bash
+curl -sS "$GATEWAY/v1/public/meetings/$JOIN_TOKEN/waiting/$TICKET_ID?ticketSecret=$TICKET_SECRET" | jq .
 ```
 
 ### 5.3 Host admit (hostSecret)

@@ -2,18 +2,24 @@ import {
   Controller,
   Headers,
   Logger,
+  Optional,
   Post,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
-import { LIVEKIT_DEV_SECRET } from '@rwptms/shared';
+import { pickLivekitConfigFromEnv } from '@rwptms/shared';
 import { Meeting, MeetingParticipant } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { MeetingSessionService } from './services/meeting-session.service';
 import { MeetingRecordingService } from './services/meeting-recording.service';
+import { MeetingScreenShareService } from './services/meeting-screen-share.service';
+import { MeetingReactionsService } from './services/meeting-reactions.service';
+import { MeetingMetricsService } from './services/meeting-metrics.service';
+import { parseBreakoutLivekitRoom } from './services/meeting-breakout.service';
 
 @Controller()
 export class MeetingHttpController {
@@ -28,6 +34,9 @@ export class MeetingHttpController {
     private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
+    private readonly screenShareService: MeetingScreenShareService,
+    private readonly reactionsService: MeetingReactionsService,
+    @Optional() private readonly metrics?: MeetingMetricsService,
   ) {}
 
   @Post('livekit/webhook')
@@ -35,17 +44,35 @@ export class MeetingHttpController {
     @Req() req: Request & { rawBody?: Buffer },
     @Headers('authorization') authorization: string | undefined,
   ): Promise<{ ok: boolean }> {
-    const raw =
-      req.rawBody && req.rawBody.length > 0
-        ? req.rawBody.toString('utf8')
-        : typeof req.body === 'object' && req.body !== null
-          ? JSON.stringify(req.body)
-          : String(req.body ?? '');
+    const remoteIp =
+      (typeof req.ip === 'string' && req.ip) ||
+      req.socket?.remoteAddress ||
+      'unknown';
+
+    const rawBody = req.rawBody;
+    if (!rawBody || rawBody.length === 0) {
+      this.metrics?.incWebhookRejected('missing_raw_body');
+      this.logger.warn({
+        event: 'livekit_webhook_rejected',
+        reason: 'missing_raw_body',
+        remoteIp,
+      });
+      throw new UnauthorizedException('Invalid LiveKit webhook signature');
+    }
+    const raw = rawBody.toString('utf8');
 
     let event: {
       event: string;
       room?: { name: string };
-      participant?: { identity: string };
+      participant?: { identity: string; sid?: string; metadata?: string };
+      track?: {
+        sid?: string;
+        source?: string | number;
+        type?: string | number;
+        name?: string;
+      };
+      topic?: string;
+      data?: string | Uint8Array;
       egressInfo?: {
         egressId?: string;
         egress_id?: string;
@@ -76,25 +103,27 @@ export class MeetingHttpController {
           secret: string,
         ) => { receive: (body: string, auth: string) => Promise<typeof event> };
       };
-      const key =
-        this.config.get<string>('LIVEKIT_API_KEY') ?? 'devkey';
-      const secret =
-        this.config.get<string>('LIVEKIT_API_SECRET')?.trim() ||
-        LIVEKIT_DEV_SECRET;
-      const receiver = new WebhookReceiver(key, secret);
+      const livekit = pickLivekitConfigFromEnv({
+        LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
+        LIVEKIT_API_SECRET: this.config.get<string>('LIVEKIT_API_SECRET'),
+        LIVEKIT_WS_URL: this.config.get<string>('LIVEKIT_WS_URL'),
+        LIVEKIT_HTTP_URL: this.config.get<string>('LIVEKIT_HTTP_URL'),
+        NODE_ENV: process.env.NODE_ENV,
+      });
+      const receiver = new WebhookReceiver(livekit.apiKey, livekit.apiSecret);
       event = await receiver.receive(raw, authorization ?? '');
     } catch (err) {
-      this.logger.warn(
-        `LiveKit webhook verify/parse fallback: ${(err as Error).message}`,
-      );
-      event = (req.body ?? {}) as typeof event;
-      if (!event?.event && raw) {
-        try {
-          event = JSON.parse(raw) as typeof event;
-        } catch {
-          /* keep body fallback */
-        }
-      }
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'webhook_verification_failed';
+      this.metrics?.incWebhookRejected(reason);
+      this.logger.warn({
+        event: 'livekit_webhook_rejected',
+        reason,
+        remoteIp,
+      });
+      throw new UnauthorizedException('Invalid LiveKit webhook signature');
     }
 
     const isEgressEvent = [
@@ -155,19 +184,76 @@ export class MeetingHttpController {
       return { ok: true };
     }
 
+    const breakout = parseBreakoutLivekitRoom(roomName);
+    const parentRoom = breakout?.parentRoom ?? roomName;
     const meeting = await this.meetingRepo.findOne({
-      where: { livekitRoom: roomName },
+      where: { livekitRoom: parentRoom },
     });
     if (!meeting) return { ok: true };
+
+    // Sub-room presence must not drive main-meeting join/leave, host-left, or end.
+    if (breakout) {
+      return { ok: true };
+    }
+
+    if (event.event === 'participant_joined' && event.participant?.identity) {
+      try {
+        await this.meetingService.onLivekitParticipantJoined(
+          meeting.id,
+          event.participant.identity,
+          event.participant.sid || undefined,
+          event.participant.metadata,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `participant_joined handler failed: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    if (
+      (event.event === 'track_published' || event.event === 'track_unpublished') &&
+      event.participant?.identity
+    ) {
+      try {
+        if (event.event === 'track_published') {
+          await this.screenShareService.onTrackPublished(
+            meeting,
+            event.participant.identity,
+            event.track?.source,
+            event.track?.sid,
+          );
+        } else {
+          await this.screenShareService.onTrackUnpublished(
+            meeting,
+            event.participant.identity,
+            event.track?.source,
+          );
+        }
+      } catch (err) {
+        this.logger.warn(
+          `${event.event} screen-share handler failed: ${(err as Error).message}`,
+        );
+      }
+    }
 
     if (event.event === 'participant_left' && event.participant?.identity) {
       const identity = event.participant.identity;
       try {
+        await this.screenShareService.onPresenterLeft(meeting, identity);
+      } catch (err) {
+        this.logger.warn(
+          `presenter release failed: ${(err as Error).message}`,
+        );
+      }
+      try {
         const result = await this.meetingService.onLivekitIdentityLeft(
           meeting.id,
           identity,
+          event.participant.sid || undefined,
         );
         if (result.personLeft) {
+          await this.meetingService.reconcileStaleDevices(meeting);
           const active = await this.sessionService.activePeopleCount(meeting.id);
           if (
             active === 0 &&
@@ -190,12 +276,37 @@ export class MeetingHttpController {
       }
     }
 
-    if (event.event === 'room_finished' && meeting.status === 'live') {
+    if (
+      (event.event === 'data_received' || event.event === 'data') &&
+      event.participant?.identity
+    ) {
       try {
-        await this.meetingService.endAsSystem(meeting.id);
+        const raw =
+          typeof event.data === 'string'
+            ? event.data
+            : event.data
+              ? Buffer.from(event.data as Uint8Array).toString('utf8')
+              : '';
+        const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        await this.reactionsService.handleIntent({
+          meeting,
+          identity: event.participant.identity,
+          topic: (event as { topic?: string }).topic ?? null,
+          payload,
+        });
       } catch (err) {
         this.logger.warn(
-          `room_finished end failed for ${meeting.id}: ${(err as Error).message}`,
+          `intent handler failed: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    if (event.event === 'room_finished') {
+      try {
+        await this.meetingService.handleRoomFinished(meeting);
+      } catch (err) {
+        this.logger.warn(
+          `room_finished handler failed for ${meeting.id}: ${(err as Error).message}`,
         );
       }
     }

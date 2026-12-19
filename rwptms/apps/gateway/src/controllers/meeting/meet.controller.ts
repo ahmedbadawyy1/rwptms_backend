@@ -1,11 +1,14 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -13,7 +16,12 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
+import { Throttle } from '@nestjs/throttler';
 import { ClientProxy } from '@nestjs/microservices';
+import {
+  meetingClientIp,
+  meetingJoinThrottle,
+} from './meeting-join-throttle';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS } from '@rwptms/shared';
 import { MeetJwtAuthGuard } from '../../auth/meet-jwt-auth.guard';
@@ -22,8 +30,27 @@ import { wrapResponse } from '../../common/helpers/response.helper';
 import {
   CreatePublicInstantMeetingDto,
   CreatePublicScheduledMeetingDto,
+  MeetKickParticipantDto,
+  MeetPromoteCohostDto,
 } from './dto/meet-hub.dto';
-import { GuestJoinMeetingDto } from './dto';
+import {
+  GuestJoinMeetingDto,
+  RefreshMeetTokenDto,
+  ScreenShareClaimDto,
+  ScreenSharePolicyDto,
+} from './dto';
+import {
+  MeetingTelemetryDto,
+  SendMeetingReactionDto,
+  SetMeetingHandDto,
+  BroadcastBreakoutDto,
+  CreateBreakoutsDto,
+  MoveBreakoutDto,
+  AnswerMeetingQuestionDto,
+  CreateMeetingPollDto,
+  SubmitMeetingQuestionDto,
+  VoteMeetingPollDto,
+} from './dto/meeting-features.dto';
 
 class MeetJoinBodyDto extends GuestJoinMeetingDto {
   /** Join with Google/Microsoft without creating a Taskio account. */
@@ -83,6 +110,7 @@ export class MeetController {
         passcodeEnabled: body.passcodeEnabled,
         waitingRoomEnabled: body.waitingRoomEnabled,
         muteOnEntry: body.muteOnEntry,
+        joinBeforeHost: body.joinBeforeHost,
         maxParticipants: body.maxParticipants,
       }),
     );
@@ -107,6 +135,7 @@ export class MeetController {
         passcodeEnabled: body.passcodeEnabled,
         waitingRoomEnabled: body.waitingRoomEnabled,
         muteOnEntry: body.muteOnEntry,
+        joinBeforeHost: body.joinBeforeHost,
         maxParticipants: body.maxParticipants,
       }),
     );
@@ -115,6 +144,7 @@ export class MeetController {
 
   @Post('join/:joinToken')
   @HttpCode(HttpStatus.OK)
+  @Throttle(meetingJoinThrottle())
   @ApiOperation({
     summary: 'Join by link — Taskio session, OIDC join-only, or guest',
   })
@@ -122,11 +152,17 @@ export class MeetController {
     @Param('joinToken') joinToken: string,
     @Body() body: MeetJoinBodyDto,
     @Req()
-    req: { user?: IMeetAuthUser; headers?: Record<string, string | undefined>; requestId?: string },
+    req: {
+      user?: IMeetAuthUser;
+      ip?: string;
+      headers?: Record<string, string | string[] | undefined>;
+      requestId?: string;
+    },
   ) {
     let identityContext: Record<string, unknown> | undefined;
 
-    const authHeader = req.headers?.authorization ?? '';
+    const rawAuth = req.headers?.authorization;
+    const authHeader = Array.isArray(rawAuth) ? rawAuth[0] ?? '' : rawAuth ?? '';
     const bearer = authHeader.startsWith('Bearer ')
       ? authHeader.slice(7).trim()
       : '';
@@ -215,6 +251,37 @@ export class MeetController {
         passcode: body.passcode,
         displayName: body.displayName,
         email: body.email,
+        callerKey:
+          identityContext &&
+          typeof identityContext === 'object' &&
+          identityContext.kind === 'taskio_user' &&
+          identityContext.identity &&
+          typeof identityContext.identity === 'object' &&
+          'id' in identityContext.identity
+            ? `identity:${String((identityContext.identity as { id: string }).id)}`
+            : `ip:${meetingClientIp(req)}`,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/token/refresh')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({
+    summary: 'Refresh LiveKit token (Meet JWT)',
+    description:
+      'Re-issues a LiveKit token from the signed-in Taskio identity’s current role and grants.',
+  })
+  async refreshToken(
+    @Param('meetingId') meetingId: string,
+    @Body() body: RefreshMeetTokenDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MEET_TOKEN_REFRESH, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        sessionId: body.sessionId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -352,6 +419,659 @@ export class MeetController {
           identity: body.identity,
         },
       ),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/moderation/kick')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Kick or ban a participant (Meet host/co-host)' })
+  async kickParticipant(
+    @Param('meetingId') meetingId: string,
+    @Body() body: MeetKickParticipantDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    if (!body.participantId && !body.identity) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'participantId or identity is required',
+      });
+    }
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_KICK, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        participantId: body.participantId,
+        identity: body.identity,
+        ban: body.ban === true,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/bans')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'List active meeting bans (Meet host/co-host)' })
+  async listBans(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_BANS_LIST, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/lock')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Lock meeting — block new joiners (Meet host/co-host)' })
+  async lockMeeting(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.LOCK, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/unlock')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Unlock meeting (Meet host/co-host)' })
+  async unlockMeeting(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.UNLOCK, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/end')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({
+    summary: 'End meeting for everyone (Meet host only)',
+    description:
+      'Sets status to `ended`, broadcasts `meeting.ended`, deletes the LiveKit room, and disconnects all participants.',
+  })
+  async endMeeting(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('meetings/:meetingId/bans/:banId')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Unban a participant (Meet host/co-host)' })
+  async unban(
+    @Param('meetingId') meetingId: string,
+    @Param('banId') banId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_UNBAN, {
+        meetingId,
+        banId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/screen-share/claim')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Claim screen-share presenter lock (Meet JWT)' })
+  async claimScreenShare(
+    @Param('meetingId') meetingId: string,
+    @Body() body: ScreenShareClaimDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_CLAIM, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        sessionId: body.sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/screen-share/release')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Release screen-share presenter lock (Meet JWT)' })
+  async releaseScreenShare(
+    @Param('meetingId') meetingId: string,
+    @Body() body: ScreenShareClaimDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_RELEASE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        sessionId: body.sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/screen-share/stop')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Stop current screen share (Meet host/co-host)' })
+  async stopScreenShare(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_STOP, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch('meetings/:meetingId/screen-share/policy')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Update screen-share policy (Meet host/co-host)' })
+  async patchScreenSharePolicy(
+    @Param('meetingId') meetingId: string,
+    @Body() body: ScreenSharePolicyDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_POLICY, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        screenSharePolicy: body.screenSharePolicy,
+        allowScreenShareTakeover: body.allowScreenShareTakeover,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/co-hosts')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Promote a participant to co-host (Meet host only)' })
+  async promoteCohost(
+    @Param('meetingId') meetingId: string,
+    @Body() body: MeetPromoteCohostDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.COHOST_ADD, {
+        meetingId,
+        participantId: body.participantId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete('meetings/:meetingId/co-hosts/:participantId')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Demote a co-host (Meet host only)' })
+  async demoteCohost(
+    @Param('meetingId') meetingId: string,
+    @Param('participantId') participantId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.COHOST_REMOVE, {
+        meetingId,
+        participantId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/hands')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Raise or lower your hand (Meet JWT)' })
+  async setHand(
+    @Param('meetingId') meetingId: string,
+    @Body() body: SetMeetingHandDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.HANDS_SET, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        raised: body.raised,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/hands/lower-all')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Lower every raised hand (Meet host/co-host)' })
+  async lowerAllHands(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.HANDS_LOWER_ALL, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/reactions')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Send an in-meeting reaction (Meet JWT)' })
+  async sendReaction(
+    @Param('meetingId') meetingId: string,
+    @Body() body: SendMeetingReactionDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.REACTION_SEND, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        emoji: body.emoji,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/telemetry')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Report meeting client telemetry (Meet JWT)' })
+  async telemetry(
+    @Param('meetingId') meetingId: string,
+    @Body() body: MeetingTelemetryDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TELEMETRY, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        ttfmMs: body.ttfmMs,
+        reconnects: body.reconnects,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/transcription/start')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Start live captions (Meet host/co-host)' })
+  async startTranscription(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPTION_START, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/transcription/stop')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Stop live captions (Meet host/co-host)' })
+  async stopTranscription(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPTION_STOP, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/transcript')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Get persisted meeting transcript (Meet JWT)' })
+  async getTranscript(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPT_GET, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/minutes')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Get minutes of meeting (Meet JWT)' })
+  async getMinutes(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MINUTES_GET, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Create breakout rooms (Meet host/co-host)' })
+  async createBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Body() body: CreateBreakoutsDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_CREATE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/breakouts')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Get breakout state (Meet JWT)' })
+  async getBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_GET, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts/open')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Open breakouts (Meet host/co-host)' })
+  async openBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_OPEN, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts/move')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Move a participant between breakouts (Meet host/co-host)' })
+  async moveBreakout(
+    @Param('meetingId') meetingId: string,
+    @Body() body: MoveBreakoutDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_MOVE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        participantId: body.participantId,
+        roomIndex: body.roomIndex,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts/broadcast')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Broadcast to all breakout rooms (Meet host/co-host)' })
+  async broadcastBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Body() body: BroadcastBreakoutDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_BROADCAST, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        message: body.message,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts/close')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Close breakouts without ending the meeting' })
+  async closeBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_CLOSE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/breakouts/return')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Return to the main room after breakouts close' })
+  async returnFromBreakouts(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_RETURN, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/polls')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Create a poll (Meet host/co-host)' })
+  async createPoll(
+    @Param('meetingId') meetingId: string,
+    @Body() body: CreateMeetingPollDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_CREATE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/polls')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'List polls (Meet JWT)' })
+  async listPolls(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_LIST, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/polls/:pollId/launch')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Launch a poll (Meet host/co-host)' })
+  async launchPoll(
+    @Param('meetingId') meetingId: string,
+    @Param('pollId') pollId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_LAUNCH, {
+        meetingId,
+        pollId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/polls/:pollId/close')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Close a poll (Meet host/co-host)' })
+  async closePoll(
+    @Param('meetingId') meetingId: string,
+    @Param('pollId') pollId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_CLOSE, {
+        meetingId,
+        pollId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/polls/:pollId/vote')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Vote once on a live poll (Meet JWT)' })
+  async votePoll(
+    @Param('meetingId') meetingId: string,
+    @Param('pollId') pollId: string,
+    @Body() body: VoteMeetingPollDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_VOTE, {
+        meetingId,
+        pollId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        optionIds: body.optionIds,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/questions')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Submit a Q&A question (Meet JWT)' })
+  async submitQuestion(
+    @Param('meetingId') meetingId: string,
+    @Body() body: SubmitMeetingQuestionDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_SUBMIT, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get('meetings/:meetingId/questions')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'List Q&A questions (Meet JWT)' })
+  async listQuestions(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_LIST, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/questions/:questionId/upvote')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Upvote a question once (Meet JWT)' })
+  async upvoteQuestion(
+    @Param('meetingId') meetingId: string,
+    @Param('questionId') questionId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_UPVOTE, {
+        meetingId,
+        questionId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/questions/:questionId/answer')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Answer a question (Meet host/co-host)' })
+  async answerQuestion(
+    @Param('meetingId') meetingId: string,
+    @Param('questionId') questionId: string,
+    @Body() body: AnswerMeetingQuestionDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_ANSWER, {
+        meetingId,
+        questionId,
+        taskioIdentityId: req.user.taskioIdentityId,
+        answer: body.answer,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post('meetings/:meetingId/questions/:questionId/dismiss')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Dismiss a question (Meet host/co-host)' })
+  async dismissQuestion(
+    @Param('meetingId') meetingId: string,
+    @Param('questionId') questionId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_DISMISS, {
+        meetingId,
+        questionId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
   }

@@ -155,7 +155,7 @@ Purpose: **prepare devices** so “Join now” is instant.
 
 **On lobby mount (parallel, do not block UI):**
 
-1. `GET /v1/meetings/:id` — meeting + participants.
+1. `GET /v1/meetings/:id` — meeting + participants + public `livekitWsUrl` (use for lobby `Room.prepareConnection`; do not wait for join).
 2. **Preload** `@livekit/components-react` / `livekit-client` (dynamic import when route loads).
 3. **`navigator.mediaDevices.getUserMedia({ audio: true, video: true })`** — ask permission **here**, not after Join.
 4. If `status === live`, show badge **“Meeting in progress”**.
@@ -181,7 +181,7 @@ No JWT.
 
 1. `GET /v1/public/meetings/:joinToken` → title, host, times, `passcodeEnabled`.
 2. Form: `displayName` (required), `email` (optional), `passcode` (if `passcodeEnabled`).
-3. `POST /v1/public/meetings/:joinToken/join` → `livekitToken`, `livekitWsUrl`.
+3. `POST /v1/public/meetings/:joinToken/join` → `livekitToken`, `livekitWsUrl`, `tokenExpiresAt`, `sessionSecret`. If the waiting room is on, the response is `{ status: "waiting", waitingTicketId, ticketSecret }` — store `ticketSecret` and poll with `?ticketSecret=`.
 4. Connect LiveKit immediately (same room component as members).
 
 ---
@@ -205,7 +205,7 @@ sequenceDiagram
 
   User->>Lobby: Click Join
   Lobby->>API: POST /v1/meetings/:id/join
-  API-->>Lobby: livekitToken + livekitWsUrl
+  API-->>Lobby: livekitToken + livekitWsUrl + tokenExpiresAt
   Lobby->>LiveKit: connect(token) — no extra HTTP
   LiveKit-->>Lobby: connected
   Lobby->>User: Show video grid
@@ -259,8 +259,8 @@ function MeetingRoom({ token, serverUrl, onLeave }: {
 
 async function joinMeeting(meetingId: string, passcode?: string) {
   const res = await api.post(`/v1/meetings/${meetingId}/join`, { passcode });
-  const { livekitToken, livekitWsUrl } = res.data.data;
-  return { token: livekitToken, serverUrl: livekitWsUrl };
+  const { livekitToken, livekitWsUrl, tokenExpiresAt } = res.data.data;
+  return { token: livekitToken, serverUrl: livekitWsUrl, tokenExpiresAt };
 }
 ```
 
@@ -287,13 +287,18 @@ Call **leave** API when user clicks Leave (best-effort; still disconnect LiveKit
 |--------|------|------|-----------------|
 | `POST` | `/v1/meetings` | [Create body](#create-meeting-body) | `Meeting` + `passcode` once |
 | `GET` | `/v1/meetings?filter=upcoming\|past` | — | `Meeting[]` |
-| `GET` | `/v1/meetings/:id` | — | `Meeting` + `participants[]` |
+| `GET` | `/v1/meetings/:id` | — | `Meeting` + `participants[]` + `livekitWsUrl` (public signaling URL only) |
 | `PATCH` | `/v1/meetings/:id` | partial fields | `Meeting` |
 | `DELETE` | `/v1/meetings/:id` | — | `{ success: true }` |
 | `POST` | `/v1/meetings/:id/participants` | `{ userIds?, emails? }` | `Meeting` |
 | `DELETE` | `/v1/meetings/:id/participants/:participantId` | — | `{ success: true }` |
 | `POST` | `/v1/meetings/:id/regenerate-passcode` | — | `{ passcode }` |
-| `POST` | `/v1/meetings/:id/join` | `{ passcode? }` | `{ livekitToken, livekitWsUrl, meeting }` |
+| `POST` | `/v1/meetings/:id/join` | `{ passcode? }` | `{ livekitToken, livekitWsUrl, tokenExpiresAt, sessionId, sessionSecret, meeting }` |
+| `POST` | `/v1/meetings/:id/token/refresh` | `{ sessionId }` | `{ livekitToken, livekitWsUrl, tokenExpiresAt, role, roomAdmin }` |
+| `POST` | `/v1/meetings/:id/screen-share/claim` | `{ sessionId }` | `{ status, activePresenterIdentity }` |
+| `POST` | `/v1/meetings/:id/screen-share/release` | `{ sessionId }` | `{ status, activePresenterIdentity }` |
+| `POST` | `/v1/meetings/:id/screen-share/stop` | — | host/co-host stop |
+| `PATCH` | `/v1/meetings/:id/screen-share/policy` | `{ screenSharePolicy?, allowScreenShareTakeover? }` | updated settings |
 | `POST` | `/v1/meetings/:id/leave` | — | `{ success: true }` |
 | `POST` | `/v1/meetings/:id/end` | — | `{ success: true }` |
 
@@ -302,7 +307,14 @@ Call **leave** API when user clicks Leave (best-effort; still disconnect LiveKit
 | Method | Path | Body | Response `data` |
 |--------|------|------|-----------------|
 | `GET` | `/v1/public/meetings/:joinToken` | — | preview (no passcode value) |
-| `POST` | `/v1/public/meetings/:joinToken/join` | `{ displayName, email?, passcode? }` | `{ livekitToken, livekitWsUrl }` |
+| `POST` | `/v1/public/meetings/:joinToken/join` | `{ displayName, email?, passcode? }` | `{ livekitToken, livekitWsUrl, tokenExpiresAt, participantId, sessionSecret }` |
+| `POST` | `/v1/public/meetings/:joinToken/token/refresh` | `{ participantId, sessionSecret }` or `{ ticketId }` or `{ hostSecret }` | `{ livekitToken, livekitWsUrl, tokenExpiresAt, role, roomAdmin }` |
+| `POST` | `/v1/meet/meetings/:meetingId/token/refresh` | `{ sessionId? }` (Meet JWT) | `{ livekitToken, livekitWsUrl, tokenExpiresAt, role, roomAdmin }` |
+| `POST` | `/v1/meet/meetings/:meetingId/screen-share/claim` | `{ sessionId? }` | presenter lock |
+| `POST` | `/v1/meet/meetings/:meetingId/screen-share/release` | `{ sessionId? }` | presenter lock |
+| `POST` | `/v1/meet/meetings/:meetingId/screen-share/stop` | — | host/co-host |
+| `PATCH` | `/v1/meet/meetings/:meetingId/screen-share/policy` | `{ screenSharePolicy?, allowScreenShareTakeover? }` | host/co-host |
+| `POST` | `/v1/public/meetings/:joinToken/screen-share/claim` | `{ participantId, sessionSecret }` | guest presenter lock |
 
 All successful HTTP responses use the standard envelope: `{ success: true, data, request_id? }`.
 
@@ -421,11 +433,32 @@ Poll `GET /v1/meetings/:id` every **30s** on lobby only if you need live status 
 | `error.code` | HTTP | Show user |
 |--------------|------|-----------|
 | `INVALID_PASSCODE` | 403 | Wrong passcode — try again |
+| `PASSCODE_LOCKED` | 429 | Too many wrong passcodes — wait and retry |
 | `TOO_EARLY` | 4xx | Meeting opens 15 minutes before start |
-| `MEETING_ENDED` | 4xx | Meeting has ended |
+| `MEETING_ENDED` | 403 | Meeting has ended |
+| `PARTICIPANT_BANNED` | 403 | Banned or removed from the meeting |
 | `ROOM_FULL` | 4xx | Room is full |
 | `FORBIDDEN` | 403 | Not allowed (non-host action) |
 | `NOT_FOUND` | 404 | Invalid meeting or link |
+| `WAITING_TICKET_REDEEMED` | 409 | Waiting ticket already used to mint a token |
+| `SCREEN_SHARE_BUSY` | 409 | Another participant already holds the presenter lock |
+| `SCREEN_SHARE_FORBIDDEN` | 403 | Role is not allowed to share under `screenSharePolicy` |
+
+Waiting-room join returns `waitingTicketId` and `ticketSecret`. Poll with `?ticketSecret=` — the secret is required. After the first admitted poll, the ticket is redeemed. The same caller may receive the stored join payload again within a short replay window; a later poll returns `WAITING_TICKET_REDEEMED`.
+
+### Token refresh (long meetings / reconnect)
+
+LiveKit tokens expire after `LIVEKIT_TOKEN_TTL` (default **6h**). Join responses keep every existing field and add `tokenExpiresAt` (ISO-8601). Refresh **before** expiry or after a LiveKit reconnect:
+
+| Client | Request |
+|--------|---------|
+| Portal / workspace JWT | `POST /v1/meetings/:id/token/refresh` + `{ sessionId }` |
+| Taskio Meet JWT | `POST /v1/meet/meetings/:meetingId/token/refresh` + optional `{ sessionId }` |
+| Guest / public host | `POST /v1/public/meetings/:joinToken/token/refresh` + `{ participantId, sessionSecret }` (or admitted `ticketId`, or `hostSecret`) |
+
+Refresh re-reads host/co-host role, mute-all / share policy, and the Redis ban set. Store `sessionSecret` from join in memory/sessionStorage; do not log it. Ended meetings and banned participants return **403**.
+
+Claim `POST .../screen-share/claim` before publishing a screen track. Tokens omit `SCREEN_SHARE` when `settings.screenSharePolicy` forbids the caller. Room metadata exposes `activePresenterIdentity`. Server packets: `meeting.screen_share.stop` (targeted) and `meeting.presenter_changed` (room).
 
 Always read `error.message` from the envelope for toast text.
 
@@ -453,7 +486,7 @@ Always read `error.message` from the envelope for toast text.
 | `VITE_API_BASE_URL` | `https://api.example.com` | REST `/v1/meetings/*` |
 | — | (from join response) | `livekitWsUrl` — **do not hardcode** LiveKit URL |
 
-`livekitWsUrl` comes from **`POST …/join`** response — same value as backend `LIVEKIT_WS_URL` (must be reachable from the user’s browser, typically `wss://rtc.example.com`).
+`livekitWsUrl` is returned on **`GET /v1/meetings/:id`** (lobby warmup) and **`POST …/join`** — same value as backend `LIVEKIT_WS_URL` (must be reachable from the user’s browser, typically `wss://rtc.example.com`). API keys are never included.
 
 ---
 

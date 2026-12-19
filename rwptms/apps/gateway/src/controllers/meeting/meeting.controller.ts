@@ -27,7 +27,9 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { ClientProxy } from '@nestjs/microservices';
+import { meetingJoinThrottle } from './meeting-join-throttle';
 import { firstValueFrom } from 'rxjs';
 import { NATS_PATTERNS, CurrentUser, type IAuthUser, RequiresFeature, EntitlementGuard, FeatureKey } from '@rwptms/shared';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -39,10 +41,14 @@ import {
   CancelMeetingQueryDto,
   CreateMeetingDto,
   JoinMeetingDto,
+  RefreshMeetingTokenDto,
+  ScreenShareClaimDto,
+  ScreenSharePolicyDto,
   ListMeetingsQueryDto,
   MeetingLinksPatchDto,
   SessionPingDto,
   UpdateMeetingDto,
+  PromoteCohostDto,
   MeetingResponseDto,
   MeetingListResponseDto,
   MeetingJoinResponseDto,
@@ -51,6 +57,7 @@ import {
   CreateInstantMeetingDto,
   JoinByCodeDto,
 } from './dto';
+import { MeetingTelemetryDto } from './dto/meeting-features.dto';
 
 @ApiTags('Meetings')
 @ApiBearerAuth('access-token')
@@ -117,6 +124,7 @@ export class MeetingController {
   }
 
   @Post('join-by-code')
+  @Throttle(meetingJoinThrottle())
   @ApiOperation({ summary: 'Join a meeting using a short meeting code' })
   @ApiOkResponse({ type: MeetingJoinResponseDto })
   async joinByCode(
@@ -131,6 +139,7 @@ export class MeetingController {
         code: body.code,
         passcode: body.passcode,
         mode: body.mode,
+        callerKey: `user:${user.userId}`,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -194,7 +203,7 @@ export class MeetingController {
   @ApiOperation({
     summary: 'Get meeting details',
     description:
-      'Full meeting record including participants. `passcode` is null unless returned at create/regenerate.',
+      'Full meeting record including participants and public `livekitWsUrl` for lobby signaling warmup. `passcode` is null unless returned at create/regenerate. LiveKit API keys are never returned.',
   })
   @ApiParam({
     name: 'id',
@@ -378,6 +387,7 @@ export class MeetingController {
   }
 
   @Post(':id/join')
+  @Throttle(meetingJoinThrottle())
   @ApiOperation({
     summary: 'Join meeting (authenticated)',
     description:
@@ -410,6 +420,32 @@ export class MeetingController {
         passcode: body.passcode,
         mode: body.mode,
         device: body.device,
+        callerKey: `user:${user.userId}`,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/token/refresh')
+  @ApiOperation({
+    summary: 'Refresh LiveKit token (authenticated)',
+    description:
+      'Re-issues a LiveKit token from current host/co-host role, share policy, and ban list. Requires the join `sessionId`.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: MeetingJoinResponseDto })
+  async refreshToken(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: RefreshMeetingTokenDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TOKEN_REFRESH, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId: body.sessionId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -488,6 +524,29 @@ export class MeetingController {
         micEnabled: body.micEnabled,
         cameraEnabled: body.cameraEnabled,
         speakerEnabled: body.speakerEnabled,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/telemetry')
+  @ApiOperation({
+    summary: 'Report meeting client telemetry',
+    description: 'Accepts ttfmMs and reconnects for RTC metrics.',
+  })
+  async telemetry(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: MeetingTelemetryDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TELEMETRY, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        ttfmMs: body.ttfmMs,
+        reconnects: body.reconnects,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -641,6 +700,119 @@ export class MeetingController {
         userId: user.userId,
         orgId: user.orgId,
         meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/screen-share/claim')
+  @ApiOperation({ summary: 'Claim the single screen-share presenter lock' })
+  async claimScreenShare(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: ScreenShareClaimDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_CLAIM, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId: body.sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/screen-share/release')
+  @ApiOperation({ summary: 'Release the screen-share presenter lock' })
+  async releaseScreenShare(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: ScreenShareClaimDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_RELEASE, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        sessionId: body.sessionId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/screen-share/stop')
+  @ApiOperation({ summary: 'Stop the current screen share (host/co-host)' })
+  async stopScreenShare(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_STOP, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Patch(':id/screen-share/policy')
+  @ApiOperation({ summary: 'Update screen-share policy (host/co-host)' })
+  async patchScreenSharePolicy(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: ScreenSharePolicyDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.SCREEN_SHARE_POLICY, {
+        userId: user.userId,
+        orgId: user.orgId,
+        meetingId,
+        screenSharePolicy: body.screenSharePolicy,
+        allowScreenShareTakeover: body.allowScreenShareTakeover,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/co-hosts')
+  @ApiOperation({ summary: 'Promote a participant to co-host (host only)' })
+  async promoteCohost(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: PromoteCohostDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.COHOST_ADD, {
+        meetingId,
+        participantId: body.participantId,
+        userId: user.userId,
+        orgId: user.orgId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/co-hosts/:participantId')
+  @ApiOperation({ summary: 'Demote a co-host (host only)' })
+  async demoteCohost(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('participantId', ParseUUIDPipe) participantId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.COHOST_REMOVE, {
+        meetingId,
+        participantId,
+        userId: user.userId,
+        orgId: user.orgId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

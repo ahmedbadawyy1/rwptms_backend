@@ -14,6 +14,15 @@ import {
   PersonalMeetOrg,
   TaskioIdentity,
   MeetingInvitation,
+  MeetingBan,
+  MeetingTranscriptSegment,
+  MeetingMinutes,
+  MeetingBreakoutSession,
+  MeetingBreakoutAssignment,
+  MeetingPoll,
+  MeetingPollVote,
+  MeetingQuestion,
+  MeetingQuestionVote,
 } from '../entities';
 
 dotenv.config();
@@ -36,6 +45,15 @@ export default new DataSource({
     PersonalMeetOrg,
     TaskioIdentity,
     MeetingInvitation,
+    MeetingBan,
+    MeetingTranscriptSegment,
+    MeetingMinutes,
+    MeetingBreakoutSession,
+    MeetingBreakoutAssignment,
+    MeetingPoll,
+    MeetingPollVote,
+    MeetingQuestion,
+    MeetingQuestionVote,
   ],
   migrations: ['apps/meeting-svc/src/database/migrations/*.ts'],
 });

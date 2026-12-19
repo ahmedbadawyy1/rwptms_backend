@@ -10,7 +10,6 @@ import {
   generateJoinToken,
   generatePasscode,
   hashPasscode,
-  verifyPasscode,
 } from '@rwptms/shared';
 import {
   DEFAULT_MAX_PARTICIPANTS,
@@ -33,6 +32,7 @@ export interface MeetCreateInstantInput {
   passcodeEnabled?: boolean;
   waitingRoomEnabled?: boolean;
   muteOnEntry?: boolean;
+  joinBeforeHost?: boolean;
   maxParticipants?: number;
   accessPolicy?: Partial<MeetingAccessPolicy>;
 }
@@ -45,6 +45,7 @@ export interface MeetCreateScheduledInput {
   passcodeEnabled?: boolean;
   waitingRoomEnabled?: boolean;
   muteOnEntry?: boolean;
+  joinBeforeHost?: boolean;
   maxParticipants?: number;
   accessPolicy?: Partial<MeetingAccessPolicy>;
 }
@@ -53,6 +54,7 @@ export interface MeetJoinInput {
   passcode?: string;
   displayName?: string;
   email?: string;
+  callerKey?: string;
 }
 
 @Injectable()
@@ -193,6 +195,9 @@ export class TaskioMeetService {
         'instant',
       ),
       locked: false,
+      joinBeforeHost: input.joinBeforeHost ?? true,
+      screenSharePolicy: 'everyone',
+      allowScreenShareTakeover: true,
     };
     const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
     const title =
@@ -305,6 +310,9 @@ export class TaskioMeetService {
         'scheduled',
       ),
       locked: false,
+      joinBeforeHost: input.joinBeforeHost ?? true,
+      screenSharePolicy: 'everyone',
+      allowScreenShareTakeover: true,
     };
     const orgId8 = orgId.replace(/-/g, '').slice(0, 8);
     const title =

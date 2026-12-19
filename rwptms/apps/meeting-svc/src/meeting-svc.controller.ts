@@ -32,7 +32,30 @@ import { WhiteboardPermissionService } from './services/whiteboard-permission.se
 import { LiveDocPermissionService } from './services/live-doc-permission.service';
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
+import { MeetingScreenShareService } from './services/meeting-screen-share.service';
+import { MeetingCohostService } from './services/meeting-cohost.service';
+import { MeetingReactionsService } from './services/meeting-reactions.service';
 import { TaskioMeetService } from './services/taskio-meet.service';
+import { MeetingBreakoutService } from './services/meeting-breakout.service';
+import { MeetingPollsService } from './services/meeting-polls.service';
+import type {
+  AnswerQuestionInput,
+  CreatePollInput,
+  PollAccess,
+  SubmitQuestionInput,
+  VotePollInput,
+} from './services/meeting-polls.service';
+import type {
+  BreakoutAccess,
+  BreakoutBroadcastInput,
+  BreakoutCreateInput,
+  BreakoutMoveInput,
+} from './services/meeting-breakout.service';
+import {
+  MeetingTranscriptionService,
+  type TranscriptSegmentInput,
+} from './services/meeting-transcription.service';
+import type { ScreenSharePolicy } from './constants/meeting.enums';
 import type { JoinIdentityContext } from './services/meeting-identity.service';
 
 @Controller()
@@ -49,7 +72,13 @@ export class MeetingSvcController {
     private readonly liveDocPermission: LiveDocPermissionService,
     private readonly meetingRecordingService: MeetingRecordingService,
     private readonly meetingModerationService: MeetingModerationService,
+    private readonly meetingScreenShareService: MeetingScreenShareService,
+    private readonly meetingCohostService: MeetingCohostService,
+    private readonly meetingReactionsService: MeetingReactionsService,
     private readonly taskioMeetService: TaskioMeetService,
+    private readonly transcriptionService: MeetingTranscriptionService,
+    private readonly breakoutService: MeetingBreakoutService,
+    private readonly pollsService: MeetingPollsService,
     @InjectRepository(Meeting) private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
     private readonly participantRepo: Repository<MeetingParticipant>,
@@ -124,12 +153,14 @@ export class MeetingSvcController {
       passcode?: string;
       displayName?: string;
       email?: string;
+      callerKey?: string;
     },
   ) {
     return this.taskioMeetService.join(p.joinToken, p.identityContext, {
       passcode: p.passcode,
       displayName: p.displayName,
       email: p.email,
+      callerKey: p.callerKey,
     });
   }
 
@@ -193,11 +224,13 @@ export class MeetingSvcController {
       passcode?: string;
       mode?: 'auto' | 'switch' | 'additional';
       device?: { label?: string; platform?: string };
+      callerKey?: string;
     },
   ) {
     return this.meetingService.joinByCodeAuthenticated(p.userId, p.orgId, p.code, {
       passcode: p.passcode,
       mode: p.mode,
+      callerKey: p.callerKey ?? `user:${p.userId}`,
       device: p.device as
         | { label?: string; platform?: 'web' | 'ios' | 'android' | 'desktop' | 'unknown' }
         | undefined,
@@ -308,6 +341,7 @@ export class MeetingSvcController {
       joinToken?: string;
       code?: string;
       ticketId: string;
+      ticketSecret?: string;
     },
   ) {
     return this.meetingService.pollWaiting(
@@ -315,6 +349,7 @@ export class MeetingSvcController {
       p.ticketId,
       p.joinToken,
       p.code,
+      p.ticketSecret,
     );
   }
 
@@ -326,6 +361,7 @@ export class MeetingSvcController {
       orgId?: string;
       meetingId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.lockMeeting(
@@ -333,6 +369,7 @@ export class MeetingSvcController {
       p.userId,
       p.orgId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -344,6 +381,7 @@ export class MeetingSvcController {
       orgId?: string;
       meetingId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.unlockMeeting(
@@ -351,6 +389,7 @@ export class MeetingSvcController {
       p.userId,
       p.orgId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -358,18 +397,89 @@ export class MeetingSvcController {
   moderationKick(
     @Payload()
     p: {
-      userId: string;
-      orgId: string;
+      userId?: string;
+      orgId?: string;
       meetingId: string;
-      participantId: string;
+      participantId?: string;
+      identity?: string;
+      ban?: boolean;
+      hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingModerationService.kickParticipant(
       p.meetingId,
       p.orgId,
       p.userId,
-      p.participantId,
+      p.participantId ?? '',
+      {
+        hostSecret: p.hostSecret,
+        taskioIdentityId: p.taskioIdentityId,
+        orgId: p.orgId,
+        userId: p.userId,
+        identity: p.identity,
+        ban: p.ban === true,
+      },
     );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_BANS_LIST)
+  moderationBansList(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+    },
+  ) {
+    return this.meetingModerationService.listBans(p.meetingId, p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MODERATION_UNBAN)
+  moderationUnban(
+    @Payload()
+    p: {
+      meetingId: string;
+      banId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+    },
+  ) {
+    return this.meetingModerationService.unban(p.meetingId, p.banId, p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.COHOST_ADD)
+  cohostAdd(
+    @Payload()
+    p: {
+      meetingId: string;
+      participantId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+    },
+  ) {
+    return this.meetingCohostService.promote(p.meetingId, p.participantId, p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.COHOST_REMOVE)
+  cohostRemove(
+    @Payload()
+    p: {
+      meetingId: string;
+      participantId: string;
+      orgId?: string;
+      userId?: string;
+      hostSecret?: string;
+      taskioIdentityId?: string;
+    },
+  ) {
+    return this.meetingCohostService.demote(p.meetingId, p.participantId, p);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.CREATE)
@@ -507,6 +617,7 @@ export class MeetingSvcController {
       passcode?: string;
       mode?: 'auto' | 'switch' | 'additional';
       device?: { label?: string; platform?: string };
+      callerKey?: string;
     },
   ) {
     return this.meetingService.joinAuthenticated(
@@ -515,12 +626,67 @@ export class MeetingSvcController {
       p.orgId,
       {
         passcode: p.passcode,
+        callerKey: p.callerKey ?? `user:${p.userId}`,
         mode: p.mode,
         device: p.device as
           | { label?: string; platform?: 'web' | 'ios' | 'android' | 'desktop' | 'unknown' }
           | undefined,
       },
     );
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.TOKEN_REFRESH)
+  tokenRefresh(
+    @Payload()
+    p: {
+      userId: string;
+      orgId: string;
+      meetingId: string;
+      sessionId: string;
+    },
+  ) {
+    return this.meetingService.refreshLivekitToken({
+      meetingId: p.meetingId,
+      orgId: p.orgId,
+      userId: p.userId,
+      sessionId: p.sessionId,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MEET_TOKEN_REFRESH)
+  meetTokenRefresh(
+    @Payload()
+    p: {
+      meetingId: string;
+      taskioIdentityId: string;
+      sessionId?: string;
+    },
+  ) {
+    return this.meetingService.refreshLivekitToken({
+      meetingId: p.meetingId,
+      taskioIdentityId: p.taskioIdentityId,
+      sessionId: p.sessionId,
+    });
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.PUBLIC_TOKEN_REFRESH)
+  publicTokenRefresh(
+    @Payload()
+    p: {
+      joinToken: string;
+      participantId?: string;
+      sessionSecret?: string;
+      ticketId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.meetingService.refreshLivekitToken({
+      joinToken: p.joinToken,
+      participantId: p.participantId,
+      sessionSecret: p.sessionSecret,
+      ticketId: p.ticketId,
+      hostSecret: p.hostSecret,
+    });
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.SESSIONS_ME)
@@ -583,6 +749,25 @@ export class MeetingSvcController {
     return this.meetingService.leave(p.meetingId, p.userId, p.orgId);
   }
 
+  @MessagePattern(NATS_PATTERNS.MEETING.TELEMETRY)
+  telemetry(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
+      hostSecret?: string;
+      ttfmMs?: number;
+      reconnects?: number;
+    },
+  ) {
+    return this.meetingService.recordTelemetry(p);
+  }
+
   @MessagePattern(NATS_PATTERNS.MEETING.END)
   end(
     @Payload()
@@ -591,6 +776,7 @@ export class MeetingSvcController {
       orgId?: string;
       meetingId: string;
       hostSecret?: string;
+      taskioIdentityId?: string;
     },
   ) {
     return this.meetingService.end(
@@ -598,6 +784,7 @@ export class MeetingSvcController {
       p.userId,
       p.orgId,
       p.hostSecret,
+      p.taskioIdentityId,
     );
   }
 
@@ -614,12 +801,14 @@ export class MeetingSvcController {
       displayName: string;
       email?: string;
       passcode?: string;
+      callerKey?: string;
     },
   ) {
     return this.meetingService.guestJoin(p.joinToken, {
       displayName: p.displayName,
       email: p.email,
       passcode: p.passcode,
+      callerKey: p.callerKey,
     });
   }
 
@@ -636,12 +825,14 @@ export class MeetingSvcController {
       displayName: string;
       email?: string;
       passcode?: string;
+      callerKey?: string;
     },
   ) {
     return this.meetingService.guestJoinByCode(p.code, {
       displayName: p.displayName,
       email: p.email,
       passcode: p.passcode,
+      callerKey: p.callerKey,
     });
   }
 
@@ -665,6 +856,7 @@ export class MeetingSvcController {
       body: string;
       messageType?: 'text' | 'system' | 'attachment';
       attachmentId?: string | null;
+      replyTo?: string | null;
     },
   ) {
     return this.chatService.send(p);
@@ -718,6 +910,79 @@ export class MeetingSvcController {
     @Payload() p: { meetingId: string; orgId: string },
   ) {
     return this.recordingEventService.list(p.meetingId, p.orgId);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.TRANSCRIPTION_START)
+  transcriptionStart(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.transcriptionService.start(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.TRANSCRIPTION_STOP)
+  transcriptionStop(
+    @Payload()
+    p: {
+      meetingId: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.transcriptionService.stop(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.TRANSCRIPT_GET)
+  transcriptGet(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+      participantId?: string;
+      sessionSecret?: string;
+    },
+  ) {
+    return this.transcriptionService.getTranscript(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.TRANSCRIPT_INGEST)
+  transcriptIngest(
+    @Payload()
+    p: TranscriptSegmentInput & {
+      meetingId: string;
+      serviceKey?: string;
+    },
+  ) {
+    return this.transcriptionService.ingestSegment(p.meetingId, p.serviceKey, p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MINUTES_GET)
+  minutesGet(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+      participantId?: string;
+      sessionSecret?: string;
+    },
+  ) {
+    return this.transcriptionService.getMinutes(p);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_START)
@@ -816,6 +1081,55 @@ export class MeetingSvcController {
     },
   ) {
     return this.engagementService.record(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.HANDS_SET)
+  handsSet(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
+      raised: boolean;
+    },
+  ) {
+    return this.meetingReactionsService.setHand(p, p.raised === true);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.HANDS_LOWER_ALL)
+  handsLowerAll(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.meetingReactionsService.lowerAll(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.REACTION_SEND)
+  reactionSend(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
+      emoji: string;
+    },
+  ) {
+    return this.meetingReactionsService.sendReaction(p, p.emoji);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.ATTACHMENT_PRESIGN)
@@ -1199,6 +1513,75 @@ export class MeetingSvcController {
     );
   }
 
+  @MessagePattern(NATS_PATTERNS.MEETING.SCREEN_SHARE_CLAIM)
+  screenShareClaim(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+      sessionId?: string;
+      participantId?: string;
+      sessionSecret?: string;
+    },
+  ) {
+    return this.meetingScreenShareService.claim(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SCREEN_SHARE_RELEASE)
+  screenShareRelease(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+      sessionId?: string;
+      participantId?: string;
+      sessionSecret?: string;
+    },
+  ) {
+    return this.meetingScreenShareService.release(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SCREEN_SHARE_STOP)
+  screenShareStop(
+    @Payload()
+    p: {
+      meetingId?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.meetingScreenShareService.stopByHost(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.SCREEN_SHARE_POLICY)
+  screenSharePolicy(
+    @Payload()
+    p: {
+      meetingId?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+      screenSharePolicy?: ScreenSharePolicy;
+      allowScreenShareTakeover?: boolean;
+    },
+  ) {
+    return this.meetingScreenShareService.patchPolicy(p, {
+      screenSharePolicy: p.screenSharePolicy,
+      allowScreenShareTakeover: p.allowScreenShareTakeover,
+    });
+  }
+
   @MessagePattern(NATS_PATTERNS.MEETING.EXPORT_ORG_DATA)
   async exportOrgData(@Payload() payload: { orgId: string; callerService?: string }) {
     assertNatsInternalCaller(payload.callerService, ['compliance-svc']);
@@ -1268,5 +1651,90 @@ export class MeetingSvcController {
       mode: 'hard_delete',
       meetingsRemoved: result.affected ?? 0,
     };
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_CREATE)
+  breakoutCreate(@Payload() p: BreakoutCreateInput) {
+    return this.breakoutService.create(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_GET)
+  breakoutGet(@Payload() p: BreakoutAccess) {
+    return this.breakoutService.get(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_OPEN)
+  breakoutOpen(@Payload() p: BreakoutAccess) {
+    return this.breakoutService.open(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_MOVE)
+  breakoutMove(@Payload() p: BreakoutMoveInput) {
+    return this.breakoutService.move(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_BROADCAST)
+  breakoutBroadcast(@Payload() p: BreakoutBroadcastInput) {
+    return this.breakoutService.broadcast(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_CLOSE)
+  breakoutClose(@Payload() p: BreakoutAccess) {
+    return this.breakoutService.close(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.BREAKOUT_RETURN)
+  breakoutReturn(@Payload() p: BreakoutAccess) {
+    return this.breakoutService.returnToMain(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.POLL_CREATE)
+  pollCreate(@Payload() p: CreatePollInput) {
+    return this.pollsService.createPoll(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.POLL_LIST)
+  pollList(@Payload() p: PollAccess) {
+    return this.pollsService.listPolls(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.POLL_LAUNCH)
+  pollLaunch(@Payload() p: PollAccess & { pollId: string }) {
+    return this.pollsService.launchPoll(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.POLL_CLOSE)
+  pollClose(@Payload() p: PollAccess & { pollId: string }) {
+    return this.pollsService.closePoll(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.POLL_VOTE)
+  pollVote(@Payload() p: VotePollInput) {
+    return this.pollsService.vote(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.QUESTION_SUBMIT)
+  questionSubmit(@Payload() p: SubmitQuestionInput) {
+    return this.pollsService.submitQuestion(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.QUESTION_LIST)
+  questionList(@Payload() p: PollAccess) {
+    return this.pollsService.listQuestions(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.QUESTION_UPVOTE)
+  questionUpvote(@Payload() p: PollAccess & { questionId: string }) {
+    return this.pollsService.upvoteQuestion(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.QUESTION_ANSWER)
+  questionAnswer(@Payload() p: AnswerQuestionInput) {
+    return this.pollsService.answerQuestion(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.QUESTION_DISMISS)
+  questionDismiss(@Payload() p: PollAccess & { questionId: string }) {
+    return this.pollsService.dismissQuestion(p);
   }
 }

@@ -11,6 +11,14 @@ import { WhiteboardBridgeService } from './services/whiteboard-bridge.service';
 import { LiveDocPermissionService } from './services/live-doc-permission.service';
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
+import { MeetingScreenShareService } from './services/meeting-screen-share.service';
+import { MeetingCohostService } from './services/meeting-cohost.service';
+import { MeetingReactionsService } from './services/meeting-reactions.service';
+import { TaskioMeetService } from './services/taskio-meet.service';
+import { MeetingTranscriptionService } from './services/meeting-transcription.service';
+import { MeetingBreakoutService } from './services/meeting-breakout.service';
+import { MeetingPollsService } from './services/meeting-polls.service';
+import { WhiteboardPermissionService } from './services/whiteboard-permission.service';
 import {
   Meeting,
   MeetingParticipant,
@@ -58,6 +66,14 @@ describe('MeetingSvcController', () => {
         { provide: LiveDocPermissionService, useValue: {} },
         { provide: MeetingRecordingService, useValue: {} },
         { provide: MeetingModerationService, useValue: {} },
+        { provide: MeetingScreenShareService, useValue: {} },
+        { provide: MeetingCohostService, useValue: {} },
+        { provide: MeetingReactionsService, useValue: {} },
+        { provide: TaskioMeetService, useValue: {} },
+        { provide: MeetingTranscriptionService, useValue: {} },
+        { provide: MeetingBreakoutService, useValue: {} },
+        { provide: MeetingPollsService, useValue: {} },
+        { provide: WhiteboardPermissionService, useValue: {} },
         { provide: getRepositoryToken(Meeting), useValue: {} },
         { provide: getRepositoryToken(MeetingParticipant), useValue: {} },
         { provide: getRepositoryToken(MeetingAttachment), useValue: {} },
@@ -126,7 +142,12 @@ describe('MeetingSvcController', () => {
         meetingId: 'mtg-1',
       });
 
-      expect(meetingService.cancel).toHaveBeenCalledWith('mtg-1', 'u1', 'org-1');
+      expect(meetingService.cancel).toHaveBeenCalledWith(
+        'mtg-1',
+        'u1',
+        'org-1',
+        undefined,
+      );
       expect(result).toEqual(expect.objectContaining({ status: 'cancelled' }));
     });
   });

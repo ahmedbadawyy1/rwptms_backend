@@ -97,13 +97,13 @@ Guest join body: `displayName` required; `passcode` only when `passcodeEnabled`.
 
 ## 4. Waiting room
 
-When join returns `{ "status": "waiting", "waitingTicketId", "meetingId" }`:
+When join returns `{ "status": "waiting", "waitingTicketId", "ticketSecret", "meetingId" }`:
 
 - Show “Waiting for host to let you in”
-- Poll every 2–3s:
-  - `GET /v1/public/meetings/:joinToken/waiting/:ticketId`
-  - or `GET /v1/public/meetings/by-code/:code/waiting/:ticketId`
-- On `status: "admitted"`, response includes full LiveKit join payload (same as direct join)
+- Store `ticketSecret` with the ticket; poll every 2–3s:
+  - `GET /v1/public/meetings/:joinToken/waiting/:ticketId?ticketSecret=`
+  - or `GET /v1/public/meetings/by-code/:code/waiting/:ticketId?ticketSecret=`
+- On `status: "admitted"`, response includes full LiveKit join payload (same as direct join). The same caller may receive that same payload again for a short replay window; after that, poll returns `WAITING_TICKET_REDEEMED`. A different caller is rejected immediately.
 - On `status: "denied"`, show message and return to hub
 
 **Host (in room):**

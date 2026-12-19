@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { MeetingSvcController } from './meeting-svc.controller';
 import { MeetingHttpController } from './meeting-http.controller';
+import { MeetingMetricsController } from './meeting-metrics.controller';
 import {
   Meeting,
   MeetingParticipant,
@@ -18,6 +19,15 @@ import {
   PersonalMeetOrg,
   TaskioIdentity,
   MeetingInvitation,
+  MeetingBan,
+  MeetingTranscriptSegment,
+  MeetingMinutes,
+  MeetingBreakoutSession,
+  MeetingBreakoutAssignment,
+  MeetingPoll,
+  MeetingPollVote,
+  MeetingQuestion,
+  MeetingQuestionVote,
 } from './entities';
 import { MeetingService } from './services/meeting.service';
 import { ReminderCronService } from './services/reminder-cron.service';
@@ -34,6 +44,11 @@ import { WhiteboardPermissionService } from './services/whiteboard-permission.se
 import { LiveDocPermissionService } from './services/live-doc-permission.service';
 import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingModerationService } from './services/meeting-moderation.service';
+import { MeetingHostService } from './services/meeting-host.service';
+import { MeetingScreenShareService } from './services/meeting-screen-share.service';
+import { MeetingBanService } from './services/meeting-ban.service';
+import { MeetingCohostService } from './services/meeting-cohost.service';
+import { MeetingReactionsService } from './services/meeting-reactions.service';
 import { MeetingCleanupCronService } from './services/meeting-cleanup-cron.service';
 import { MeetingRecurrenceCronService } from './services/meeting-recurrence-cron.service';
 import { OrgMeetPolicyService } from './services/org-meet-policy.service';
@@ -41,6 +56,11 @@ import { PersonalMeetOrgService } from './services/personal-meet-org.service';
 import { TaskioIdentityService } from './services/taskio-identity.service';
 import { MeetingIdentityService } from './services/meeting-identity.service';
 import { TaskioMeetService } from './services/taskio-meet.service';
+import { MeetingMomJobService } from './services/meeting-mom-job.service';
+import { MeetingTranscriptionService } from './services/meeting-transcription.service';
+import { MeetingMetricsService } from './services/meeting-metrics.service';
+import { MeetingBreakoutService } from './services/meeting-breakout.service';
+import { MeetingPollsService } from './services/meeting-polls.service';
 
 @Module({
   imports: [
@@ -66,6 +86,15 @@ import { TaskioMeetService } from './services/taskio-meet.service';
           PersonalMeetOrg,
           TaskioIdentity,
           MeetingInvitation,
+          MeetingBan,
+          MeetingTranscriptSegment,
+          MeetingMinutes,
+          MeetingBreakoutSession,
+          MeetingBreakoutAssignment,
+          MeetingPoll,
+          MeetingPollVote,
+          MeetingQuestion,
+          MeetingQuestionVote,
         ],
         autoLoadEntities: true,
         synchronize: process.env.NODE_ENV !== 'production',
@@ -85,9 +114,22 @@ import { TaskioMeetService } from './services/taskio-meet.service';
       PersonalMeetOrg,
       TaskioIdentity,
       MeetingInvitation,
+      MeetingBan,
+      MeetingTranscriptSegment,
+      MeetingMinutes,
+      MeetingBreakoutSession,
+      MeetingBreakoutAssignment,
+      MeetingPoll,
+      MeetingPollVote,
+      MeetingQuestion,
+      MeetingQuestionVote,
     ]),
   ],
-  controllers: [MeetingSvcController, MeetingHttpController],
+  controllers: [
+    MeetingSvcController,
+    MeetingHttpController,
+    MeetingMetricsController,
+  ],
   providers: [
     MeetingService,
     ReminderCronService,
@@ -105,11 +147,21 @@ import { TaskioMeetService } from './services/taskio-meet.service';
     WhiteboardPermissionService,
     LiveDocPermissionService,
     MeetingModerationService,
+    MeetingHostService,
+    MeetingScreenShareService,
+    MeetingBanService,
+    MeetingCohostService,
+    MeetingReactionsService,
     OrgMeetPolicyService,
     PersonalMeetOrgService,
     TaskioIdentityService,
     MeetingIdentityService,
     TaskioMeetService,
+    MeetingMomJobService,
+    MeetingTranscriptionService,
+    MeetingMetricsService,
+    MeetingBreakoutService,
+    MeetingPollsService,
     MeetingCleanupCronService,
     {
       provide: 'USER_SERVICE',

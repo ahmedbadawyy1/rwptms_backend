@@ -14,6 +14,15 @@ export class MeetingSettingsResponseDto {
 
   @ApiPropertyOptional({ example: 50 })
   maxParticipants?: number;
+
+  @ApiPropertyOptional({ enum: ['everyone', 'host_cohosts', 'host_only'] })
+  screenSharePolicy?: 'everyone' | 'host_cohosts' | 'host_only';
+
+  @ApiPropertyOptional({ example: true })
+  allowScreenShareTakeover?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  joinBeforeHost?: boolean;
 }
 
 export class MeetingParticipantDto {
@@ -102,6 +111,13 @@ export class MeetingDto {
     description: 'LiveKit room name used when issuing join tokens.',
   })
   livekitRoom!: string;
+
+  @ApiProperty({
+    example: 'wss://rtc.example.com',
+    description:
+      'Public LiveKit signaling URL for lobby warmup (`Room.prepareConnection`). Same value as `LIVEKIT_WS_URL`. Never includes API keys.',
+  })
+  livekitWsUrl!: string;
 
   @ApiProperty({
     example: 'xK9mP2nQ7rT4vW8yZ1aB3cD5eF6gH7i',
@@ -255,6 +271,12 @@ export class LivekitJoinDataDto {
     description: 'LiveKit WebSocket URL for the browser/mobile client.',
   })
   livekitWsUrl!: string;
+
+  @ApiProperty({
+    example: '2026-12-19T18:00:00.000Z',
+    description: 'ISO timestamp when `livekitToken` expires.',
+  })
+  tokenExpiresAt!: string;
 }
 
 export class MeetingJoinDataDto extends LivekitJoinDataDto {

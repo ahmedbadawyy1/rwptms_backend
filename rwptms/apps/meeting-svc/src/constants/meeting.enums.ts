@@ -72,7 +72,7 @@ export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
 export const PARTICIPANT_TYPES = ['internal', 'external'] as const;
 export type ParticipantType = (typeof PARTICIPANT_TYPES)[number];
 
-export const PARTICIPANT_ROLES = ['host', 'attendee'] as const;
+export const PARTICIPANT_ROLES = ['host', 'co_host', 'attendee'] as const;
 export type ParticipantRole = (typeof PARTICIPANT_ROLES)[number];
 
 export const RSVP_STATUSES = ['pending', 'accepted', 'declined'] as const;
@@ -81,6 +81,13 @@ export type RsvpStatus = (typeof RSVP_STATUSES)[number];
 export const JOIN_SOURCES = ['invited', 'link'] as const;
 export type JoinSource = (typeof JOIN_SOURCES)[number];
 
+export const SCREEN_SHARE_POLICIES = [
+  'everyone',
+  'host_cohosts',
+  'host_only',
+] as const;
+export type ScreenSharePolicy = (typeof SCREEN_SHARE_POLICIES)[number];
+
 export interface MeetingSettings {
   muteOnEntry?: boolean;
   maxParticipants?: number;
@@ -88,6 +95,20 @@ export interface MeetingSettings {
   waitingRoomEnabled?: boolean;
   /** Host locked room — no new joiners while live. */
   locked?: boolean;
+  /**
+   * When false, non-host joiners wait until a host or co-host is present.
+   * Default true preserves join-before-host.
+   */
+  joinBeforeHost?: boolean;
+  /** Who may publish screen share. Default `everyone`. */
+  screenSharePolicy?: ScreenSharePolicy;
+  /** Host/co-host may take the presenter lock from the current sharer. Default true. */
+  allowScreenShareTakeover?: boolean;
+  /**
+   * Who may read the transcript and minutes.
+   * Default `org`: host/co-host plus workspace org members.
+   */
+  transcriptAccess?: 'hosts' | 'org' | 'participants';
 }
 
 export type {
@@ -110,6 +131,10 @@ export type MeetingUpdateScope = (typeof MEETING_UPDATE_SCOPES)[number];
 export const DEFAULT_MAX_PARTICIPANTS = 200;
 export const JOIN_WINDOW_MINUTES_BEFORE = 15;
 export const MEETING_SESSION_GRACE_MINUTES = 10;
+/** Host disconnect grace before successor transfer (BE-08). */
+export const MEET_HOST_GRACE_SECONDS = 15;
+export const MEET_HOST_TRANSFER_LOCK_MS = 5000;
+export const MEET_HOST_TRANSFER_METRIC_KEY = 'metrics:meeting.host_transfer';
 export const MEETING_CHAT_HISTORY_LIMIT = 200;
 export const MEETING_CHAT_AUDIT_RETENTION_HOURS = 72;
 export const MEETING_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;

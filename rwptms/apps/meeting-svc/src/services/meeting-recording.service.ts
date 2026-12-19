@@ -21,6 +21,7 @@ import {
 } from '../entities';
 import { MeetingSessionService } from './meeting-session.service';
 import { RecordingEventService } from './recording-event.service';
+import { MeetingHostService } from './meeting-host.service';
 
 @Injectable()
 export class MeetingRecordingService {
@@ -42,6 +43,7 @@ export class MeetingRecordingService {
     private readonly sessionService: MeetingSessionService,
     private readonly recordingEventService: RecordingEventService,
     @Inject('EVENT_CLIENT') private readonly eventClient: ClientProxy,
+    private readonly hostService: MeetingHostService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -75,13 +77,14 @@ export class MeetingRecordingService {
     return meeting;
   }
 
-  private assertHost(meeting: Meeting, userId: string): void {
-    if (meeting.hostUserId !== userId) {
-      throw new RpcException({
-        code: 'FORBIDDEN',
-        message: 'Only the meeting host can perform this action',
-      });
+  private async assertHost(meeting: Meeting, userId: string): Promise<void> {
+    if (await this.hostService.userCanModerate(meeting, userId)) {
+      return;
     }
+    throw new RpcException({
+      code: 'FORBIDDEN',
+      message: 'Only the meeting host can perform this action',
+    });
   }
 
   private buildStorageKey(meeting: Meeting, recordingId: string): string {
@@ -105,6 +108,7 @@ export class MeetingRecordingService {
     try {
       await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
         type: 'meeting.recording_state',
+        meetingId: meeting.id,
         recordingId: state?.recordingId ?? null,
         status: state?.status ?? 'idle',
         startedAt: state?.startedAt ?? null,
@@ -234,7 +238,7 @@ export class MeetingRecordingService {
 
   async start(meetingId: string, orgId: string, userId: string) {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
+    await this.assertHost(meeting, userId);
     if (meeting.status !== 'live') {
       throw new RpcException({
         code: 'MEETING_NOT_LIVE',
@@ -377,7 +381,7 @@ export class MeetingRecordingService {
 
   async stop(meetingId: string, orgId: string, userId: string, recordingId?: string) {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
+    await this.assertHost(meeting, userId);
     const row = recordingId
       ? await this.recordingRepo.findOne({ where: { id: recordingId, meetingId } })
       : await this.recordingRepo.findOne({
@@ -451,7 +455,7 @@ export class MeetingRecordingService {
 
   async list(meetingId: string, orgId: string, userId?: string | null, participantId?: string | null) {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    if (meeting.hostUserId !== userId) {
+    if (!(userId && (await this.hostService.userCanModerate(meeting, userId)))) {
       const p = userId
         ? await this.participantRepo.findOne({ where: { meetingId, userId } })
         : participantId

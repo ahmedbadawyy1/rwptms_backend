@@ -184,9 +184,11 @@ export class MeetingIdentityService {
   }
 
   shouldUseWaitingRoom(meeting: Meeting, participant: MeetingParticipant): boolean {
+    if (participant.role === 'host' || participant.role === 'co_host') {
+      return false;
+    }
     const policy = meetingAccessPolicy(meeting);
     if (participant.identityType === 'TASKIO_USER') {
-      if (participant.role === 'host') return false;
       if (policy.mode === 'anyone_with_link_approval') {
         return meeting.settings?.waitingRoomEnabled ?? true;
       }
@@ -232,6 +234,10 @@ export class MeetingIdentityService {
       lifecycleStatus: p.lifecycleStatus,
       externalProvider: p.externalProvider,
     };
+  }
+
+  async getTaskioIdentity(id: string): Promise<TaskioIdentity | null> {
+    return this.taskioIdentityService.findById(id);
   }
 
   /** OIDC upsert when user chooses to create a Taskio Meet account. */

@@ -4,6 +4,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { Repository } from 'typeorm';
 import {
+  MEETING_CONTROL_TOPIC,
+  MEETING_CONTROL_TYPES,
   listLivekitParticipants,
   muteLivekitPublishedTrack,
   pickLivekitConfigFromEnv,
@@ -18,7 +20,13 @@ import {
   MeetingParticipant,
 } from '../entities';
 import { MeetingSessionService } from './meeting-session.service';
+import { MeetingHostService } from './meeting-host.service';
+import { MeetingBanService } from './meeting-ban.service';
 import { verifyHostSecret } from '../utils/host-secret.util';
+import {
+  computeMeetingPublishSources,
+  resolveScreenSharePolicy,
+} from './meeting-publish-grants';
 
 type HostAccessOpts = {
   orgId?: string;
@@ -26,6 +34,36 @@ type HostAccessOpts = {
   hostSecret?: string;
   taskioIdentityId?: string;
 };
+
+const MUTE_ALL_CONCURRENCY = 5;
+
+function isMicrophoneSource(source: unknown): boolean {
+  const value = String(source ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, '_');
+  return value === 'microphone' || value === 'mic' || value === '2';
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (!items.length) return;
+  let next = 0;
+  const runners = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        await worker(items[index]);
+      }
+    },
+  );
+  await Promise.all(runners);
+}
 
 @Injectable()
 export class MeetingModerationService {
@@ -41,6 +79,8 @@ export class MeetingModerationService {
     @InjectRepository(MeetingModerationEvent)
     private readonly moderationRepo: Repository<MeetingModerationEvent>,
     private readonly sessionService: MeetingSessionService,
+    private readonly hostService: MeetingHostService,
+    private readonly banService: MeetingBanService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -64,13 +104,14 @@ export class MeetingModerationService {
     return meeting;
   }
 
-  private assertHost(meeting: Meeting, userId: string) {
-    if (meeting.hostUserId !== userId) {
-      throw new RpcException({
-        code: 'FORBIDDEN',
-        message: 'Only the meeting host can perform this action',
-      });
+  private async assertHostOrCoHost(meeting: Meeting, userId: string) {
+    if (await this.hostService.userCanModerate(meeting, userId)) {
+      return;
     }
+    throw new RpcException({
+      code: 'FORBIDDEN',
+      message: 'Only the meeting host or a co-host can perform this action',
+    });
   }
 
   private async getMeetingForHostAccess(
@@ -97,14 +138,15 @@ export class MeetingModerationService {
         }
         return meeting;
       }
-      if (meeting.organizerIdentityId === opts.taskioIdentityId) {
+      if (
+        opts.taskioIdentityId &&
+        (await this.hostService.taskioIdentityCanModerate(
+          meeting,
+          opts.taskioIdentityId,
+        ))
+      ) {
         return meeting;
       }
-      const hostParticipant = (meeting.participants ?? []).some(
-        (p) =>
-          p.role === 'host' && p.taskioIdentityId === opts.taskioIdentityId,
-      );
-      if (hostParticipant) return meeting;
       throw new RpcException({
         code: 'FORBIDDEN',
         message: 'Only the meeting host can perform this action',
@@ -117,7 +159,7 @@ export class MeetingModerationService {
       });
     }
     const meeting = await this.getMeetingOrThrow(meetingId, opts.orgId);
-    this.assertHost(meeting, opts.userId);
+    await this.assertHostOrCoHost(meeting, opts.userId);
     return meeting;
   }
 
@@ -127,7 +169,10 @@ export class MeetingModerationService {
     const meeting = await this.meetingRepo.findOne({ where: { id: meetingId } });
     if (meeting?.hostUserId) skip.add(meeting.hostUserId);
     const hostRows = await this.participantRepo.find({
-      where: { meetingId, role: 'host' },
+      where: [
+        { meetingId, role: 'host' },
+        { meetingId, role: 'co_host' },
+      ],
     });
     for (const row of hostRows) {
       skip.add(row.id);
@@ -200,41 +245,84 @@ export class MeetingModerationService {
     );
   }
 
+  private micTrackSidsByIdentity(
+    participants: Array<Record<string, unknown>>,
+  ): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    for (const participant of participants) {
+      const identity = String(participant.identity ?? '');
+      if (!identity) continue;
+      const tracks =
+        (participant.tracks as Array<Record<string, unknown>> | undefined) ?? [];
+      const sids = tracks
+        .filter((track) => isMicrophoneSource(track.source ?? track.sourceName))
+        .map((track) => String(track.sid ?? ''))
+        .filter(Boolean);
+      map.set(identity, sids);
+    }
+    return map;
+  }
+
+  private async muteMicTracks(
+    roomName: string,
+    identity: string,
+    micTracks: Map<string, string[]>,
+  ): Promise<void> {
+    const sids = micTracks.get(identity) ?? [];
+    for (const sid of sids) {
+      await muteLivekitPublishedTrack(
+        this.livekit,
+        roomName,
+        identity,
+        sid,
+        true,
+      );
+    }
+  }
+
   private async applyMuteToIdentity(roomName: string, identity: string) {
     try {
       const participants = await listLivekitParticipants(this.livekit, roomName);
-      const participant = participants.find((p) => p.identity === identity);
-      const tracks =
-        ((participant?.tracks as Array<Record<string, unknown>> | undefined) ?? [])
-          .filter((track) => String(track.source ?? '').toLowerCase() === 'microphone');
-      for (const track of tracks) {
-        const sid = String(track.sid ?? '');
-        if (sid) {
-          await muteLivekitPublishedTrack(
-            this.livekit,
-            roomName,
-            identity,
-            sid,
-            true,
-          );
-        }
-      }
+      await this.muteMicTracks(
+        roomName,
+        identity,
+        this.micTrackSidsByIdentity(participants),
+      );
     } catch (err) {
       this.logger.warn(`Mute failed for ${identity}: ${(err as Error).message}`);
     }
   }
 
   private async updateIdentityPolicy(
-    roomName: string,
+    meeting: Meeting,
     identity: string,
     allowMic: boolean,
+    participantId?: string,
   ) {
     try {
+      const participant = participantId
+        ? await this.participantRepo.findOne({
+            where: { id: participantId, meetingId: meeting.id },
+          })
+        : null;
+      const activeHost = participant
+        ? await this.hostService.isActiveHostParticipant(
+            meeting.id,
+            participant.id,
+          )
+        : false;
+      const sources = computeMeetingPublishSources({
+        role: activeHost ? 'host' : (participant?.role ?? 'attendee'),
+        allowParticipantsToUnmute: allowMic,
+        mutedByHost: !allowMic,
+        screenSharePolicy: resolveScreenSharePolicy(meeting.settings),
+      });
       await updateLivekitParticipantPermissions(
         this.livekit,
-        roomName,
+        meeting.livekitRoom,
         identity,
-        allowMic,
+        sources.includes('microphone'),
+        sources,
       );
     } catch (err) {
       this.logger.warn(
@@ -245,7 +333,7 @@ export class MeetingModerationService {
 
   async getState(meetingId: string, orgId: string, userId?: string | null) {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    if (userId && meeting.hostUserId !== userId) {
+    if (userId && !(await this.hostService.userCanModerate(meeting, userId))) {
       const participant = await this.participantRepo.findOne({
         where: { meetingId, userId },
       });
@@ -279,17 +367,47 @@ export class MeetingModerationService {
       .filter((p) => !this.shouldSkipHostMute(skip, p))
       .map((p) => p.participantId);
 
-    for (const participant of participants) {
-      if (this.shouldSkipHostMute(skip, participant)) {
-        continue;
-      }
-      await this.applyMuteToIdentity(meeting.livekitRoom, participant.identity);
-      await this.updateIdentityPolicy(
+    const targets = participants.filter(
+      (participant) => !this.shouldSkipHostMute(skip, participant),
+    );
+    let livekitRows: Array<Record<string, unknown>> = [];
+    try {
+      livekitRows = await listLivekitParticipants(
+        this.livekit,
         meeting.livekitRoom,
-        participant.identity,
-        allowUnmute,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `ListParticipants failed for muteAll ${meeting.id}: ${(err as Error).message}`,
       );
     }
+    const micTracks = this.micTrackSidsByIdentity(livekitRows);
+
+    await runWithConcurrency(targets, MUTE_ALL_CONCURRENCY, async (participant) => {
+      try {
+        try {
+          await this.muteMicTracks(
+            meeting.livekitRoom,
+            participant.identity,
+            micTracks,
+          );
+        } catch (err) {
+          this.logger.warn(
+            `Mute failed for ${participant.identity}: ${(err as Error).message}`,
+          );
+        }
+        await this.updateIdentityPolicy(
+          meeting,
+          participant.identity,
+          allowUnmute,
+          participant.participantId,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Mute failed for ${participant.identity}: ${(err as Error).message}`,
+        );
+      }
+    });
 
     const state = await this.sessionService.setModerationState(
       meetingId,
@@ -312,6 +430,7 @@ export class MeetingModerationService {
     );
     await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
       type: 'meeting.mute_all',
+      meetingId,
       moderation: state,
     });
     return state;
@@ -324,11 +443,16 @@ export class MeetingModerationService {
     allowed: boolean,
   ) {
     const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
+    await this.assertHostOrCoHost(meeting, userId);
     const participants = await this.sessionService.listParticipants(meetingId);
     for (const participant of participants) {
       if (participant.userId === userId) continue;
-      await this.updateIdentityPolicy(meeting.livekitRoom, participant.identity, allowed);
+      await this.updateIdentityPolicy(
+        meeting,
+        participant.identity,
+        allowed,
+        participant.participantId,
+      );
     }
     const state = await this.sessionService.setModerationState(
       meetingId,
@@ -340,6 +464,7 @@ export class MeetingModerationService {
     });
     await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
       type: 'meeting.unmute_policy_changed',
+      meetingId,
       moderation: state,
     });
     return state;
@@ -372,7 +497,12 @@ export class MeetingModerationService {
     }
     await this.applyMuteToIdentity(meeting.livekitRoom, target.identity);
     if (lockUnmute) {
-      await this.updateIdentityPolicy(meeting.livekitRoom, target.identity, false);
+      await this.updateIdentityPolicy(
+        meeting,
+        target.identity,
+        false,
+        target.participantId,
+      );
     }
     const current = await this.sessionService.getModerationState(meetingId);
     const nextMuted = Array.from(
@@ -395,6 +525,7 @@ export class MeetingModerationService {
     );
     await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
       type: 'meeting.participant_muted',
+      meetingId,
       participantId: target.participantId,
       identity: target.identity,
       moderation: state,
@@ -419,7 +550,12 @@ export class MeetingModerationService {
       participantId: targetParticipantId,
       identity: access.identity,
     });
-    await this.updateIdentityPolicy(meeting.livekitRoom, target.identity, true);
+    await this.updateIdentityPolicy(
+      meeting,
+      target.identity,
+      true,
+      target.participantId,
+    );
     const current = await this.sessionService.getModerationState(meetingId);
     const nextMuted = current.mutedByHost.filter(
       (id) => id !== target.participantId,
@@ -444,6 +580,7 @@ export class MeetingModerationService {
       meeting.livekitRoom,
       {
         type: 'meeting.unmute_requested',
+        meetingId,
         participantId: target.participantId,
         identity: target.identity,
         moderation: state,
@@ -456,57 +593,270 @@ export class MeetingModerationService {
 
   async kickParticipant(
     meetingId: string,
-    orgId: string,
-    userId: string,
+    orgId: string | undefined,
+    userId: string | undefined,
     targetParticipantId: string,
+    opts: HostAccessOpts & { ban?: boolean; identity?: string } = {},
   ) {
-    const meeting = await this.getMeetingOrThrow(meetingId, orgId);
-    this.assertHost(meeting, userId);
-    const participant = await this.participantRepo.findOne({
-      where: { id: targetParticipantId, meetingId },
+    const meeting = await this.getMeetingForHostAccess(meetingId, {
+      orgId: orgId ?? opts.orgId,
+      userId: userId ?? opts.userId,
+      hostSecret: opts.hostSecret,
+      taskioIdentityId: opts.taskioIdentityId,
     });
-    if (!participant) {
-      throw new RpcException({
-        code: 'NOT_FOUND',
-        message: 'Participant not found',
-      });
+    const participant = await this.resolveKickTarget(meeting.id, {
+      participantId: targetParticipantId,
+      identity: opts.identity,
+    });
+    await this.assertCanKick(meeting, participant, {
+      userId: userId ?? opts.userId,
+      hostSecret: opts.hostSecret,
+      taskioIdentityId: opts.taskioIdentityId,
+    });
+
+    const identities = await this.identitiesForParticipant(meeting, participant);
+    if (identities.length) {
+      try {
+        await sendLivekitRoomData(
+          this.livekit,
+          meeting.livekitRoom,
+          {
+            type: MEETING_CONTROL_TYPES.PARTICIPANT_KICKED,
+            meetingId: meeting.id,
+            participantId: participant.id,
+            ban: opts.ban === true,
+          },
+          MEETING_CONTROL_TOPIC,
+          identities,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Kick notice failed for ${participant.id}: ${(err as Error).message}`,
+        );
+      }
     }
-    if (participant.role === 'host') {
+
+    let banId: string | null = null;
+    if (opts.ban === true) {
+      const ban = await this.banService.banParticipant({
+        meetingId: meeting.id,
+        organizationId: meeting.organizationId,
+        participant,
+        identities,
+        bannedByUserId: userId ?? opts.userId ?? meeting.hostUserId ?? null,
+      });
+      banId = ban.id;
+    }
+
+    for (const identity of identities) {
+      await removeLivekitParticipant(
+        this.livekit,
+        meeting.livekitRoom,
+        identity,
+      );
+    }
+
+    if (participant.userId) {
+      await this.sessionService.removeDevicesForUser(
+        meeting.id,
+        participant.userId,
+      );
+    }
+    await this.sessionService.removeParticipant(meeting.id, participant.id);
+    participant.leftAt = new Date();
+    participant.lifecycleStatus = 'kicked';
+    await this.participantRepo.save(participant);
+    await this.recordAudit(
+      meeting.id,
+      userId ?? opts.userId ?? meeting.hostUserId ?? null,
+      'kick_participant',
+      participant.id,
+      { ban: opts.ban === true, banId, identities },
+    );
+    return { success: true, ban: opts.ban === true, banId };
+  }
+
+  async listBans(
+    meetingId: string,
+    access: HostAccessOpts,
+  ): Promise<{ bans: Record<string, unknown>[] }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, access);
+    const bans = await this.banService.listActive(meeting.id);
+    return { bans: bans.map((row) => this.banService.serialize(row)) };
+  }
+
+  async unban(
+    meetingId: string,
+    banId: string,
+    access: HostAccessOpts,
+  ): Promise<{ success: boolean }> {
+    const meeting = await this.getMeetingForHostAccess(meetingId, access);
+    await this.banService.unban(meeting.id, banId);
+    return { success: true };
+  }
+
+  private async resolveKickTarget(
+    meetingId: string,
+    opts: { participantId?: string; identity?: string },
+  ): Promise<MeetingParticipant> {
+    if (opts.participantId) {
+      const row = await this.participantRepo.findOne({
+        where: { id: opts.participantId, meetingId },
+      });
+      if (row) return row;
+    }
+    if (opts.identity) {
+      const live = (await this.sessionService.listParticipants(meetingId)).find(
+        (p) => p.identity === opts.identity,
+      );
+      if (live) {
+        const row = await this.participantRepo.findOne({
+          where: { id: live.participantId, meetingId },
+        });
+        if (row) return row;
+      }
+    }
+    throw new RpcException({
+      code: 'NOT_FOUND',
+      message: 'Participant not found',
+    });
+  }
+
+  private async assertCanKick(
+    meeting: Meeting,
+    target: MeetingParticipant,
+    access: HostAccessOpts,
+  ): Promise<void> {
+    const targetIsHost =
+      target.role === 'host' ||
+      (await this.hostService.isActiveHostParticipant(meeting.id, target.id));
+    if (targetIsHost) {
       throw new RpcException({
         code: 'FORBIDDEN',
         message: 'Cannot remove the host',
       });
     }
+    const actorIsHost = await this.actorIsHost(meeting, access);
+    if (!actorIsHost && target.role === 'co_host') {
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Co-hosts cannot remove the host or other co-hosts',
+      });
+    }
+  }
 
-    const sessionParticipants = await this.sessionService.listParticipants(meetingId);
-    const live = sessionParticipants.find(
-      (p) => p.participantId === targetParticipantId,
-    );
-    if (live?.identity) {
-      await removeLivekitParticipant(
-        this.livekit,
-        meeting.livekitRoom,
-        live.identity,
-      );
-      await sendLivekitRoomData(
-        this.livekit,
-        meeting.livekitRoom,
-        {
-          type: 'meeting.participant_kicked',
-          participantId: targetParticipantId,
+  private async actorIsHost(
+    meeting: Meeting,
+    access: HostAccessOpts,
+  ): Promise<boolean> {
+    if (access.hostSecret) return true;
+    if (access.userId) {
+      const row = await this.participantRepo.findOne({
+        where: { meetingId: meeting.id, userId: access.userId },
+      });
+      if (row && (await this.hostService.isActiveHostParticipant(meeting.id, row.id))) {
+        return true;
+      }
+      return row?.role === 'host' || meeting.hostUserId === access.userId;
+    }
+    if (access.taskioIdentityId) {
+      const row = await this.participantRepo.findOne({
+        where: {
+          meetingId: meeting.id,
+          taskioIdentityId: access.taskioIdentityId,
         },
-        'meeting.control',
-        [live.identity],
+      });
+      if (row && (await this.hostService.isActiveHostParticipant(meeting.id, row.id))) {
+        return true;
+      }
+      return (
+        row?.role === 'host' ||
+        meeting.organizerIdentityId === access.taskioIdentityId
       );
     }
+    return false;
+  }
 
-    if (participant.userId) {
-      await this.sessionService.removeDevicesForUser(meetingId, participant.userId);
+  private async identitiesForParticipant(
+    meeting: Meeting,
+    participant: MeetingParticipant,
+  ): Promise<string[]> {
+    const identities = new Set<string>();
+    const roster = await this.sessionService.listParticipants(meeting.id);
+    for (const row of roster) {
+      if (row.participantId === participant.id && row.identity) {
+        identities.add(row.identity);
+      }
     }
-    await this.sessionService.removeParticipant(meetingId, targetParticipantId);
-    participant.leftAt = new Date();
-    await this.participantRepo.save(participant);
-    await this.recordAudit(meetingId, userId, 'kick_participant', targetParticipantId, {});
-    return { success: true };
+    const session = await this.sessionService.get(meeting.id);
+    for (const device of Object.values(session?.devices ?? {})) {
+      if (
+        device.participantId === participant.id ||
+        (participant.userId && device.userId === participant.userId)
+      ) {
+        if (device.identity) identities.add(device.identity);
+      }
+    }
+    if (participant.userId) {
+      const devices = await this.sessionService.getDevicesForUser(
+        meeting.id,
+        participant.userId,
+        { pruneStale: false },
+      );
+      for (const device of devices) {
+        if (device.identity) identities.add(device.identity);
+      }
+    }
+    try {
+      const livekitParticipants = await listLivekitParticipants(
+        this.livekit,
+        meeting.livekitRoom,
+      );
+      for (const live of livekitParticipants) {
+        const identity = String(live.identity ?? '');
+        if (!identity) continue;
+        const metadataRaw = live.metadata;
+        if (typeof metadataRaw === 'string' && metadataRaw) {
+          try {
+            const metadata = JSON.parse(metadataRaw) as {
+              participantId?: string;
+              userId?: string;
+            };
+            if (metadata.participantId === participant.id) {
+              identities.add(identity);
+            }
+            if (participant.userId && metadata.userId === participant.userId) {
+              identities.add(identity);
+            }
+          } catch {
+            /* ignore malformed metadata */
+          }
+        }
+        if (
+          identity === `guest-${participant.id}` ||
+          identity === `host-${participant.id}` ||
+          identity === `user-${participant.id}` ||
+          (participant.userId &&
+            (identity === `u:${participant.userId}` ||
+              identity.startsWith(`u:${participant.userId}:s:`)))
+        ) {
+          identities.add(identity);
+        }
+      }
+    } catch {
+      /* LiveKit list is best-effort */
+    }
+    if (!identities.size) {
+      if (participant.identityType === 'GUEST') {
+        identities.add(`guest-${participant.id}`);
+      } else if (participant.role === 'host' && !participant.userId) {
+        identities.add(`host-${participant.id}`);
+      } else if (participant.userId) {
+        identities.add(`u:${participant.userId}`);
+      } else {
+        identities.add(`user-${participant.id}`);
+      }
+    }
+    return [...identities];
   }
 }

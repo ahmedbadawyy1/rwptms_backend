@@ -38,8 +38,8 @@ sudo ufw allow 443/tcp
 sudo ufw allow 7880/tcp
 sudo ufw allow 7881/tcp
 sudo ufw allow 7882/udp
-sudo ufw allow 50000:50200/udp
-# Embedded TURN (only when you set LIVEKIT_TURN_ENABLED=true — see section 9):
+sudo ufw allow 50000:60000/udp
+# Embedded TURN (when LIVEKIT_TURN_ENABLED=true, or when it is unset and TURN certs exist — see section 9):
 sudo ufw allow 3478/udp
 sudo ufw allow 5349/tcp
 sudo ufw allow 5349/udp
@@ -61,7 +61,7 @@ sudo ufw allow 3013/tcp
 sudo ufw allow 7880/tcp
 sudo ufw allow 7881/tcp
 sudo ufw allow 7882/udp
-sudo ufw allow 50000:50200/udp
+sudo ufw allow 50000:60000/udp
 sudo ufw reload
 ```
 
@@ -184,7 +184,7 @@ LIVEKIT_API_KEY=livekit-production-key
 LIVEKIT_API_SECRET=replace-with-a-long-livekit-secret
 LIVEKIT_USE_EXTERNAL_IP=true
 LIVEKIT_RTC_PORT_RANGE_START=50000
-LIVEKIT_RTC_PORT_RANGE_END=50100
+LIVEKIT_RTC_PORT_RANGE_END=60000
 ```
 
 Replace every `change-this-*` and `replace-with-*` value with strong secrets. If the frontend is served on port 80 only, set `PUBLIC_APP_URL` and `RESET_PASSWORD_BASE_URL` to `http://YOUR_PUBLIC_IP` (no port). When you use a domain and HTTPS, use `https://` / `wss://` for the same variables.
@@ -448,7 +448,7 @@ Production voice needs **signaling (TCP)**, **ICE over TCP fallback (TCP 7881)**
 - `rtc.example.com` should proxy **WebSocket signaling** to `127.0.0.1:7880` (same long timeouts as Socket.IO).
 - **TCP `7881`**: ICE/TCP media fallback when UDP is filtered (corporate Wi‑Fi). Must be open on the host and cloud security group.
 - **UDP `7882`**: auxiliary LiveKit UDP (published in Compose).
-- **UDP `50000–50200`** (or whatever you set for `LIVEKIT_RTC_PORT_RANGE_*`): WebRTC media ports; must match Compose and be open end-to-end.
+- **UDP `50000–60000`** (or whatever you set for `LIVEKIT_RTC_PORT_RANGE_*`): WebRTC media ports; must match Compose and be open end-to-end.
 - **`LIVEKIT_USE_EXTERNAL_IP=true`** is correct for a machine with a stable public IP and correct STUN discovery.
 - If some participants still get one-way audio or no audio, set **`LIVEKIT_NODE_IP`** to the server’s **public IPv4** in `.env.production`. The Compose script then sets `use_external_ip: false` and advertises that IP in ICE candidates (fixes many NAT / wrong-STUN cases).
 - **`comm-svc`** talks to LiveKit over HTTP for room APIs: if you only set `LIVEKIT_WS_URL=wss://rtc…`, you may omit `LIVEKIT_HTTP_URL`; it defaults to `https://rtc…` derived from the WebSocket URL (avoid leaving `LIVEKIT_HTTP_URL` on `http://localhost:7880` in production).

@@ -19,6 +19,7 @@ secrets/
 
 # Cursor / local editor state
 .cursor/
+.claude/
 
 # IDE & OS
 .idea/

@@ -4,9 +4,10 @@ rtc:
   # ICE over TCP when UDP is blocked (corporate WiFi). Must match docker-compose published 7881/tcp.
   tcp_port: 7881
   allow_tcp_fallback: true
-  # Keep this range in sync with UDP ports published for `livekit` in docker-compose.yml.
+  # Keep this range in sync with UDP ports published for `livekit` in docker-compose.yml
+  # and the production compose generator defaults (50000-60000).
   port_range_start: 50000
-  port_range_end: 50200
+  port_range_end: 60000
   # IMPORTANT (local dev): Docker Desktop + LiveKit auto-detection may pick your public WAN IP
   # (e.g. 92.x.x.x) which is not reachable from your LAN clients and breaks ICE (pc connection fails).
   # Keep this false for local dev and explicitly set `node_ip` when you need LAN access.

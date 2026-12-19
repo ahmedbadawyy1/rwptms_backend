@@ -12,8 +12,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export class SendMeetingChatDto {
   @ApiProperty({ example: 'Hello everyone' })
@@ -21,6 +22,11 @@ export class SendMeetingChatDto {
   @MinLength(1)
   @MaxLength(4000)
   body!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  replyTo?: string;
 }
 
 export class ExportMeetingContentDto {
@@ -108,6 +114,50 @@ export class GuestChatDto {
   @IsString()
   @MaxLength(255)
   displayName?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  replyTo?: string;
+}
+
+export class SetMeetingHandDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  raised!: boolean;
+}
+
+export class SendMeetingReactionDto {
+  @ApiProperty({ example: '👏' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(16)
+  emoji!: string;
+}
+
+export class GuestMeetingActorDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(16)
+  sessionSecret!: string;
+}
+
+export class GuestSetMeetingHandDto extends GuestMeetingActorDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  raised!: boolean;
+}
+
+export class GuestSendMeetingReactionDto extends GuestMeetingActorDto {
+  @ApiProperty({ example: '👏' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(16)
+  emoji!: string;
 }
 
 export class GuestAttachmentPresignDto extends AttachmentPresignDto {
@@ -208,4 +258,294 @@ export class ModerateParticipantDto {
   })
   @IsBoolean()
   lockUnmute?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    description: 'When true, also ban the participant from rejoining.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  ban?: boolean;
+}
+
+export class TranscriptSegmentDto {
+  @ApiPropertyOptional({ example: 'u:11111111-1111-4111-a111-111111111111' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  speakerIdentity?: string;
+
+  @ApiPropertyOptional({ example: 'Ada' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  speakerName?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional({ example: 1200 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  startMs?: number;
+
+  @ApiPropertyOptional({ example: 2400 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  endMs?: number;
+
+  @ApiPropertyOptional({ example: 'en' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  language?: string;
+
+  @ApiProperty({ example: 'We agreed to ship on Friday.' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8000)
+  text!: string;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Final segments are persisted. Interim segments are broadcast only.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isFinal?: boolean;
+}
+
+export class MeetingTelemetryDto {
+  @ApiPropertyOptional({ example: 420, description: 'Time to first media in milliseconds.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(600000)
+  ttfmMs?: number;
+
+  @ApiPropertyOptional({ example: 1, description: 'LiveKit reconnect count since join.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  reconnects?: number;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  sessionSecret?: string;
+}
+
+export class BreakoutAssignmentDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty({ example: 1, description: '1-based breakout index' })
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  roomIndex!: number;
+}
+
+export class CreateBreakoutsDto {
+  @ApiProperty({ example: 3, minimum: 1, maximum: 50 })
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  count!: number;
+
+  @ApiProperty({ enum: ['manual', 'auto'] })
+  @IsIn(['manual', 'auto'])
+  assignmentMode!: 'manual' | 'auto';
+
+  @ApiPropertyOptional({ example: 600, description: 'Auto-close after this many seconds' })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(14400)
+  durationSec?: number;
+
+  @ApiPropertyOptional({ example: 60 })
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(600)
+  warningSec?: number;
+
+  @ApiPropertyOptional({ type: [BreakoutAssignmentDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BreakoutAssignmentDto)
+  assignments?: BreakoutAssignmentDto[];
+}
+
+export class MoveBreakoutDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty({
+    example: 2,
+    description: '1-based breakout index, or 0 to keep the participant in the main room',
+  })
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  roomIndex!: number;
+}
+
+export class BroadcastBreakoutDto {
+  @ApiProperty({ example: 'Two minutes remaining' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  message!: string;
+}
+
+export class GuestBreakoutProofDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(256)
+  sessionSecret!: string;
+}
+
+export class HostCreateBreakoutsDto extends CreateBreakoutsDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+}
+
+export class HostMoveBreakoutDto extends MoveBreakoutDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+}
+
+export class HostBroadcastBreakoutDto extends BroadcastBreakoutDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+}
+
+export class CreateMeetingPollDto {
+  @ApiProperty({ example: 'Ship this week?' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  prompt!: string;
+
+  @ApiProperty({ enum: ['single', 'multi'] })
+  @IsIn(['single', 'multi'])
+  choiceType!: 'single' | 'multi';
+
+  @ApiProperty({ type: [String], example: ['Yes', 'No'] })
+  @IsArray()
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(200, { each: true })
+  options!: string[];
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  anonymous?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'When true, participants see live tallies before the poll closes.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  shareResults?: boolean;
+}
+
+export class VoteMeetingPollDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  optionIds!: string[];
+}
+
+export class GuestVoteMeetingPollDto extends VoteMeetingPollDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(256)
+  sessionSecret!: string;
+}
+
+export class SubmitMeetingQuestionDto {
+  @ApiProperty({ example: 'When is the launch?' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  body!: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  anonymous?: boolean;
+}
+
+export class GuestSubmitMeetingQuestionDto extends SubmitMeetingQuestionDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(256)
+  sessionSecret!: string;
+}
+
+export class AnswerMeetingQuestionDto {
+  @ApiProperty({ example: 'Next Friday.' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  answer!: string;
+}
+
+export class HostCreateMeetingPollDto extends CreateMeetingPollDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
+}
+
+export class HostAnswerMeetingQuestionDto extends AnswerMeetingQuestionDto {
+  @ApiProperty({ description: 'Host secret from public create.' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret!: string;
 }

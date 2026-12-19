@@ -35,7 +35,8 @@ From `docker-compose.prod.yml`:
 |---------|------|
 | `postgres-meeting` | Meeting DB |
 | `postgres-collab` | Whiteboard / live-doc persistence |
-| `redis` | Live meeting session (roster, chat, editors, write-requests) |
+| `redis` | Cache / JWT / Socket.IO (`allkeys-lru`) |
+| `redis-rtc` | LiveKit room state + meeting session keys (`noeviction`) |
 | `nats` | RPC between gateway / meeting / collab |
 | `minio` | Recordings + attachments |
 | `livekit` | A/V SFU |
@@ -70,6 +71,7 @@ Copy into `.env.production`. Mark **required** vs optional.
 NODE_ENV=production
 NATS_URL=nats://nats:4222
 REDIS_URL=redis://redis:6379
+MEETING_REDIS_URL=redis://redis-rtc:6379
 POSTGRES_USER=rwptms
 POSTGRES_PASSWORD=<strong-secret>
 ```
@@ -107,18 +109,19 @@ LIVEKIT_USE_EXTERNAL_IP=true
 # Prefer auto-detect; only set if ICE fails behind multi-NIC / bad autodetection
 # LIVEKIT_NODE_IP=
 LIVEKIT_RTC_PORT_RANGE_START=50000
-LIVEKIT_RTC_PORT_RANGE_END=50200
+LIVEKIT_RTC_PORT_RANGE_END=60000
+LIVEKIT_REDIS_ADDRESS=redis-rtc:6379
 LIVEKIT_IMAGE=livekit/livekit-server:v1.10.1
 ```
 
-Optional TURN (hard NAT / UDP blocked):
+TURN (hard NAT / UDP blocked). Leave `LIVEKIT_TURN_ENABLED` unset to auto-enable when cert files exist **and** `LIVEKIT_TURN_DOMAIN` is set. Set `true`/`false` to override.
 
 ```env
-LIVEKIT_TURN_ENABLED=false
-# LIVEKIT_TURN_DOMAIN=turn.example.com
-# LIVEKIT_TURN_TLS_PORT=5349
-# LIVEKIT_TURN_UDP_PORT=3478
-# LIVEKIT_TURN_CERT_DIR=./secrets/turn
+# LIVEKIT_TURN_ENABLED=true
+LIVEKIT_TURN_DOMAIN=turn.example.com
+LIVEKIT_TURN_TLS_PORT=5349
+LIVEKIT_TURN_UDP_PORT=3478
+LIVEKIT_TURN_CERT_DIR=./secrets/turn
 ```
 
 ### 2.5 Cloud recording / egress (required if `collab.meetings.recording`)
@@ -189,7 +192,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml build
 
 # 3) Infra first
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d \
-  postgres-meeting postgres-collab redis nats minio livekit livekit-egress
+  postgres-meeting postgres-collab redis redis-rtc nats minio livekit livekit-egress
 
 # 4) Migrations (includes meeting-svc + collab-svc)
 docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml \
@@ -232,7 +235,8 @@ docker run --rm --network rwptms_prod_network minio/mc \
 | `api…` → `/v1/` | `127.0.0.1:3000` | Gateway |
 | Collab WS | `127.0.0.1:3025` | **Must** support WebSocket upgrade; path `/collab` |
 | LiveKit | `127.0.0.1:7880` | `wss://rtc…` |
-| LiveKit UDP/TCP | host ports `50000-50200/udp`, `7881/tcp` | Firewall open |
+| LiveKit UDP/TCP | host ports `50000-60000/udp`, `7881/tcp` | Firewall open |
+| TURN (when enabled) | `5349/tcp`, `3478/udp` | Firewall open |
 
 Example collab location (adjust hostnames):
 
@@ -262,6 +266,33 @@ LiveKit webhook URLs are wired inside Compose to:
 - `http://meeting-svc:3014/livekit/webhook`
 
 No public exposure needed for webhooks if LiveKit is on the same Docker network.
+
+### 4.1 Firewall, TURN, Redis, and host networking
+
+Open these on the host **and** the cloud security group:
+
+| Port | Why |
+|------|-----|
+| UDP `50000–60000` | WebRTC RTP (`LIVEKIT_RTC_PORT_RANGE_*`) |
+| TCP `7881` | ICE/TCP fallback |
+| TCP `5349` | TURN/TLS (when TURN is enabled) |
+| UDP `3478` | TURN/UDP (when TURN is enabled) |
+
+Also keep TCP `7880` reachable through Nginx (`wss://rtc…`) and UDP `7882` if you publish the optional mux port.
+
+**TURN defaults.** Production Compose leaves `LIVEKIT_TURN_ENABLED` configurable. If it is unset, LiveKit enables TURN only when `fullchain.pem` + `privkey.pem` exist in the mounted cert dir **and** `LIVEKIT_TURN_DOMAIN` is set. Otherwise TURN stays off so the container still starts. Force with `LIVEKIT_TURN_ENABLED=true|false`.
+
+**Redis.** The shared `redis` service keeps `allkeys-lru` because JWT caches, rate limits, and the Socket.IO adapter are cache workloads. LiveKit, egress, and `meeting-svc` use `redis-rtc` with `maxmemory-policy noeviction` so room and session keys are not dropped. Do not point those three at `redis`.
+
+**Host networking (opt-in only).** Default LiveKit stays on `rwptms_network` so `livekit`, `meeting-svc`, `comm-svc`, and `redis-rtc` resolve by container name (`ws://livekit:7880`, webhook URLs, Redis DNS). Do **not** set `network_mode: host` on the default service.
+
+Use host networking only as a deliberate override after you rewrite discovery to loopback/published ports:
+
+- LiveKit Redis → host-reachable `redis-rtc` (publish it or use host gateway IP)
+- Egress `ws_url` → `ws://127.0.0.1:7880`
+- Webhooks → published `meeting-svc` / `comm-svc` ports, not `http://meeting-svc:3014`
+
+Until that rewrite is in place, keep the bridge network. Wider UDP publishing (`50000–60000`) plus TURN is the supported production path.
 
 ---
 
@@ -354,7 +385,7 @@ collabSvc:
 livekit:
   enabled: true
   image: livekit/livekit-server:v1.10.1
-  redisAddress: redis:6379
+  redisAddress: redis-rtc:6379
   webhookUrls:
     - http://comm-svc:3012/livekit/webhook
     - http://meeting-svc:3014/livekit/webhook
@@ -450,7 +481,10 @@ curl -sf http://127.0.0.1:7880/ || true
 - [ ] Same `COLLAB_TOKEN_SECRET` on both services  
 - [ ] Feature keys seeded for plans  
 - [ ] Smoke tests §7 green  
-- [ ] Firewall: UDP RTP range + LiveKit TCP 7881  
+- [ ] Firewall: UDP `50000–60000`, TCP `7881`; TURN `5349/tcp` + `3478/udp` when TURN is on  
+- [ ] `redis-rtc` healthy (`noeviction`); meeting-svc `MEETING_REDIS_URL` / LiveKit Redis point at it  
+- [ ] TURN certs in `./secrets/turn` if using auto-enable; otherwise set `LIVEKIT_TURN_ENABLED` explicitly  
+- [ ] LiveKit stays on `rwptms_network` unless you deliberately opt into host networking (see below)  
 
 ---
 
@@ -465,7 +499,7 @@ Env file: .env.production (fill checklist in docs/deployment/meeting-collab-prod
 Commands:
   docker compose --env-file .env.production -f docker-compose.prod.yml build
   docker compose --env-file .env.production -f docker-compose.prod.yml up -d \
-    postgres-meeting postgres-collab redis nats minio livekit livekit-egress
+    postgres-meeting postgres-collab redis redis-rtc nats minio livekit livekit-egress
   docker compose --profile ops --env-file .env.production -f docker-compose.prod.yml \
     run --rm migrations
   docker compose --env-file .env.production -f docker-compose.prod.yml up -d \

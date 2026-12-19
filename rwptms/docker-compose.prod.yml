@@ -291,9 +291,27 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # Cache / JWT / Socket.IO adapter. LRU is intentional here; LiveKit room
+    # state and meeting session keys live on redis-rtc (noeviction).
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rwptms_network
+
+  # Dedicated RTC/session Redis. noeviction so LiveKit rooms and meeting
+  # session hashes are never dropped under memory pressure.
+  redis-rtc:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
+    volumes:
+      - redis_rtc_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -358,13 +376,16 @@ services:
     ports:
       # LiveKit webhook + health (Nginx / host scrape). Keep loopback-only.
       - '127.0.0.1:${MEETING_HTTP_PORT:-3014}:3014'
+    environment:
+      # Meeting session + host-transfer keys must not share the LRU cache Redis.
+      REDIS_URL: ${MEETING_REDIS_URL:-redis://redis-rtc:6379}
     depends_on:
       postgres-meeting:
         condition: service_healthy
       nats:
         condition: service_started
-      redis:
-        condition: service_started
+      redis-rtc:
+        condition: service_healthy
 
   collab-svc:
     <<: *backend-service
@@ -386,11 +407,14 @@ services:
     # Image ENTRYPOINT is `/livekit-server`; without this, Compose `command` is passed as args to that binary and the shell never runs.
     entrypoint: ["/bin/sh", "-c"]
     # Production WebRTC:
-    #   - Redis coordination
+    #   - redis-rtc coordination (noeviction)
     #   - tcp_port 7881 (ICE/TCP fallback when UDP is filtered)
-    #   - Wide UDP RTP range published on the host firewall
-    #   - Embedded TURN/TLS (port 5349 / 3478) for clients on hard-NATed or UDP-blocked networks (LIVEKIT_TURN_ENABLED=true)
+    #   - Wide UDP RTP range 50000-60000 published on the host firewall
+    #   - Embedded TURN/TLS (port 5349 / 3478). If LIVEKIT_TURN_ENABLED is unset,
+    #     TURN turns on only when cert files exist under /run/turn.
     #   - prometheus_port 6789 for /metrics scraping inside the docker network
+    #   - Stays on rwptms_network so livekit / meeting-svc / redis-rtc keep container DNS.
+    #     Host networking is opt-in; see docs/deployment/meeting-collab-production-checklist.md.
     # IMPORTANT: shell variables defined inside this script must escape `$` as `$$` so docker-compose
     # does not consume them at YAML-parse time. `$${VAR}` reaches the shell as `$VAR`. Real env
     # references that compose should substitute use the single-`$` form (`${LIVEKIT_*}`).
@@ -402,23 +426,35 @@ services:
         if [ -n "$${NODE_IP}" ]; then
           EXT_IP="false"
         fi
-        TURN_ENABLED="${LIVEKIT_TURN_ENABLED:-false}"
+        TURN_ENABLED="${LIVEKIT_TURN_ENABLED:-}"
         TURN_DOMAIN="${LIVEKIT_TURN_DOMAIN:-}"
         TURN_TLS_PORT="${LIVEKIT_TURN_TLS_PORT:-5349}"
         TURN_UDP_PORT="${LIVEKIT_TURN_UDP_PORT:-3478}"
         TURN_EXTERNAL_TLS="${LIVEKIT_TURN_EXTERNAL_TLS:-false}"
         TURN_CERT_FILE="${LIVEKIT_TURN_CERT_FILE:-/run/turn/fullchain.pem}"
         TURN_KEY_FILE="${LIVEKIT_TURN_KEY_FILE:-/run/turn/privkey.pem}"
+        TURN_CERT_DIR="${LIVEKIT_TURN_CERT_DIR:-}"
+        if [ -z "$${TURN_ENABLED}" ]; then
+          if [ -n "$${TURN_CERT_DIR}" ] || { [ -f "$${TURN_CERT_FILE}" ] && [ -f "$${TURN_KEY_FILE}" ]; }; then
+            if [ -f "$${TURN_CERT_FILE}" ] && [ -f "$${TURN_KEY_FILE}" ] && [ -n "$${TURN_DOMAIN}" ]; then
+              TURN_ENABLED="true"
+            else
+              TURN_ENABLED="false"
+            fi
+          else
+            TURN_ENABLED="false"
+          fi
+        fi
         {
           echo "port: 7880"
           echo "prometheus:"
           echo "  port: ${LIVEKIT_PROMETHEUS_PORT:-6789}"
           echo "redis:"
-          echo "  address: ${LIVEKIT_REDIS_ADDRESS:-redis:6379}"
+          echo "  address: ${LIVEKIT_REDIS_ADDRESS:-redis-rtc:6379}"
           echo "rtc:"
           echo "  tcp_port: ${LIVEKIT_RTC_TCP_PORT:-7881}"
           echo "  port_range_start: ${LIVEKIT_RTC_PORT_RANGE_START:-50000}"
-          echo "  port_range_end: ${LIVEKIT_RTC_PORT_RANGE_END:-50200}"
+          echo "  port_range_end: ${LIVEKIT_RTC_PORT_RANGE_END:-60000}"
           echo "  use_external_ip: $${EXT_IP}"
           echo "  allow_tcp_fallback: true"
           if [ -n "$${NODE_IP}" ]; then
@@ -452,7 +488,7 @@ services:
     depends_on:
       comm-svc:
         condition: service_started
-      redis:
+      redis-rtc:
         condition: service_healthy
     # TURN cert dir mounts unconditionally; when TURN is disabled the dir is unused.
     # Provide certs as ./secrets/turn/fullchain.pem and ./secrets/turn/privkey.pem (e.g. copies of /etc/letsencrypt/live/<turn-host>/* on the host).
@@ -462,13 +498,36 @@ services:
       - '127.0.0.1:7880:7880'
       - '7881:7881/tcp'
       - '7882:7882/udp'
-      - '50000-50200:50000-50200/udp'
+      - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}/udp'
       # Prometheus metrics — scrape only inside the docker network or via the loopback bind.
       - '127.0.0.1:6789:6789/tcp'
       # Embedded TURN (only effective when LIVEKIT_TURN_ENABLED=true; harmless when disabled).
       - '5349:5349/tcp'
       - '5349:5349/udp'
       - '3478:3478/udp'
+    networks:
+      - rwptms_network
+
+  livekit-transcriber:
+    # Optional STT worker. Supply MEET_STT_AGENT_IMAGE; this repo does not ship a model.
+    profiles: ["transcription"]
+    image: ${MEET_STT_AGENT_IMAGE}
+    restart: unless-stopped
+    env_file:
+      - ${RWPTMS_ENV_FILE:-.env.production}
+    environment:
+      LIVEKIT_URL: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      MEET_STT_PROVIDER: ${MEET_STT_PROVIDER:-livekit}
+      MEET_STT_AGENT_NAME: ${MEET_STT_AGENT_NAME:-taskio-transcriber}
+      MEET_TRANSCRIPTION_SERVICE_KEY: ${MEET_TRANSCRIPTION_SERVICE_KEY:-}
+      MEETING_TRANSCRIPT_INGEST_URL: ${MEETING_TRANSCRIPT_INGEST_URL:-http://gateway:3000/v1/internal/meetings}
+    depends_on:
+      livekit:
+        condition: service_started
+      gateway:
+        condition: service_started
     networks:
       - rwptms_network
 
@@ -485,14 +544,14 @@ services:
         ws_url: ${LIVEKIT_EGRESS_WS_URL:-ws://livekit:7880}
         insecure: true
         redis:
-          address: redis:6379
+          address: ${LIVEKIT_REDIS_ADDRESS:-redis-rtc:6379}
     # Required for headless Chrome / room-composite capture.
     cap_add:
       - SYS_ADMIN
     depends_on:
       livekit:
         condition: service_started
-      redis:
+      redis-rtc:
         condition: service_healthy
       minio:
         condition: service_started
@@ -837,6 +896,7 @@ volumes:
   postgres_support_data:
   postgres_compliance_data:
   redis_data:
+  redis_rtc_data:
   nats_data:
   minio_data:
   meili_data:

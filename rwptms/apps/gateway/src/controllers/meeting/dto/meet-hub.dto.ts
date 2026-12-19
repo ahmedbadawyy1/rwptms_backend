@@ -7,6 +7,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  IsIn,
   IsUUID,
   Max,
   MaxLength,
@@ -38,6 +39,15 @@ export class CreateInstantMeetingDto {
   @IsOptional()
   @IsBoolean()
   muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'When false, non-host joiners wait until a host or co-host is present.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  joinBeforeHost?: boolean;
 
   @ApiPropertyOptional({ example: 50 })
   @IsOptional()
@@ -91,6 +101,15 @@ export class CreatePublicInstantMeetingDto {
   @IsOptional()
   @IsBoolean()
   muteOnEntry?: boolean;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'When false, non-host joiners wait until a host or co-host is present.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  joinBeforeHost?: boolean;
 
   @ApiPropertyOptional({ example: 50 })
   @IsOptional()
@@ -146,6 +165,15 @@ export class CreatePublicScheduledMeetingDto {
   @IsBoolean()
   muteOnEntry?: boolean;
 
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'When false, non-host joiners wait until a host or co-host is present.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  joinBeforeHost?: boolean;
+
   @ApiPropertyOptional({ example: 50 })
   @IsOptional()
   @IsInt()
@@ -177,6 +205,18 @@ export class HostSecretDto {
   hostSecret!: string;
 }
 
+export class HostScreenSharePolicyDto extends HostSecretDto {
+  @ApiPropertyOptional({ enum: ['everyone', 'host_cohosts', 'host_only'] })
+  @IsOptional()
+  @IsIn(['everyone', 'host_cohosts', 'host_only'])
+  screenSharePolicy?: 'everyone' | 'host_cohosts' | 'host_only';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowScreenShareTakeover?: boolean;
+}
+
 export class HostMuteAllDto extends HostSecretDto {
   @ApiPropertyOptional({
     example: true,
@@ -187,6 +227,60 @@ export class HostMuteAllDto extends HostSecretDto {
   @IsOptional()
   @IsBoolean()
   allowParticipantsToUnmute?: boolean;
+}
+
+export class MeetPromoteCohostDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+}
+
+export class MeetKickParticipantDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'LiveKit identity when participantId is unknown.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  identity?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  ban?: boolean;
+}
+
+export class HostCohostDto extends HostSecretDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  participantId!: string;
+}
+
+export class HostKickParticipantDto extends HostSecretDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'LiveKit identity when participantId is unknown.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  identity?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  ban?: boolean;
 }
 
 export class HostMuteParticipantDto extends HostSecretDto {

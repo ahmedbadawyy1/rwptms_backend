@@ -83,7 +83,7 @@ export class Meeting {
   @Column({ name: 'occurrence_index', type: 'int', nullable: true })
   occurrenceIndex!: number | null;
 
-  @Column({ name: 'passcode_hash', type: 'varchar', length: 128, nullable: true })
+  @Column({ name: 'passcode_hash', type: 'varchar', length: 255, nullable: true })
   passcodeHash!: string | null;
 
   @Column({ name: 'passcode_enabled', type: 'boolean', default: false })

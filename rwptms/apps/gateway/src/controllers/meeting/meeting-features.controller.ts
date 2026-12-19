@@ -42,7 +42,16 @@ import {
   MuteAllDto,
   RecordingEventDto,
   SendMeetingChatDto,
+  SendMeetingReactionDto,
+  SetMeetingHandDto,
   StopRecordingDto,
+  BroadcastBreakoutDto,
+  CreateBreakoutsDto,
+  MoveBreakoutDto,
+  AnswerMeetingQuestionDto,
+  CreateMeetingPollDto,
+  SubmitMeetingQuestionDto,
+  VoteMeetingPollDto,
 } from './dto/meeting-features.dto';
 
 @ApiTags('Meetings — Collaboration')
@@ -79,6 +88,7 @@ export class MeetingFeaturesController {
         orgId: user.orgId,
         userId: user.userId,
         body: body.body,
+        replyTo: body.replyTo,
         messageType: 'text',
       }),
     );
@@ -289,6 +299,64 @@ export class MeetingFeaturesController {
         orgId: user.orgId,
         userId: user.userId,
         eventType: body.eventType,
+        emoji: body.emoji,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/hands')
+  @RequiresFeature(FeatureKey.COLLAB_MEETINGS, FeatureKey.COLLAB_MEETINGS_REACTIONS)
+  @ApiOperation({ summary: 'Raise or lower your hand' })
+  async setHand(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: SetMeetingHandDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.HANDS_SET, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        raised: body.raised,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/hands/lower-all')
+  @RequiresFeature(FeatureKey.COLLAB_MEETINGS, FeatureKey.COLLAB_MEETINGS_REACTIONS)
+  @ApiOperation({ summary: 'Lower every raised hand (host/co-host)' })
+  async lowerAllHands(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.HANDS_LOWER_ALL, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/reactions')
+  @RequiresFeature(FeatureKey.COLLAB_MEETINGS, FeatureKey.COLLAB_MEETINGS_REACTIONS)
+  @ApiOperation({ summary: 'Send an in-meeting reaction' })
+  async sendReaction(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: SendMeetingReactionDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.REACTION_SEND, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
         emoji: body.emoji,
       }),
     );
@@ -747,7 +815,7 @@ export class MeetingFeaturesController {
   }
 
   @Post(':id/moderation/kick')
-  @ApiOperation({ summary: 'Host remove participant from the meeting' })
+  @ApiOperation({ summary: 'Host or co-host remove participant from the meeting' })
   async moderationKick(
     @CurrentUser() user: IAuthUser,
     @Param('id', ParseUUIDPipe) meetingId: string,
@@ -760,6 +828,443 @@ export class MeetingFeaturesController {
         orgId: user.orgId,
         userId: user.userId,
         participantId: body.participantId,
+        ban: body.ban === true,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/bans')
+  @ApiOperation({ summary: 'List active meeting bans (host/co-host)' })
+  async listBans(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_BANS_LIST, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Delete(':id/bans/:banId')
+  @ApiOperation({ summary: 'Unban a participant (host/co-host)' })
+  async unban(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('banId', ParseUUIDPipe) banId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MODERATION_UNBAN, {
+        meetingId,
+        banId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  // ── Transcription / minutes ───────────────────────────────────────────────
+
+  @Post(':id/transcription/start')
+  @ApiOperation({ summary: 'Start live captions (host/co-host)' })
+  async startTranscription(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPTION_START, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/transcription/stop')
+  @ApiOperation({ summary: 'Stop live captions (host/co-host)' })
+  async stopTranscription(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPTION_STOP, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/transcript')
+  @ApiOperation({
+    summary: 'Get persisted meeting transcript',
+    description:
+      'Default policy: host/co-host plus workspace org members. Override with settings.transcriptAccess.',
+  })
+  async getTranscript(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.TRANSCRIPT_GET, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/minutes')
+  @ApiOperation({ summary: 'Get minutes of meeting' })
+  async getMinutes(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MINUTES_GET, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  // ── Breakout rooms ────────────────────────────────────────────────────────
+
+  @Post(':id/breakouts')
+  @ApiOperation({ summary: 'Create or replace draft breakout rooms (host/co-host)' })
+  async createBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: CreateBreakoutsDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_CREATE, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/breakouts')
+  @ApiOperation({ summary: 'Get breakout state and the caller assignment token' })
+  async getBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_GET, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/breakouts/open')
+  @ApiOperation({
+    summary: 'Open breakouts and mint per-participant sub-room tokens (host/co-host)',
+  })
+  async openBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_OPEN, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/breakouts/move')
+  @ApiOperation({ summary: 'Move a participant between breakout rooms (host/co-host)' })
+  async moveBreakout(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: MoveBreakoutDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_MOVE, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        participantId: body.participantId,
+        roomIndex: body.roomIndex,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/breakouts/broadcast')
+  @ApiOperation({ summary: 'Broadcast a message to every open breakout room' })
+  async broadcastBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: BroadcastBreakoutDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_BROADCAST, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        message: body.message,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/breakouts/close')
+  @ApiOperation({ summary: 'Close breakouts without ending the meeting' })
+  async closeBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_CLOSE, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/breakouts/return')
+  @ApiOperation({
+    summary: 'Rejoin the main room after breakouts close (fresh main-room token)',
+  })
+  async returnFromBreakouts(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.BREAKOUT_RETURN, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  // ── Polls ─────────────────────────────────────────────────────────────────
+
+  @Post(':id/polls')
+  @ApiOperation({ summary: 'Create a poll (host/co-host)' })
+  async createPoll(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: CreateMeetingPollDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_CREATE, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/polls')
+  @ApiOperation({ summary: 'List polls for late joiners' })
+  async listPolls(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_LIST, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/polls/:pollId/launch')
+  @ApiOperation({ summary: 'Launch a draft poll (host/co-host)' })
+  async launchPoll(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('pollId', ParseUUIDPipe) pollId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_LAUNCH, {
+        meetingId,
+        pollId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/polls/:pollId/close')
+  @ApiOperation({ summary: 'Close a live poll (host/co-host)' })
+  async closePoll(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('pollId', ParseUUIDPipe) pollId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_CLOSE, {
+        meetingId,
+        pollId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/polls/:pollId/vote')
+  @ApiOperation({ summary: 'Vote once on a live poll' })
+  async votePoll(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('pollId', ParseUUIDPipe) pollId: string,
+    @Body() body: VoteMeetingPollDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.POLL_VOTE, {
+        meetingId,
+        pollId,
+        orgId: user.orgId,
+        userId: user.userId,
+        optionIds: body.optionIds,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  // ── Q&A ───────────────────────────────────────────────────────────────────
+
+  @Post(':id/questions')
+  @ApiOperation({ summary: 'Submit a Q&A question' })
+  async submitQuestion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Body() body: SubmitMeetingQuestionDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_SUBMIT, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+        ...body,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Get(':id/questions')
+  @ApiOperation({ summary: 'List Q&A questions for late joiners' })
+  async listQuestions(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_LIST, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/questions/:questionId/upvote')
+  @ApiOperation({ summary: 'Upvote a question once' })
+  async upvoteQuestion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('questionId', ParseUUIDPipe) questionId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_UPVOTE, {
+        meetingId,
+        questionId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/questions/:questionId/answer')
+  @ApiOperation({ summary: 'Answer a question (host/co-host)' })
+  async answerQuestion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('questionId', ParseUUIDPipe) questionId: string,
+    @Body() body: AnswerMeetingQuestionDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_ANSWER, {
+        meetingId,
+        questionId,
+        orgId: user.orgId,
+        userId: user.userId,
+        answer: body.answer,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
+  @Post(':id/questions/:questionId/dismiss')
+  @ApiOperation({ summary: 'Dismiss a question (host/co-host)' })
+  async dismissQuestion(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('questionId', ParseUUIDPipe) questionId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.QUESTION_DISMISS, {
+        meetingId,
+        questionId,
+        orgId: user.orgId,
+        userId: user.userId,
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));

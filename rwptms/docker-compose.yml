@@ -240,7 +240,7 @@ services:
       - '7881:7881/tcp'
       - '7882:7882/udp'
       # WebRTC media (must match rtc.port_range_*). Override via LIVEKIT_RTC_PORT_RANGE_* if host ports are busy.
-      - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-50200}/udp'
+      - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}/udp'
     # Generate config so local egress + browser can both ICE.
     # LIVEKIT_NODE_IP must be your Mac LAN IP (e.g. 192.168.1.6), NOT 127.0.0.1 —
     # room-composite Chrome inside egress cannot complete ICE to loopback/WAN STUN alone.
@@ -258,7 +258,7 @@ services:
           tcp_port: 7881
           allow_tcp_fallback: true
           port_range_start: $${LIVEKIT_RTC_PORT_RANGE_START:-50000}
-          port_range_end: $${LIVEKIT_RTC_PORT_RANGE_END:-50200}
+          port_range_end: $${LIVEKIT_RTC_PORT_RANGE_END:-60000}
           use_external_ip: false
           node_ip: $$NODE_IP
           # Avoid advertising STUN/srflx candidates that break Docker Desktop egress ICE.
@@ -279,7 +279,7 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-devkey_secret_change_me}
       LIVEKIT_RTC_PORT_RANGE_START: ${LIVEKIT_RTC_PORT_RANGE_START:-50000}
-      LIVEKIT_RTC_PORT_RANGE_END: ${LIVEKIT_RTC_PORT_RANGE_END:-50200}
+      LIVEKIT_RTC_PORT_RANGE_END: ${LIVEKIT_RTC_PORT_RANGE_END:-60000}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     networks:

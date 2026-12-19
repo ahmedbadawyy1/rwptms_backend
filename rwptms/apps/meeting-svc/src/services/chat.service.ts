@@ -1,8 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { LessThan, Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
+import {
+  MEETING_CHAT_TOPIC,
+  MEETING_CONTROL_TYPES,
+  pickLivekitConfigFromEnv,
+  sendLivekitRoomData,
+  type LivekitConfig,
+} from '@rwptms/shared';
 import { Meeting, MeetingChatAudit, MeetingParticipant } from '../entities';
 import {
   MEETING_CHAT_AUDIT_RETENTION_HOURS,
@@ -11,13 +19,18 @@ import {
 } from '../constants/meeting.enums';
 import {
   MeetingSessionService,
+  primaryLivekitIdentity,
   type SessionChatMessage,
 } from './meeting-session.service';
 import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-token';
 
 @Injectable()
 export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+  private readonly livekit: LivekitConfig;
+
   constructor(
+    private readonly config: ConfigService,
     @InjectRepository(Meeting)
     private readonly meetingRepo: Repository<Meeting>,
     @InjectRepository(MeetingParticipant)
@@ -25,7 +38,15 @@ export class ChatService {
     @InjectRepository(MeetingChatAudit)
     private readonly auditRepo: Repository<MeetingChatAudit>,
     private readonly sessionService: MeetingSessionService,
-  ) {}
+  ) {
+    this.livekit = pickLivekitConfigFromEnv({
+      LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
+      LIVEKIT_API_SECRET: this.config.get<string>('LIVEKIT_API_SECRET'),
+      LIVEKIT_WS_URL: this.config.get<string>('LIVEKIT_WS_URL'),
+      LIVEKIT_HTTP_URL: this.config.get<string>('LIVEKIT_HTTP_URL'),
+      NODE_ENV: process.env.NODE_ENV,
+    });
+  }
 
   private async assertLiveMeeting(meetingId: string): Promise<Meeting> {
     const meeting = await this.meetingRepo.findOne({ where: { id: meetingId } });
@@ -47,6 +68,7 @@ export class ChatService {
     body: string;
     messageType?: ChatMessageType;
     attachmentId?: string | null;
+    replyTo?: string | null;
     joinToken?: string;
   }): Promise<SessionChatMessage> {
     let meeting: Meeting;
@@ -110,6 +132,7 @@ export class ChatService {
       }
     }
 
+    const replyTo = input.replyTo?.trim() || null;
     const message: SessionChatMessage = {
       id: randomUUID(),
       meetingId: meeting.id,
@@ -119,6 +142,7 @@ export class ChatService {
       body: body || '[attachment]',
       messageType: input.messageType ?? 'text',
       attachmentId: input.attachmentId ?? null,
+      replyTo,
       sentAt: new Date().toISOString(),
     };
 
@@ -144,7 +168,66 @@ export class ChatService {
       }),
     );
 
+    await this.broadcastChatMessage(meeting, message);
     return message;
+  }
+
+  private async broadcastChatMessage(
+    meeting: Meeting,
+    message: SessionChatMessage,
+  ): Promise<void> {
+    try {
+      const roster = await this.sessionService.listParticipants(meeting.id);
+      const live = roster.find(
+        (row) =>
+          (message.senderParticipantId &&
+            row.participantId === message.senderParticipantId) ||
+          (message.senderUserId && row.userId === message.senderUserId),
+      );
+      const participant = message.senderParticipantId
+        ? await this.participantRepo.findOne({
+            where: { id: message.senderParticipantId, meetingId: meeting.id },
+          })
+        : message.senderUserId
+          ? await this.participantRepo.findOne({
+              where: { meetingId: meeting.id, userId: message.senderUserId },
+            })
+          : null;
+      const senderIdentity =
+        live?.identity ||
+        (message.senderUserId
+          ? primaryLivekitIdentity(message.senderUserId)
+          : message.senderParticipantId
+            ? `guest-${message.senderParticipantId}`
+            : 'system');
+      const senderName =
+        live?.displayName ||
+        participant?.displayName ||
+        message.guestDisplayName ||
+        message.senderUserId ||
+        (message.messageType === 'system' ? 'System' : 'Participant');
+      await sendLivekitRoomData(
+        this.livekit,
+        meeting.livekitRoom,
+        {
+          type: MEETING_CONTROL_TYPES.CHAT_MESSAGE,
+          meetingId: meeting.id,
+          id: message.id,
+          senderIdentity,
+          senderName,
+          senderParticipantId: message.senderParticipantId ?? null,
+          body: message.body,
+          createdAt: message.sentAt,
+          replyTo: message.replyTo ?? null,
+          message,
+        },
+        MEETING_CHAT_TOPIC,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Chat broadcast failed for ${meeting.id}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async history(input: {

@@ -370,7 +370,7 @@ annotations:
 - [ ] `schema:sync:all` Job run once on first deploy only
 - [ ] Migration `Job` runs before app `Deployment` rollout (use `initContainer` or ArgoCD sync hook)
 - [ ] ws-gateway `Deployment` has `replicas: 2` with cookie-affinity ingress
-- [ ] LiveKit UDP port range (50000–50200) exposed via `hostNetwork: true` or `LoadBalancer` with UDP
+- [ ] LiveKit UDP port range (50000–60000) exposed via `hostNetwork: true` or `LoadBalancer` with UDP
 - [ ] NATS JetStream data persisted (not ephemeral `emptyDir`)
 - [ ] `GATEWAY_URL` updated from `http://gateway:3000` to the in-cluster service DNS name
 - [ ] Liveness probe on `/health` for all backend `Deployment`s
