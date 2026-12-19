@@ -15,6 +15,8 @@ describe('meeting-control.contract', () => {
     expect(MEETING_CONTROL_TOPICS).toContain('meeting.control');
     expect(MEETING_CONTROL_TOPICS).toContain('meeting.polls');
     expect(MEETING_CONTROL_TOPICS).toContain('meeting.qa');
+    expect(MEETING_CONTROL_TOPICS).toContain('meeting.reactions');
+    expect(MEETING_CONTROL_TOPICS).toContain('meeting.breakout');
     expect(MEETING_CONTROL_PACKET_VERSION).toBe(1);
     expect(MEETING_CONTROL_ORIGIN_SERVER).toBe('server');
     expect(MEETING_CONTROL_LEGACY_TYPES.HOST_CHANGED).toBe('host_changed');
@@ -30,7 +32,17 @@ describe('meeting-control.contract', () => {
     expect(MEETING_CONTROL_TYPES.ENDED).toBe('meeting.ended');
     expect(MEETING_CONTROL_TYPES.CAPTION).toBe('meeting.caption');
     expect(MEETING_CONTROL_TYPES.TRANSCRIPTION_STATE).toBe(
+      'meeting.transcription.state',
+    );
+    expect(MEETING_CONTROL_TYPES.TRANSCRIPTION_STATE_LEGACY).toBe(
       'meeting.transcription_state',
+    );
+    expect(MEETING_CONTROL_TYPES.LOCK_CHANGED).toBe('meeting.lock_changed');
+    expect(MEETING_CONTROL_TYPES.HANDS_LOWERED_ALL).toBe(
+      'meeting.hands_lowered_all',
+    );
+    expect(MEETING_CONTROL_TYPES.BREAKOUT_ASSIGNED).toBe(
+      'meeting.breakout.assigned',
     );
     expect(MEETING_CONTROL_TYPES.BREAKOUT_BROADCAST).toBe(
       'meeting.breakout.broadcast',

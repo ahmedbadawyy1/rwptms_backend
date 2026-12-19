@@ -178,7 +178,13 @@ export function additionalLivekitIdentity(
 /** Resolve userId from LiveKit identity (supports legacy bare userId). */
 export function userIdFromLivekitIdentity(identity: string): string | null {
   const parsed = parseLivekitIdentity(identity);
-  if (parsed.kind === 'guest' || parsed.kind === 'meet_host') return null;
+  if (
+    parsed.kind === 'guest' ||
+    parsed.kind === 'meet_host' ||
+    parsed.kind === 'meet_user'
+  ) {
+    return null;
+  }
   return parsed.userId || null;
 }
 
@@ -839,6 +845,60 @@ export class MeetingSessionService {
         this.memoryGet(meetingId) ?? this.emptySession(meetingId, organizationId);
       session.hasWhiteboard = true;
       session.whiteboardId = whiteboardId;
+      this.memorySet(meetingId, session);
+    }
+  }
+
+  async patchWhiteboardPermissions(
+    meetingId: string,
+    organizationId: string,
+    patch: {
+      whiteboardEditorId: string | null;
+      whiteboardWriteRequests: WhiteboardWriteRequest[];
+    },
+  ): Promise<void> {
+    await this.getOrCreate(meetingId, organizationId);
+    try {
+      await this.evalSession(meetingId, PATCH_META_LUA, [
+        this.defaultTtlSec(),
+        'whiteboardEditorId',
+        patch.whiteboardEditorId ?? '',
+        'whiteboardWriteRequests',
+        JSON.stringify(patch.whiteboardWriteRequests),
+      ]);
+    } catch (err) {
+      this.onRedisFailure(err, 'Redis whiteboard permission patch failed');
+      const session =
+        this.memoryGet(meetingId) ?? this.emptySession(meetingId, organizationId);
+      session.whiteboardEditorId = patch.whiteboardEditorId;
+      session.whiteboardWriteRequests = patch.whiteboardWriteRequests;
+      this.memorySet(meetingId, session);
+    }
+  }
+
+  async patchLiveDocPermissions(
+    meetingId: string,
+    organizationId: string,
+    patch: {
+      liveDocEditors: string[];
+      liveDocWriteRequests: LiveDocWriteRequest[];
+    },
+  ): Promise<void> {
+    await this.getOrCreate(meetingId, organizationId);
+    try {
+      await this.evalSession(meetingId, PATCH_META_LUA, [
+        this.defaultTtlSec(),
+        'liveDocEditors',
+        JSON.stringify(patch.liveDocEditors),
+        'liveDocWriteRequests',
+        JSON.stringify(patch.liveDocWriteRequests),
+      ]);
+    } catch (err) {
+      this.onRedisFailure(err, 'Redis live-doc permission patch failed');
+      const session =
+        this.memoryGet(meetingId) ?? this.emptySession(meetingId, organizationId);
+      session.liveDocEditors = patch.liveDocEditors;
+      session.liveDocWriteRequests = patch.liveDocWriteRequests;
       this.memorySet(meetingId, session);
     }
   }

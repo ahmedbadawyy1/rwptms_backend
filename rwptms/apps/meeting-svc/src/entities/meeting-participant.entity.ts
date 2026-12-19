@@ -92,6 +92,15 @@ export class MeetingParticipant {
   @Column({ name: 'left_at', type: 'timestamptz', nullable: true })
   leftAt!: Date | null;
 
+  /** SHA-256 of the signed anonymous-guest device token. */
+  @Column({
+    name: 'guest_device_hash',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  guestDeviceHash!: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 }

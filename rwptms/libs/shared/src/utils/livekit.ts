@@ -581,12 +581,35 @@ export async function updateLivekitParticipantMetadata(
 
 type ControlSeqRedis = {
   incr: (key: string) => Promise<number>;
+  expire?: (key: string, seconds: number) => Promise<unknown>;
+  eval?: (
+    script: string,
+    numKeys: number,
+    ...args: Array<string | number>
+  ) => Promise<unknown>;
+  del?: (key: string) => Promise<unknown>;
   connect?: () => Promise<unknown>;
   disconnect?: () => void;
   status?: string;
 };
 
+const CONTROL_SEQ_TTL_SEC = (4 * 60 + 10) * 60;
+const CONTROL_SEQ_LUA = `
+local last = tonumber(ARGV[1]) or 0
+local ttl = tonumber(ARGV[2])
+local n = redis.call('INCR', KEYS[1])
+if n <= last then
+  n = last + 1
+  redis.call('SET', KEYS[1], n)
+end
+if ttl and ttl > 0 then
+  redis.call('EXPIRE', KEYS[1], ttl)
+end
+return n
+`;
+
 let controlSeqRedis: ControlSeqRedis | undefined;
+const lastControlSeqByMeeting = new Map<string, number>();
 
 function resolveMeetingControlId(
   roomName: string,
@@ -626,12 +649,35 @@ async function getControlSeqRedis(): Promise<ControlSeqRedis | null> {
   }
 }
 
+function rememberControlSeq(meetingId: string, seq: number): number {
+  const previous = lastControlSeqByMeeting.get(meetingId) ?? 0;
+  const next = seq > previous ? seq : previous + 1;
+  lastControlSeqByMeeting.set(meetingId, next);
+  return next;
+}
+
 async function nextMeetingControlSeq(meetingId: string): Promise<number> {
+  const last = lastControlSeqByMeeting.get(meetingId) ?? 0;
+  const key = meetingControlSeqRedisKey(meetingId);
   try {
     const redis = await getControlSeqRedis();
-    if (!redis) return Date.now();
-    const seq = await redis.incr(meetingControlSeqRedisKey(meetingId));
-    if (typeof seq === 'number' && Number.isFinite(seq)) return seq;
+    if (redis?.eval) {
+      const raw = await redis.eval(
+        CONTROL_SEQ_LUA,
+        1,
+        key,
+        last,
+        CONTROL_SEQ_TTL_SEC,
+      );
+      const seq = typeof raw === 'number' ? raw : Number(raw);
+      if (Number.isFinite(seq)) return rememberControlSeq(meetingId, seq);
+    } else if (redis) {
+      const incremented = await redis.incr(key);
+      await redis.expire?.(key, CONTROL_SEQ_TTL_SEC);
+      if (typeof incremented === 'number' && Number.isFinite(incremented)) {
+        return rememberControlSeq(meetingId, incremented);
+      }
+    }
   } catch {
     try {
       controlSeqRedis?.disconnect?.();
@@ -640,21 +686,33 @@ async function nextMeetingControlSeq(meetingId: string): Promise<number> {
     }
     controlSeqRedis = undefined;
   }
-  return Date.now();
+  return rememberControlSeq(meetingId, last + 1);
+}
+
+export async function clearMeetingControlSeq(meetingId: string): Promise<void> {
+  lastControlSeqByMeeting.delete(meetingId);
+  try {
+    const redis = await getControlSeqRedis();
+    await redis?.del?.(meetingControlSeqRedisKey(meetingId));
+  } catch {
+    /* ignore */
+  }
 }
 
 function stampServerControlPacket(
   payload: Record<string, unknown>,
   meetingId: string,
   seq: number,
-  ts: number,
+  tsIso: string,
+  tsMs: number,
 ): Record<string, unknown> {
   const stamped: Record<string, unknown> = { ...payload };
   if (stamped.v === undefined) stamped.v = MEETING_CONTROL_PACKET_VERSION;
   if (stamped.origin === undefined) stamped.origin = MEETING_CONTROL_ORIGIN_SERVER;
   if (stamped.meetingId === undefined) stamped.meetingId = meetingId;
   if (stamped.seq === undefined) stamped.seq = seq;
-  if (stamped.ts === undefined) stamped.ts = ts;
+  if (stamped.ts === undefined) stamped.ts = tsIso;
+  if (stamped.tsMs === undefined) stamped.tsMs = tsMs;
   return stamped;
 }
 
@@ -666,12 +724,13 @@ export async function sendLivekitRoomData(
   destinationIdentities?: string[],
 ): Promise<void> {
   const meetingId = resolveMeetingControlId(roomName, payload);
-  const ts = Date.now();
+  const tsMs = Date.now();
+  const tsIso = new Date(tsMs).toISOString();
   const seq =
     typeof payload.seq === 'number' && Number.isFinite(payload.seq)
       ? payload.seq
       : await nextMeetingControlSeq(meetingId);
-  const stamped = stampServerControlPacket(payload, meetingId, seq, ts);
+  const stamped = stampServerControlPacket(payload, meetingId, seq, tsIso, tsMs);
   const client = createRoomClient(config);
   const data = new TextEncoder().encode(JSON.stringify(stamped));
   // eslint-disable-next-line @typescript-eslint/no-require-imports

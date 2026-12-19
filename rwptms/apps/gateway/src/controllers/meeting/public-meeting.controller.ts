@@ -12,9 +12,11 @@ import {
   Post,
   Query,
   Req,
+  Res,
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
@@ -29,8 +31,10 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
+  guestDeviceCookieHeader,
   meetingClientIp,
   meetingJoinThrottle,
+  readGuestDeviceToken,
 } from './meeting-join-throttle';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
@@ -87,6 +91,13 @@ export class PublicMeetingController {
 
   private reqId(req: { requestId?: string }) {
     return req?.requestId;
+  }
+
+  private setGuestDeviceCookie(res: Response, data: unknown): void {
+    if (!data || typeof data !== 'object') return;
+    const token = (data as { guestDeviceToken?: unknown }).guestDeviceToken;
+    if (typeof token !== 'string' || !token) return;
+    res.setHeader('Set-Cookie', guestDeviceCookieHeader(token));
   }
 
   private async assertOrgFeature(joinToken: string, featureKey: string) {
@@ -557,15 +568,19 @@ export class PublicMeetingController {
       requestId?: string;
       ip?: string;
       headers?: Record<string, string | string[] | undefined>;
+      body?: { guestDeviceToken?: string };
     },
+    @Res({ passthrough: true }) res: Response,
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.GUEST_JOIN_BY_CODE, {
         code,
         ...body,
+        guestDeviceToken: body.guestDeviceToken ?? readGuestDeviceToken(req),
         callerKey: `ip:${meetingClientIp(req)}`,
       }),
     );
+    this.setGuestDeviceCookie(res, data);
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
@@ -644,15 +659,19 @@ export class PublicMeetingController {
       requestId?: string;
       ip?: string;
       headers?: Record<string, string | string[] | undefined>;
+      body?: { guestDeviceToken?: string };
     },
+    @Res({ passthrough: true }) res: Response,
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.GUEST_JOIN, {
         joinToken,
         ...body,
+        guestDeviceToken: body.guestDeviceToken ?? readGuestDeviceToken(req),
         callerKey: `ip:${meetingClientIp(req)}`,
       }),
     );
+    this.setGuestDeviceCookie(res, data);
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
@@ -699,7 +718,7 @@ export class PublicMeetingController {
   @ApiOperation({
     summary: 'Refresh LiveKit token for a guest or public host',
     description:
-      'Guest proof is `participantId` plus `sessionSecret` (or an admitted `ticketId`). Hosts may send `hostSecret`.',
+      'Guest proof is `participantId` plus `sessionSecret`, or an admitted `ticketId` plus `ticketSecret`. Hosts may send `hostSecret`.',
   })
   @ApiParam({ name: 'joinToken', example: 'xK9mP2nQ7rT4vW8yZ1aB3cD5eF6gH7i' })
   @ApiOkResponse({ type: MeetingLivekitJoinResponseDto })
@@ -715,7 +734,12 @@ export class PublicMeetingController {
         participantId: body.participantId,
         sessionSecret: body.sessionSecret,
         ticketId: body.ticketId,
+        ticketSecret: body.ticketSecret,
         hostSecret: body.hostSecret,
+        guestDeviceToken: body.guestDeviceToken ?? readGuestDeviceToken({
+          headers: (req as { headers?: Record<string, string | string[] | undefined> }).headers,
+          body,
+        }),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -1113,6 +1137,23 @@ export class PublicMeetingController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('host/:meetingId/minutes/regenerate')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Regenerate minutes of meeting (hostSecret)' })
+  async hostRegenerateMinutes(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Body() body: HostSecretDto,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MINUTES_REGENERATE, {
+        meetingId,
+        hostSecret: body.hostSecret,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Get(':joinToken/transcript')
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ApiOperation({
@@ -1208,9 +1249,24 @@ export class PublicMeetingController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch('host/:meetingId/breakouts/:bid/assign')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Assign a participant to a breakout (hostSecret)' })
+  async hostAssignBreakout(
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+    @Param('bid') _bid: string,
+    @Body() body: HostMoveBreakoutDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.hostMoveBreakout(meetingId, body, req);
+  }
+
   @Post('host/:meetingId/breakouts/move')
   @Throttle({ default: { limit: 30, ttl: 60000 } })
-  @ApiOperation({ summary: 'Move a participant between breakouts (hostSecret)' })
+  @ApiOperation({
+    summary: 'Move a participant between breakouts (deprecated alias)',
+    deprecated: true,
+  })
   async hostMoveBreakout(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
     @Body() body: HostMoveBreakoutDto,

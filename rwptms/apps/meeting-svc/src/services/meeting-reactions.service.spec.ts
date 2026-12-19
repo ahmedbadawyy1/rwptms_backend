@@ -74,6 +74,12 @@ describe('MeetingReactionsService', () => {
       return next;
     }),
     expire: jest.fn().mockResolvedValue(undefined),
+    eval: jest.fn(async (_script: string, keys: string[]) => {
+      const key = keys[0];
+      const next = Number(redisStore.get(key) ?? '0') + 1;
+      redisStore.set(key, String(next));
+      return next;
+    }),
   };
 
   let service: MeetingReactionsService;
@@ -127,7 +133,7 @@ describe('MeetingReactionsService', () => {
         participantId: participant.id,
         raised: true,
       }),
-      MEETING_CONTROL_TOPIC,
+      'meeting.reactions',
     );
     expect(mergeMetadata).toHaveBeenCalledWith(
       expect.anything(),

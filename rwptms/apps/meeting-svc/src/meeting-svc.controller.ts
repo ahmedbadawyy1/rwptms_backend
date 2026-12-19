@@ -677,7 +677,9 @@ export class MeetingSvcController {
       participantId?: string;
       sessionSecret?: string;
       ticketId?: string;
+      ticketSecret?: string;
       hostSecret?: string;
+      guestDeviceToken?: string;
     },
   ) {
     return this.meetingService.refreshLivekitToken({
@@ -685,7 +687,9 @@ export class MeetingSvcController {
       participantId: p.participantId,
       sessionSecret: p.sessionSecret,
       ticketId: p.ticketId,
+      ticketSecret: p.ticketSecret,
       hostSecret: p.hostSecret,
+      guestDeviceToken: p.guestDeviceToken,
     });
   }
 
@@ -802,6 +806,7 @@ export class MeetingSvcController {
       email?: string;
       passcode?: string;
       callerKey?: string;
+      guestDeviceToken?: string;
     },
   ) {
     return this.meetingService.guestJoin(p.joinToken, {
@@ -809,6 +814,7 @@ export class MeetingSvcController {
       email: p.email,
       passcode: p.passcode,
       callerKey: p.callerKey,
+      guestDeviceToken: p.guestDeviceToken,
     });
   }
 
@@ -826,6 +832,7 @@ export class MeetingSvcController {
       email?: string;
       passcode?: string;
       callerKey?: string;
+      guestDeviceToken?: string;
     },
   ) {
     return this.meetingService.guestJoinByCode(p.code, {
@@ -833,6 +840,7 @@ export class MeetingSvcController {
       email: p.email,
       passcode: p.passcode,
       callerKey: p.callerKey,
+      guestDeviceToken: p.guestDeviceToken,
     });
   }
 
@@ -983,6 +991,21 @@ export class MeetingSvcController {
     },
   ) {
     return this.transcriptionService.getMinutes(p);
+  }
+
+  @MessagePattern(NATS_PATTERNS.MEETING.MINUTES_REGENERATE)
+  minutesRegenerate(
+    @Payload()
+    p: {
+      meetingId?: string;
+      joinToken?: string;
+      orgId?: string;
+      userId?: string;
+      taskioIdentityId?: string;
+      hostSecret?: string;
+    },
+  ) {
+    return this.transcriptionService.regenerateMinutes(p);
   }
 
   @MessagePattern(NATS_PATTERNS.MEETING.RECORDING_START)

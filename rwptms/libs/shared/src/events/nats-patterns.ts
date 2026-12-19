@@ -814,6 +814,7 @@ export const NATS_PATTERNS = {
     TRANSCRIPT_GET: 'meeting.transcript_get',
     TRANSCRIPT_INGEST: 'meeting.transcript_ingest',
     MINUTES_GET: 'meeting.minutes_get',
+    MINUTES_REGENERATE: 'meeting.minutes_regenerate',
     TELEMETRY: 'meeting.telemetry',
     BREAKOUT_CREATE: 'meeting.breakout_create',
     BREAKOUT_GET: 'meeting.breakout_get',

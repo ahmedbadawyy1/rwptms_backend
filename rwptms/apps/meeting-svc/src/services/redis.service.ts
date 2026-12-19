@@ -119,6 +119,14 @@ export class RedisService implements OnModuleDestroy {
     return this.getClient().lpop(key);
   }
 
+  async lmove(source: string, destination: string): Promise<string | null> {
+    return this.getClient().lmove(source, destination, 'LEFT', 'RIGHT');
+  }
+
+  async lrem(key: string, count: number, value: string): Promise<number> {
+    return this.getClient().lrem(key, count, value);
+  }
+
   async delMany(keys: string[]): Promise<void> {
     if (!keys.length) return;
     await this.getClient().del(...keys);

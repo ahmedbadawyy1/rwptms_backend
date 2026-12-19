@@ -202,6 +202,7 @@ describe('MeetingModerationService kick', () => {
         meetingId,
         participantId: targetParticipantId,
         ban: false,
+        banned: false,
       }),
       MEETING_CONTROL_TOPIC,
       expect.arrayContaining([primary, secondary]),

@@ -10,6 +10,7 @@ import { Throttle, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { PublicMeetingController } from './public-meeting.controller';
 import {
+  meetingClientIp,
   meetingJoinThrottle,
   meetingJoinThrottleLimit,
 } from './meeting-join-throttle';
@@ -51,6 +52,15 @@ describe('meeting join throttle', () => {
       await request(server).post('/v1/public/meetings/token/join').expect(201);
     }
     await request(server).post('/v1/public/meetings/token/join').expect(429);
+  });
+
+  it('ignores a raw client-supplied X-Forwarded-For header', () => {
+    expect(
+      meetingClientIp({
+        ip: '198.51.100.10',
+        headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.10' },
+      }),
+    ).toBe('198.51.100.10');
   });
 
   it('applies the join throttle to public and authenticated join routes', () => {

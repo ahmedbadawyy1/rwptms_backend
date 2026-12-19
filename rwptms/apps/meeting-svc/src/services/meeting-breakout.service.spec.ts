@@ -6,6 +6,7 @@ jest.mock('@rwptms/shared', () => {
     ensureLivekitRoom: jest.fn().mockResolvedValue(undefined),
     deleteLivekitRoom: jest.fn().mockResolvedValue(undefined),
     sendLivekitRoomData: jest.fn().mockResolvedValue(undefined),
+    listLivekitParticipants: jest.fn().mockResolvedValue([]),
   };
 });
 
@@ -86,6 +87,34 @@ function repo<T extends { id?: string }>() {
           rows.splice(i, 1);
         }
       }
+    }),
+    createQueryBuilder: jest.fn(() => {
+      let patch: Record<string, unknown> = {};
+      let id: string | undefined;
+      let statuses: string[] = [];
+      const builder = {
+        update: () => builder,
+        set: (value: Record<string, unknown>) => {
+          patch = value;
+          return builder;
+        },
+        where: (_sql: string, params: { id: string; statuses: string[] }) => {
+          id = params.id;
+          statuses = params.statuses;
+          return builder;
+        },
+        execute: async () => {
+          const row = rows.find((item) => item.id === id) as
+            | (T & { status?: string })
+            | undefined;
+          if (!row || !statuses.includes(String(row.status))) {
+            return { affected: 0 };
+          }
+          Object.assign(row, patch);
+          return { affected: 1 };
+        },
+      };
+      return builder;
     }),
   };
 }
@@ -215,30 +244,10 @@ describe('MeetingBreakoutService', () => {
     });
   }
 
-  it('opening breakouts returns each assigned participant a token for their sub-room only', async () => {
+  it('opening breakouts does not hand every participant token to the moderator', async () => {
     const result = await createAndOpen();
-    const tokens = result.tokens as Array<{
-      participantId: string;
-      livekitRoom: string;
-      livekitToken: string;
-    }>;
-    expect(tokens).toHaveLength(2);
-    expect(tokens.map((t) => t.participantId).sort()).toEqual(
-      [alice.id, bob.id].sort(),
-    );
-    for (const token of tokens) {
-      expect(token.livekitRoom).toMatch(/-bo-[12]$/);
-      expect(token.livekitRoom).not.toBe(meeting.livekitRoom);
-      expect(token.livekitToken).toBe('lk-bo-token');
-    }
-    const mintedRooms = mintToken.mock.calls.map((call) => call[1].roomName);
-    expect(mintedRooms.every((room) => room.includes('-bo-'))).toBe(true);
-    expect(mintedRooms).toEqual(
-      expect.arrayContaining([
-        `${meeting.livekitRoom}-bo-1`,
-        `${meeting.livekitRoom}-bo-2`,
-      ]),
-    );
+    expect(result.tokens).toBeUndefined();
+    expect(mintToken).not.toHaveBeenCalled();
   });
 
   it('closing breakouts returns everyone to the main room without ending the meeting', async () => {
@@ -268,6 +277,7 @@ describe('MeetingBreakoutService', () => {
       expect.anything(),
       meeting.livekitRoom,
       expect.objectContaining({ type: 'meeting.breakout.closed' }),
+      'meeting.breakout',
     );
 
     mintToken.mockClear();
@@ -281,6 +291,14 @@ describe('MeetingBreakoutService', () => {
       expect.anything(),
       expect.objectContaining({ roomName: meeting.livekitRoom }),
     );
+    expect(assignmentRepo.rows).toHaveLength(0);
+  });
+
+  it('reports a host as absent from every room after a breakout disconnect', async () => {
+    await createAndOpen();
+    await expect(
+      service.isIdentityStillPresent(meeting, `u:${host.userId}`),
+    ).resolves.toBe(false);
   });
 
   it('suppresses main-room leave only for assigned participants while breakouts are open', async () => {
@@ -314,6 +332,7 @@ describe('MeetingBreakoutService', () => {
         type: 'meeting.breakout.broadcast',
         message: 'Wrap up in two minutes',
       }),
+      'meeting.breakout',
     );
     expect(sendData).toHaveBeenCalledWith(
       expect.anything(),
@@ -322,6 +341,7 @@ describe('MeetingBreakoutService', () => {
         type: 'meeting.breakout.broadcast',
         message: 'Wrap up in two minutes',
       }),
+      'meeting.breakout',
     );
   });
 
@@ -343,5 +363,64 @@ describe('MeetingBreakoutService', () => {
       `${meeting.livekitRoom}-bo-1`,
     );
     expect(state.tokens).toBeUndefined();
+  });
+
+  it('move does not return another participant LiveKit token', async () => {
+    await createAndOpen();
+    mintToken.mockClear();
+    const moved = await service.move({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'host-user',
+      participantId: alice.id,
+      roomIndex: 2,
+    });
+    expect(moved.livekitToken).toBeUndefined();
+    expect(moved.token).toBeUndefined();
+    expect(moved).toEqual(
+      expect.objectContaining({
+        participantId: alice.id,
+        roomIndex: 2,
+      }),
+    );
+    expect(sendData).toHaveBeenCalledWith(
+      expect.anything(),
+      meeting.livekitRoom,
+      expect.objectContaining({
+        type: 'meeting.breakout.assigned',
+        legacyType: 'meeting.breakout.moved',
+      }),
+      'meeting.breakout',
+    );
+  });
+
+  it('lets a participant return to the main room while breakouts are open', async () => {
+    await createAndOpen();
+    const returned = await service.returnToMain({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'alice',
+    });
+    expect(returned.livekitRoom).toBe(meeting.livekitRoom);
+  });
+
+  it('skips close broadcasts when another instance already closed the session', async () => {
+    await createAndOpen();
+    sessionRepo.createQueryBuilder.mockImplementationOnce(() => {
+      const builder = {
+        update: () => builder,
+        set: () => builder,
+        where: () => builder,
+        execute: async () => ({ affected: 0 }),
+      };
+      return builder;
+    });
+    sendData.mockClear();
+    await service.close({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'host-user',
+    });
+    expect(sendData).not.toHaveBeenCalled();
   });
 });

@@ -6,10 +6,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { In, Repository } from 'typeorm';
 import {
+  MEETING_BREAKOUT_TOPIC,
   MEETING_CONTROL_TYPES,
   deleteLivekitRoom,
   ensureLivekitRoom,
   generateLivekitToken,
+  listLivekitParticipants,
   livekitTokenExpiresAtIso,
   pickLivekitConfigFromEnv,
   resolveLivekitTokenTtlSeconds,
@@ -210,7 +212,7 @@ export class MeetingBreakoutService {
         meeting,
         session,
         await this.callerParticipant(meeting, input),
-        { includeAllTokens: true },
+        { includeAllTokens: false },
       );
     }
 
@@ -261,7 +263,7 @@ export class MeetingBreakoutService {
       meeting,
       session,
       await this.callerParticipant(meeting, input),
-      { includeAllTokens: true },
+      { includeAllTokens: false },
     );
   }
 
@@ -304,7 +306,8 @@ export class MeetingBreakoutService {
         ? meeting.livekitRoom
         : breakoutLivekitRoom(meeting.livekitRoom, roomIndex);
     await this.broadcastControl(meeting, session, {
-      type: MEETING_CONTROL_TYPES.BREAKOUT_MOVED,
+      type: MEETING_CONTROL_TYPES.BREAKOUT_ASSIGNED,
+      legacyType: MEETING_CONTROL_TYPES.BREAKOUT_MOVED,
       meetingId: meeting.id,
       sessionId: session.id,
       participantId: participant.id,
@@ -313,18 +316,12 @@ export class MeetingBreakoutService {
       includeMain: true,
     });
 
-    const token =
-      session.status === 'open'
-        ? await this.mintForParticipant(meeting, participant, targetRoom)
-        : null;
-
     return {
       meetingId: meeting.id,
       sessionId: session.id,
       participantId: participant.id,
       roomIndex,
       livekitRoom: targetRoom,
-      token,
     };
   }
 
@@ -379,11 +376,20 @@ export class MeetingBreakoutService {
     this.assertMeetingActive(meeting);
     const participant = await this.requireParticipant(meeting, input);
     const session = await this.latestSession(meeting.id);
-    if (session?.status === 'open') {
+    if (
+      session?.status === 'open' &&
+      meeting.settings?.allowBreakoutReturn === false
+    ) {
       throw new RpcException({
         code: 'CONFLICT',
-        message: 'Breakout rooms are still open',
+        message: 'Returning to the main room is disabled while breakouts are open',
       });
+    }
+    if (session?.status === 'open') {
+      const assignment = await this.assignmentRepo.findOne({
+        where: { sessionId: session.id, participantId: participant.id },
+      });
+      if (assignment) await this.assignmentRepo.delete({ id: assignment.id });
     }
     const token = await this.mintForParticipant(
       meeting,
@@ -429,6 +435,40 @@ export class MeetingBreakoutService {
 
   async isOpen(meetingId: string): Promise<boolean> {
     return Boolean(await this.openSession(meetingId));
+  }
+
+  /**
+   * True when the identity is still connected to the parent room or any
+   * open breakout sub-room. Listing failures are treated as still present
+   * so a LiveKit blip cannot mark a moved participant as left.
+   */
+  async isIdentityStillPresent(
+    meeting: Meeting,
+    identity: string,
+  ): Promise<boolean> {
+    const rooms = [meeting.livekitRoom];
+    const session = await this.openSession(meeting.id);
+    if (session) {
+      for (let k = 1; k <= session.roomCount; k += 1) {
+        rooms.push(breakoutLivekitRoom(meeting.livekitRoom, k));
+      }
+    }
+    try {
+      for (const room of rooms) {
+        const participants = await listLivekitParticipants(this.livekit, room);
+        if (
+          participants.some((row) => String(row.identity ?? '') === identity)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } catch (err) {
+      this.logger.warn(
+        `Breakout presence check failed for ${meeting.id}: ${(err as Error).message}`,
+      );
+      return true;
+    }
   }
 
   async closeForMeetingEnd(meeting: Meeting): Promise<void> {
@@ -497,9 +537,19 @@ export class MeetingBreakoutService {
     reason: 'host' | 'timer' | 'meeting_end',
   ): Promise<void> {
     if (session.status === 'closed') return;
+    const closedAt = new Date();
+    const updated = await this.sessionRepo
+      .createQueryBuilder()
+      .update(MeetingBreakoutSession)
+      .set({ status: 'closed', closedAt })
+      .where('id = :id AND status IN (:...statuses)', {
+        id: session.id,
+        statuses: ['open', 'closing', 'draft'],
+      })
+      .execute();
+    if (!updated.affected) return;
     session.status = 'closed';
-    session.closedAt = new Date();
-    await this.sessionRepo.save(session);
+    session.closedAt = closedAt;
 
     if (reason !== 'meeting_end') {
       await this.broadcastControl(meeting, session, {
@@ -510,6 +560,8 @@ export class MeetingBreakoutService {
         includeMain: true,
       });
     }
+
+    await this.assignmentRepo.delete({ sessionId: session.id });
 
     for (let k = 1; k <= session.roomCount; k += 1) {
       try {
@@ -734,9 +786,8 @@ export class MeetingBreakoutService {
       identity,
       name: participant.displayName || 'Participant',
       ttl: ttlSeconds,
-      canPublishSources: canPublishSources.length
-        ? canPublishSources
-        : ['camera'],
+      canPublish: canPublishSources.length > 0,
+      canPublishSources,
       metadata: JSON.stringify({
         role,
         participantId: participant.id,
@@ -788,7 +839,12 @@ export class MeetingBreakoutService {
     }
     for (const room of rooms) {
       try {
-        await sendLivekitRoomData(this.livekit, room, body);
+        await sendLivekitRoomData(
+          this.livekit,
+          room,
+          body,
+          MEETING_BREAKOUT_TOPIC,
+        );
       } catch (err) {
         this.logger.warn(
           `Breakout broadcast to ${room} failed: ${(err as Error).message}`,
@@ -932,7 +988,9 @@ export class MeetingBreakoutService {
   ): Promise<string | null> {
     const parsed = parseLivekitIdentity(identity);
     if (
-      (parsed.kind === 'guest' || parsed.kind === 'meet_host') &&
+      (parsed.kind === 'guest' ||
+        parsed.kind === 'meet_host' ||
+        parsed.kind === 'meet_user') &&
       isUuid(parsed.participantId)
     ) {
       return parsed.participantId;

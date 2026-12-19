@@ -211,6 +211,92 @@ describe('MeetingHttpController LiveKit webhook auth', () => {
     expect(meetingService.endAsSystem).not.toHaveBeenCalled();
   });
 
+  it('processes a breakout leave when the identity is gone from every room', async () => {
+    const raw = JSON.stringify({
+      event: 'participant_left',
+      room: { name: 'rwptms-meeting-abc-bo-1' },
+      participant: { identity: 'host-abc', sid: 'PA_HOST' },
+    });
+    const auth = await signWebhook(raw);
+    const meeting = {
+      id: 'meet-1',
+      livekitRoom: 'rwptms-meeting-abc',
+      status: 'live',
+      endsAt: new Date(Date.now() + 60_000),
+    };
+    meetingRepo.findOne.mockResolvedValue(meeting);
+    meetingService.onLivekitIdentityLeft.mockResolvedValue({
+      personLeft: true,
+    });
+    sessionService.activePeopleCount.mockResolvedValue(1);
+    const breakoutService = {
+      isIdentityStillPresent: jest.fn().mockResolvedValue(false),
+    };
+    controller = new MeetingHttpController(
+      config as unknown as ConfigService,
+      meetingService as never,
+      sessionService as never,
+      meetingRecordingService as never,
+      meetingRepo as never,
+      {} as never,
+      screenShareService as never,
+      { handleIntent: jest.fn() } as never,
+      undefined,
+      breakoutService as never,
+    );
+
+    await expect(
+      controller.handleLivekitWebhook(makeReq(raw), auth),
+    ).resolves.toEqual({ ok: true });
+
+    expect(breakoutService.isIdentityStillPresent).toHaveBeenCalledWith(
+      meeting,
+      'host-abc',
+    );
+    expect(meetingService.onLivekitIdentityLeft).toHaveBeenCalledWith(
+      'meet-1',
+      'host-abc',
+      'PA_HOST',
+      { force: true },
+    );
+  });
+
+  it('ignores a breakout leave while the identity is still in another room', async () => {
+    const raw = JSON.stringify({
+      event: 'participant_connection_aborted',
+      room: { name: 'rwptms-meeting-abc-bo-1' },
+      participant: { identity: 'u:host' },
+    });
+    const auth = await signWebhook(raw);
+    meetingRepo.findOne.mockResolvedValue({
+      id: 'meet-1',
+      livekitRoom: 'rwptms-meeting-abc',
+      status: 'live',
+      endsAt: new Date(Date.now() + 60_000),
+    });
+    const breakoutService = {
+      isIdentityStillPresent: jest.fn().mockResolvedValue(true),
+    };
+    controller = new MeetingHttpController(
+      config as unknown as ConfigService,
+      meetingService as never,
+      sessionService as never,
+      meetingRecordingService as never,
+      meetingRepo as never,
+      {} as never,
+      screenShareService as never,
+      { handleIntent: jest.fn() } as never,
+      undefined,
+      breakoutService as never,
+    );
+
+    await expect(
+      controller.handleLivekitWebhook(makeReq(raw), auth),
+    ).resolves.toEqual({ ok: true });
+
+    expect(meetingService.onLivekitIdentityLeft).not.toHaveBeenCalled();
+  });
+
   it('maps breakout room_finished to the parent meeting without ending it', async () => {
     const raw = JSON.stringify({
       event: 'room_finished',

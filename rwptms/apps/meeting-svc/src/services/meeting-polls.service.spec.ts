@@ -54,6 +54,12 @@ function repo<T extends { id?: string }>() {
       }
       return rows.filter((row) => match(row, opts?.where ?? {}));
     }),
+    increment: jest.fn(async (where: { id?: string }, field: string, by: number) => {
+      const row = rows.find((item) => item.id === where.id) as
+        | (T & Record<string, number>)
+        | undefined;
+      if (row) row[field] = Number(row[field] ?? 0) + by;
+    }),
     findOne: jest.fn(async (opts?: { where?: Record<string, unknown> }) => {
       return (
         rows.find((row) =>
@@ -187,7 +193,7 @@ describe('MeetingPollsService', () => {
           optionIds: [optionId],
         }),
       ),
-    ).resolves.toBe('CONFLICT');
+    ).resolves.toBe('POLL_ALREADY_VOTED');
   });
 
   it('forbids non-host/co-host from launching or closing polls', async () => {
@@ -225,6 +231,29 @@ describe('MeetingPollsService', () => {
         }),
       ),
     ).resolves.toBe('FORBIDDEN');
+  });
+
+  it('hides draft polls from participants and shows them to the host', async () => {
+    const created = await service.createPoll({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'host-user',
+      prompt: 'Ship it?',
+      choiceType: 'single',
+      options: ['Yes', 'No'],
+    });
+    const participantView = await service.listPolls({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'alice',
+    });
+    expect(participantView.polls).toEqual([]);
+    const hostView = await service.listPolls({
+      meetingId: meeting.id,
+      orgId: meeting.organizationId,
+      userId: 'host-user',
+    });
+    expect((hostView.polls as Array<{ id: string }>)[0].id).toBe(created.id);
   });
 
   it('broadcasts poll events on meeting.polls and lists state for late joiners', async () => {

@@ -398,6 +398,41 @@ describe('MeetingService token refresh', () => {
     }
   });
 
+  it('rejects refresh with ticketId only and no ticketSecret', async () => {
+    participantRepo.findOne.mockResolvedValue({
+      ...participant,
+      userId: null,
+      identityType: 'GUEST',
+      role: 'attendee',
+    });
+    sessionService.getWaitingTicket.mockResolvedValue({
+      ticketId: 'ticket-1',
+      status: 'admitted',
+      participantId: participant.id,
+      ticketSecretHash: createHash('sha256').update('ticket-secret').digest('hex'),
+    });
+
+    await expect(
+      service.refreshLivekitToken({
+        joinToken: meeting.joinToken!,
+        participantId: participant.id,
+        ticketId: 'ticket-1',
+      }),
+    ).rejects.toBeInstanceOf(RpcException);
+
+    try {
+      await service.refreshLivekitToken({
+        joinToken: meeting.joinToken!,
+        participantId: participant.id,
+        ticketId: 'ticket-1',
+      });
+    } catch (err) {
+      expect((err as RpcException).getError()).toEqual(
+        expect.objectContaining({ code: 'UNAUTHORIZED' }),
+      );
+    }
+  });
+
   it('refuses ended meetings with MEETING_ENDED', async () => {
     meetingRepo.findOne.mockResolvedValue({ ...meeting, status: 'ended' });
 

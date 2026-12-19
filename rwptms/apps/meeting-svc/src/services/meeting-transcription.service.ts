@@ -110,6 +110,23 @@ export class MeetingTranscriptionService {
     let dispatchId: string | null = null;
     if (provider === 'livekit') {
       dispatchId = await this.dispatchLivekitAgent(meeting);
+      if (!dispatchId) {
+        await this.redis.set(
+          meetingTranscriptionStateKey(meeting.id),
+          JSON.stringify({
+            status: 'failed',
+            provider,
+            dispatchId: null,
+            startedAt: new Date().toISOString(),
+          }),
+          ROOM_FLAG_TTL_SEC,
+        );
+        await this.broadcastState(meeting, 'failed', provider);
+        throw new RpcException({
+          code: 'TRANSCRIPTION_UNAVAILABLE',
+          message: 'Live transcription agent failed to start',
+        });
+      }
     } else {
       await this.redis.set(
         meetingTranscriptionIntentKey(meeting.id),
@@ -191,6 +208,14 @@ export class MeetingTranscriptionService {
     return this.serializeMinutes(minutes);
   }
 
+  async regenerateMinutes(
+    access: TranscriptionAccess,
+  ): Promise<Record<string, unknown>> {
+    const meeting = await this.requireModerator(access);
+    const minutes = await this.momJob.regenerate(meeting);
+    return this.serializeMinutes(minutes);
+  }
+
   async ingestSegment(
     meetingId: string,
     serviceKey: string | undefined,
@@ -221,6 +246,7 @@ export class MeetingTranscriptionService {
       participantId: input.participantId ?? null,
       text,
       isFinal,
+      final: isFinal,
       language,
       startMs,
       endMs,
@@ -242,6 +268,8 @@ export class MeetingTranscriptionService {
         }),
       );
     }
+    (payload as Record<string, unknown>).segmentId =
+      saved?.id ?? `${meeting.id}:${startMs}:${speakerIdentity}`;
 
     try {
       await sendLivekitRoomData(
@@ -574,10 +602,14 @@ export class MeetingTranscriptionService {
     try {
       await sendLivekitRoomData(this.livekit, meeting.livekitRoom, {
         type: MEETING_CONTROL_TYPES.TRANSCRIPTION_STATE,
+        legacyType: MEETING_CONTROL_TYPES.TRANSCRIPTION_STATE_LEGACY,
         meetingId: meeting.id,
         status,
+        enabled: status === 'active',
         provider,
-      });
+      },
+      MEETING_CAPTIONS_TOPIC,
+    );
     } catch {
       /* non-fatal */
     }

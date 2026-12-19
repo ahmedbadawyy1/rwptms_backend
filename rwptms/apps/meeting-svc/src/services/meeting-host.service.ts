@@ -11,6 +11,7 @@
  * Evaluation always takes `SET lock:host-transfer:<meetingId> 1 NX PX 5000`, so
  * two instances (or a timeout plus a poll) cannot promote two successors.
  */
+import { randomUUID } from 'crypto';
 import {
   Inject,
   Injectable,
@@ -32,6 +33,7 @@ import {
   updateLivekitParticipantGrant,
   type LivekitConfig,
 } from '@rwptms/shared';
+import { mergeLivekitParticipantMetadata } from '../utils/livekit-metadata.util';
 import { Meeting, MeetingParticipant } from '../entities';
 import {
   MEET_HOST_GRACE_SECONDS,
@@ -90,6 +92,13 @@ export function meetingHostGraceKey(meetingId: string): string {
 export function meetingHostTransferLockKey(meetingId: string): string {
   return `${MEETING_HOST_TRANSFER_LOCK_PREFIX}${meetingId}`;
 }
+
+const RELEASE_HOST_TRANSFER_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
 
 export function compareJoinedAtThenParticipantId(
   a: { joinedAt: string; participantId: string },
@@ -387,6 +396,7 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
           meetingId,
           graceUntil,
           participantId,
+          hostParticipantId: participantId,
         },
         MEETING_CONTROL_TOPIC,
       );
@@ -453,9 +463,10 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
   }
 
   async evaluateHostTransfer(meetingId: string): Promise<boolean> {
+    const lockToken = randomUUID();
     const locked = await this.redis.setNxPx(
       meetingHostTransferLockKey(meetingId),
-      '1',
+      lockToken,
       MEET_HOST_TRANSFER_LOCK_MS,
     );
     if (!locked) return false;
@@ -512,7 +523,7 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
       });
       return true;
     } finally {
-      await this.redis.del(meetingHostTransferLockKey(meetingId));
+      await this.releaseHostTransferLock(meetingId, lockToken);
     }
   }
 
@@ -555,6 +566,7 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
           meetingId: meeting.id,
           reason,
           participantId: state?.activeHostParticipantId ?? null,
+          hostParticipantId: state?.activeHostParticipantId ?? null,
         },
         MEETING_CONTROL_TOPIC,
       );
@@ -569,9 +581,10 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
     meeting: Meeting,
     state: MeetingHostState,
   ): Promise<void> {
+    const lockToken = randomUUID();
     const locked = await this.redis.setNxPx(
       meetingHostTransferLockKey(meeting.id),
-      '1',
+      lockToken,
       MEET_HOST_TRANSFER_LOCK_MS,
     );
     if (!locked) return;
@@ -587,8 +600,19 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
         { reason: 'original_host_reclaimed', previousHostRole: 'co_host' },
       );
     } finally {
-      await this.redis.del(meetingHostTransferLockKey(meeting.id));
+      await this.releaseHostTransferLock(meeting.id, lockToken);
     }
+  }
+
+  private async releaseHostTransferLock(
+    meetingId: string,
+    token: string,
+  ): Promise<void> {
+    await this.redis.eval(
+      RELEASE_HOST_TRANSFER_LOCK_LUA,
+      [meetingHostTransferLockKey(meetingId)],
+      [token],
+    );
   }
 
   private async applyHostTransfer(
@@ -671,11 +695,16 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
           meeting.livekitRoom,
           identity,
           {
-            metadata: JSON.stringify({
-              role: 'host',
-              participantId: successor.id,
-              identityType: successor.identityType,
-            }),
+            metadata: await mergeLivekitParticipantMetadata(
+              this.livekit,
+              meeting.livekitRoom,
+              identity,
+              {
+                role: 'host',
+                participantId: successor.id,
+                identityType: successor.identityType,
+              },
+            ),
             roomAdmin: true,
             canPublishSources: successorSources,
           },
@@ -701,11 +730,16 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
             meeting.livekitRoom,
             identity,
             {
-              metadata: JSON.stringify({
-                role: opts.previousHostRole,
-                participantId: previous.id,
-                identityType: previous.identityType,
-              }),
+              metadata: await mergeLivekitParticipantMetadata(
+                this.livekit,
+                meeting.livekitRoom,
+                identity,
+                {
+                  role: opts.previousHostRole,
+                  participantId: previous.id,
+                  identityType: previous.identityType,
+                },
+              ),
               roomAdmin: opts.previousHostRole === 'co_host',
               canPublishSources: previousSources,
             },
@@ -728,9 +762,17 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
         {
           type: MEETING_CONTROL_TYPES.HOST_CHANGED,
           meetingId: meeting.id,
-          reason: opts.reason,
+          reason:
+            opts.reason === 'original_host_reclaimed'
+              ? 'reclaim'
+              : opts.reason === 'host_left'
+                ? 'transfer'
+                : opts.reason,
+          legacyReason: opts.reason,
           participantId: successor.id,
+          hostParticipantId: successor.id,
           identity: successorSession?.identity ?? successorIdentities[0] ?? null,
+          hostIdentity: successorSession?.identity ?? successorIdentities[0] ?? null,
           displayName: successor.displayName,
           previousHostParticipantId: previousHostId,
         },
@@ -814,6 +856,7 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
       hostGraceUntil: state.hostGraceUntil ?? '',
       version: String(state.version),
     });
+    await this.redis.expire(meetingHostHashKey(meetingId), (4 * 60 + 10) * 60);
   }
 
   private parseHostState(raw: Record<string, string>): MeetingHostState {
@@ -943,7 +986,9 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
   ): Promise<string | null> {
     const parsed = parseLivekitIdentity(identity);
     if (
-      (parsed.kind === 'guest' || parsed.kind === 'meet_host') &&
+      (parsed.kind === 'guest' ||
+        parsed.kind === 'meet_host' ||
+        parsed.kind === 'meet_user') &&
       parsed.participantId &&
       isUuid(parsed.participantId)
     ) {
@@ -994,10 +1039,12 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
     if (!identities.size) {
       if (participant.identityType === 'GUEST') {
         identities.add(`guest-${participant.id}`);
-      } else if (!participant.userId) {
+      } else if (participant.userId) {
+        identities.add(`u:${participant.userId}`);
+      } else if (participant.role === 'host') {
         identities.add(`host-${participant.id}`);
       } else {
-        identities.add(`u:${participant.userId}`);
+        identities.add(`user-${participant.id}`);
       }
     }
     return [...identities];

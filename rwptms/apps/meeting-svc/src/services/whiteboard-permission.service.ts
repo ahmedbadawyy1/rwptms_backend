@@ -214,7 +214,14 @@ export class WhiteboardPermissionService {
         requestedAt: new Date().toISOString(),
       };
       session.whiteboardWriteRequests.push(req);
-      await this.sessionService.save(session);
+      await this.sessionService.patchWhiteboardPermissions(
+        meeting.id,
+        meeting.organizationId,
+        {
+          whiteboardEditorId: session.whiteboardEditorId,
+          whiteboardWriteRequests: session.whiteboardWriteRequests,
+        },
+      );
     }
 
     await this.emitPermissionChanged(meeting);
@@ -255,7 +262,14 @@ export class WhiteboardPermissionService {
     session.whiteboardWriteRequests = session.whiteboardWriteRequests.filter(
       (r) => r.participantId !== input.participantId,
     );
-    await this.sessionService.save(session);
+    await this.sessionService.patchWhiteboardPermissions(
+      meeting.id,
+      meeting.organizationId,
+      {
+        whiteboardEditorId: session.whiteboardEditorId,
+        whiteboardWriteRequests: session.whiteboardWriteRequests,
+      },
+    );
 
     if (previousEditorId && previousEditorId !== input.participantId) {
       await this.emitPermissionChanged(meeting, {
@@ -306,7 +320,14 @@ export class WhiteboardPermissionService {
     session.whiteboardWriteRequests = session.whiteboardWriteRequests.filter(
       (r) => r.participantId !== input.participantId,
     );
-    await this.sessionService.save(session);
+    await this.sessionService.patchWhiteboardPermissions(
+      meeting.id,
+      meeting.organizationId,
+      {
+        whiteboardEditorId: session.whiteboardEditorId,
+        whiteboardWriteRequests: session.whiteboardWriteRequests,
+      },
+    );
     await this.emitPermissionChanged(meeting, {
       participantId: input.participantId,
       canWrite: false,

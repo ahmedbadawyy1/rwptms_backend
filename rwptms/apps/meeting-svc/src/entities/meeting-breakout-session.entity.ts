@@ -7,7 +7,12 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-export const MEETING_BREAKOUT_STATUSES = ['draft', 'open', 'closed'] as const;
+export const MEETING_BREAKOUT_STATUSES = [
+  'draft',
+  'open',
+  'closing',
+  'closed',
+] as const;
 export type MeetingBreakoutStatus = (typeof MEETING_BREAKOUT_STATUSES)[number];
 
 export const MEETING_BREAKOUT_ASSIGNMENT_MODES = ['manual', 'auto'] as const;

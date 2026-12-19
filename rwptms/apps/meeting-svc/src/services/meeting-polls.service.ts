@@ -7,7 +7,6 @@ import { QueryFailedError, Repository } from 'typeorm';
 import {
   MEETING_CONTROL_TYPES,
   MEETING_POLLS_TOPIC,
-  MEETING_QA_TOPIC,
   pickLivekitConfigFromEnv,
   sendLivekitRoomData,
   type LivekitConfig,
@@ -151,10 +150,12 @@ export class MeetingPollsService {
     const meeting = await this.loadMeeting(input);
     const caller = await this.requireParticipant(meeting, input);
     const moderator = await this.isModerator(meeting, input);
-    const polls = await this.pollRepo.find({
-      where: { meetingId: meeting.id },
-      order: { createdAt: 'ASC' },
-    });
+    const polls = (
+      await this.pollRepo.find({
+        where: { meetingId: meeting.id },
+        order: { createdAt: 'ASC' },
+      })
+    ).filter((poll) => moderator || poll.status !== 'draft');
     const votes = polls.length
       ? await this.voteRepo.find({ where: { meetingId: meeting.id } })
       : [];
@@ -241,7 +242,7 @@ export class MeetingPollsService {
     const poll = await this.requirePoll(meeting.id, input.pollId);
     if (poll.status !== 'live') {
       throw new RpcException({
-        code: 'CONFLICT',
+        code: 'POLL_CLOSED',
         message: 'This poll is not open for voting',
       });
     }
@@ -251,7 +252,7 @@ export class MeetingPollsService {
     });
     if (existing) {
       throw new RpcException({
-        code: 'CONFLICT',
+        code: 'POLL_ALREADY_VOTED',
         message: 'You have already voted on this poll',
       });
     }
@@ -268,7 +269,7 @@ export class MeetingPollsService {
     } catch (err) {
       if (this.isUniqueViolation(err)) {
         throw new RpcException({
-          code: 'CONFLICT',
+          code: 'POLL_ALREADY_VOTED',
           message: 'You have already voted on this poll',
         });
       }
@@ -328,7 +329,7 @@ export class MeetingPollsService {
       moderator: false,
       myUpvote: false,
     });
-    await this.broadcast(meeting, MEETING_QA_TOPIC, {
+    await this.broadcast(meeting, MEETING_POLLS_TOPIC, {
       type: MEETING_CONTROL_TYPES.QA_SUBMITTED,
       meetingId: meeting.id,
       question: this.serializeQuestion(question, participant, {
@@ -417,9 +418,9 @@ export class MeetingPollsService {
       }
       throw err;
     }
+    await this.questionRepo.increment({ id: question.id }, 'upvoteCount', 1);
     question.upvoteCount += 1;
-    await this.questionRepo.save(question);
-    await this.broadcast(meeting, MEETING_QA_TOPIC, {
+    await this.broadcast(meeting, MEETING_POLLS_TOPIC, {
       type: MEETING_CONTROL_TYPES.QA_UPVOTED,
       meetingId: meeting.id,
       questionId: question.id,
@@ -460,7 +461,7 @@ export class MeetingPollsService {
       moderator: true,
       myUpvote: false,
     });
-    await this.broadcast(meeting, MEETING_QA_TOPIC, {
+    await this.broadcast(meeting, MEETING_POLLS_TOPIC, {
       type: MEETING_CONTROL_TYPES.QA_ANSWERED,
       meetingId: meeting.id,
       question: this.serializeQuestion(question, author, {
@@ -479,7 +480,7 @@ export class MeetingPollsService {
     const question = await this.requireQuestion(meeting.id, input.questionId);
     question.status = 'dismissed';
     await this.questionRepo.save(question);
-    await this.broadcast(meeting, MEETING_QA_TOPIC, {
+    await this.broadcast(meeting, MEETING_POLLS_TOPIC, {
       type: MEETING_CONTROL_TYPES.QA_DISMISSED,
       meetingId: meeting.id,
       questionId: question.id,

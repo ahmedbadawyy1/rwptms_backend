@@ -625,6 +625,7 @@ export class MeetingModerationService {
             meetingId: meeting.id,
             participantId: participant.id,
             ban: opts.ban === true,
+            banned: opts.ban === true,
           },
           MEETING_CONTROL_TOPIC,
           identities,

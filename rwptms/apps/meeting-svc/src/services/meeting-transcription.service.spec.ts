@@ -50,7 +50,7 @@ describe('MeetingTranscriptionService', () => {
     del: jest.fn(),
     exists: jest.fn(),
   };
-  const momJob = { enqueue: jest.fn() };
+  const momJob = { enqueue: jest.fn(), regenerate: jest.fn() };
   const pollsService = { hasEngagement: jest.fn().mockResolvedValue(false) };
   const configValues: Record<string, string | undefined> = {};
   const config = {
@@ -162,6 +162,8 @@ describe('MeetingTranscriptionService', () => {
         type: 'meeting.caption',
         text: 'Hello team',
         isFinal: true,
+        final: true,
+        segmentId: 'seg-1',
       }),
       MEETING_CAPTIONS_TOPIC,
     );
@@ -191,5 +193,52 @@ describe('MeetingTranscriptionService', () => {
     redis.exists.mockResolvedValue(true);
     await service.onMeetingEnded(meeting);
     expect(momJob.enqueue).toHaveBeenCalledWith(meeting);
+  });
+
+  it('reports transcription failed when the LiveKit agent does not dispatch', async () => {
+    configValues.MEET_STT_PROVIDER = 'livekit';
+    expect(
+      await rpcCode(
+        service.start({ meetingId: meeting.id, userId: 'host-1', orgId: 'org-1' }),
+      ),
+    ).toBe('TRANSCRIPTION_UNAVAILABLE');
+    expect(redis.set).toHaveBeenCalledWith(
+      'meeting:transcription:meet-1',
+      expect.stringContaining('"status":"failed"'),
+      expect.any(Number),
+    );
+    expect(sendRoomData).toHaveBeenCalledWith(
+      expect.anything(),
+      meeting.livekitRoom,
+      expect.objectContaining({
+        type: 'meeting.transcription.state',
+        status: 'failed',
+        enabled: false,
+      }),
+      MEETING_CAPTIONS_TOPIC,
+    );
+  });
+
+  it('regenerates minutes for a moderator', async () => {
+    momJob.regenerate = jest.fn().mockResolvedValue({
+      id: 'min-1',
+      meetingId: meeting.id,
+      status: 'pending',
+      summary: null,
+      decisions: [],
+      actionItems: [],
+      polls: [],
+      questions: [],
+      failureReason: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    const result = await service.regenerateMinutes({
+      meetingId: meeting.id,
+      userId: 'host-1',
+      orgId: 'org-1',
+    });
+    expect(momJob.regenerate).toHaveBeenCalled();
+    expect(result.status).toBe('pending');
   });
 });

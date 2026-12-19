@@ -19,7 +19,10 @@ import { MeetingRecordingService } from './services/meeting-recording.service';
 import { MeetingScreenShareService } from './services/meeting-screen-share.service';
 import { MeetingReactionsService } from './services/meeting-reactions.service';
 import { MeetingMetricsService } from './services/meeting-metrics.service';
-import { parseBreakoutLivekitRoom } from './services/meeting-breakout.service';
+import {
+  MeetingBreakoutService,
+  parseBreakoutLivekitRoom,
+} from './services/meeting-breakout.service';
 
 @Controller()
 export class MeetingHttpController {
@@ -37,6 +40,7 @@ export class MeetingHttpController {
     private readonly screenShareService: MeetingScreenShareService,
     private readonly reactionsService: MeetingReactionsService,
     @Optional() private readonly metrics?: MeetingMetricsService,
+    @Optional() private readonly breakoutService?: MeetingBreakoutService,
   ) {}
 
   @Post('livekit/webhook')
@@ -191,8 +195,59 @@ export class MeetingHttpController {
     });
     if (!meeting) return { ok: true };
 
-    // Sub-room presence must not drive main-meeting join/leave, host-left, or end.
+    // Sub-room joins must not drive main-meeting presence.
+    // A sub-room leave is a real leave only when the identity is gone from
+    // the parent room and every open breakout room.
     if (breakout) {
+      const identity = event.participant?.identity;
+      const leftEvent =
+        event.event === 'participant_left' ||
+        event.event === 'participant_connection_aborted';
+      if (!leftEvent || !identity) {
+        return { ok: true };
+      }
+      const stillPresent = this.breakoutService
+        ? await this.breakoutService.isIdentityStillPresent(meeting, identity)
+        : true;
+      if (stillPresent) {
+        return { ok: true };
+      }
+      try {
+        await this.screenShareService.onPresenterLeft(meeting, identity);
+      } catch (err) {
+        this.logger.warn(
+          `presenter release failed: ${(err as Error).message}`,
+        );
+      }
+      try {
+        const result = await this.meetingService.onLivekitIdentityLeft(
+          meeting.id,
+          identity,
+          event.participant?.sid || undefined,
+          { force: true },
+        );
+        if (result.personLeft) {
+          await this.meetingService.reconcileStaleDevices(meeting);
+          const active = await this.sessionService.activePeopleCount(meeting.id);
+          if (
+            active === 0 &&
+            meeting.status === 'live' &&
+            meeting.endsAt.getTime() <= Date.now()
+          ) {
+            try {
+              await this.meetingService.endAsSystem(meeting.id);
+            } catch (err) {
+              this.logger.warn(
+                `Auto-end failed for ${meeting.id}: ${(err as Error).message}`,
+              );
+            }
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `breakout participant_left handler failed: ${(err as Error).message}`,
+        );
+      }
       return { ok: true };
     }
 
@@ -237,7 +292,11 @@ export class MeetingHttpController {
       }
     }
 
-    if (event.event === 'participant_left' && event.participant?.identity) {
+    if (
+      (event.event === 'participant_left' ||
+        event.event === 'participant_connection_aborted') &&
+      event.participant?.identity
+    ) {
       const identity = event.participant.identity;
       try {
         await this.screenShareService.onPresenterLeft(meeting, identity);

@@ -15,6 +15,16 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
   const isProduction = isProductionEnv(config);
+  const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? '1');
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .set(
+      'trust proxy',
+      Number.isFinite(trustProxyHops) && trustProxyHops > 0
+        ? trustProxyHops
+        : false,
+    );
 
   const port =
     config.get<number>('GATEWAY_PORT') ?? config.get<number>('PORT') ?? 3000;

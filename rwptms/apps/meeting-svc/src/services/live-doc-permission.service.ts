@@ -198,7 +198,14 @@ export class LiveDocPermissionService {
         requestedAt: new Date().toISOString(),
       };
       session.liveDocWriteRequests.push(req);
-      await this.sessionService.save(session);
+      await this.sessionService.patchLiveDocPermissions(
+        meeting.id,
+        meeting.organizationId,
+        {
+          liveDocEditors: session.liveDocEditors,
+          liveDocWriteRequests: session.liveDocWriteRequests,
+        },
+      );
     }
 
     await this.emitPermissionChanged(meeting.id, meeting.organizationId);
@@ -237,7 +244,14 @@ export class LiveDocPermissionService {
     session.liveDocWriteRequests = session.liveDocWriteRequests.filter(
       (r) => r.participantId !== input.participantId,
     );
-    await this.sessionService.save(session);
+    await this.sessionService.patchLiveDocPermissions(
+      meeting.id,
+      meeting.organizationId,
+      {
+        liveDocEditors: session.liveDocEditors,
+        liveDocWriteRequests: session.liveDocWriteRequests,
+      },
+    );
     await this.emitPermissionChanged(meeting.id, meeting.organizationId, {
       participantId: input.participantId,
       canWrite: true,
@@ -277,7 +291,14 @@ export class LiveDocPermissionService {
     session.liveDocWriteRequests = session.liveDocWriteRequests.filter(
       (r) => r.participantId !== input.participantId,
     );
-    await this.sessionService.save(session);
+    await this.sessionService.patchLiveDocPermissions(
+      meeting.id,
+      meeting.organizationId,
+      {
+        liveDocEditors: session.liveDocEditors,
+        liveDocWriteRequests: session.liveDocWriteRequests,
+      },
+    );
     await this.emitPermissionChanged(meeting.id, meeting.organizationId, {
       participantId: input.participantId,
       canWrite: false,

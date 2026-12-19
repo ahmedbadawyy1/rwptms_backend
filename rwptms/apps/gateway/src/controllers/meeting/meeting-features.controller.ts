@@ -6,6 +6,7 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -944,6 +945,23 @@ export class MeetingFeaturesController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post(':id/minutes/regenerate')
+  @ApiOperation({ summary: 'Regenerate minutes of meeting (host/co-host)' })
+  async regenerateMinutes(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Req() req: { requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MINUTES_REGENERATE, {
+        meetingId,
+        orgId: user.orgId,
+        userId: user.userId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   // ── Breakout rooms ────────────────────────────────────────────────────────
 
   @Post(':id/breakouts')
@@ -1001,8 +1019,23 @@ export class MeetingFeaturesController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch(':id/breakouts/:bid/assign')
+  @ApiOperation({ summary: 'Assign a participant to a breakout room (host/co-host)' })
+  async assignBreakout(
+    @CurrentUser() user: IAuthUser,
+    @Param('id', ParseUUIDPipe) meetingId: string,
+    @Param('bid') _bid: string,
+    @Body() body: MoveBreakoutDto,
+    @Req() req: { requestId?: string },
+  ) {
+    return this.moveBreakout(user, meetingId, body, req);
+  }
+
   @Post(':id/breakouts/move')
-  @ApiOperation({ summary: 'Move a participant between breakout rooms (host/co-host)' })
+  @ApiOperation({
+    summary: 'Move a participant between breakout rooms (deprecated alias)',
+    deprecated: true,
+  })
   async moveBreakout(
     @CurrentUser() user: IAuthUser,
     @Param('id', ParseUUIDPipe) meetingId: string,

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
@@ -28,6 +28,7 @@ import {
 import { RedisService } from './redis.service';
 import { MeetingSessionService } from './meeting-session.service';
 import { MeetingHostService } from './meeting-host.service';
+import { MeetingBanService } from './meeting-ban.service';
 import {
   allowScreenShareTakeover,
   canRoleShareScreen,
@@ -89,6 +90,7 @@ export class MeetingScreenShareService {
     private readonly sessionService: MeetingSessionService,
     @Inject(forwardRef(() => MeetingHostService))
     private readonly hostService: MeetingHostService,
+    @Optional() private readonly banService?: MeetingBanService,
   ) {
     this.livekit = pickLivekitConfigFromEnv({
       LIVEKIT_API_KEY: this.config.get<string>('LIVEKIT_API_KEY'),
@@ -110,7 +112,7 @@ export class MeetingScreenShareService {
     const policy = resolveScreenSharePolicy(meeting.settings);
     if (!canRoleShareScreen(role, policy)) {
       throw new RpcException({
-        code: 'SCREEN_SHARE_FORBIDDEN',
+        code: 'SCREEN_SHARE_NOT_ALLOWED',
         message: 'Screen sharing is not allowed for your role',
       });
     }
@@ -166,7 +168,7 @@ export class MeetingScreenShareService {
     const current = await this.getPresenterIdentity(meeting.id);
     await this.evalRelease(meeting.id, current ?? '', true);
     if (current) {
-      await this.stopPresenter(meeting, current, 'host_stop');
+      await this.stopPresenter(meeting, current, 'host_stopped');
     }
     await this.publishPresenter(meeting, null);
     return {
@@ -239,7 +241,8 @@ export class MeetingScreenShareService {
       {
         type: MEETING_CONTROL_TYPES.SCREEN_SHARE_STOP,
         meetingId: meeting.id,
-        reason: presenter && presenter !== identity ? 'not_presenter' : 'forbidden',
+        reason: presenter && presenter !== identity ? 'takeover' : 'policy',
+        legacyReason: presenter && presenter !== identity ? 'not_presenter' : 'forbidden',
         activePresenterIdentity: presenter,
       },
       MEETING_CONTROL_TOPIC,
@@ -339,6 +342,11 @@ export class MeetingScreenShareService {
         type: MEETING_CONTROL_TYPES.PRESENTER_CHANGED,
         meetingId: meeting.id,
         activePresenterIdentity: identity,
+        participantId: identity
+          ? (await this.sessionService.listParticipants(meeting.id)).find(
+              (row) => row.identity === identity,
+            )?.participantId ?? null
+          : null,
       },
       MEETING_CONTROL_TOPIC,
     ).catch((err) => {
@@ -753,22 +761,26 @@ export class MeetingScreenShareService {
     meetingId: string,
     participant: MeetingParticipant,
   ): Promise<void> {
-    const keys = [
-      participant.id,
-      participant.userId,
-      participant.taskioIdentityId,
-      participant.identityType === 'GUEST' ? `guest-${participant.id}` : null,
-      participant.role === 'host' ? `host-${participant.id}` : null,
-    ].filter((value): value is string => Boolean(value));
-    for (const member of keys) {
-      const banned = await this.redis
-        .sismember(meetingBansKey(meetingId), member)
-        .catch(() => false);
-      if (banned) {
-        throw new RpcException({
-          code: 'PARTICIPANT_BANNED',
-          message: 'You are banned from this meeting',
-        });
+    if (this.banService) {
+      await this.banService.assertNotBanned(meetingId, participant);
+    } else {
+      const keys = [
+        participant.id,
+        participant.userId,
+        participant.taskioIdentityId,
+        participant.identityType === 'GUEST' ? `guest-${participant.id}` : null,
+        participant.role === 'host' ? `host-${participant.id}` : null,
+      ].filter((value): value is string => Boolean(value));
+      for (const member of keys) {
+        const banned = await this.redis
+          .sismember(meetingBansKey(meetingId), member)
+          .catch(() => false);
+        if (banned) {
+          throw new RpcException({
+            code: 'PARTICIPANT_BANNED',
+            message: 'You are banned from this meeting',
+          });
+        }
       }
     }
     const roster = await this.sessionService.listParticipants(meetingId);

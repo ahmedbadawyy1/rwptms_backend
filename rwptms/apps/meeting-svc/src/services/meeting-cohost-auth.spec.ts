@@ -33,6 +33,8 @@ describe('Co-host authorization', () => {
     endsAt: new Date(Date.now() + 60 * 60_000),
     settings: { maxParticipants: 20, locked: false },
     hostUserId: 'user-host',
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
   } as Meeting;
 
   const coHost = {
@@ -128,12 +130,12 @@ describe('Co-host authorization', () => {
     expect(hostService.userCanModerate).toHaveBeenCalled();
   });
 
-  it('prevents a co-host from ending the meeting or locking the room', async () => {
-    await expect(
-      service.end(meeting.id, 'user-cohost', meeting.organizationId),
-    ).rejects.toBeInstanceOf(RpcException);
+  it('lets a co-host lock the room and still blocks ending the meeting', async () => {
     await expect(
       service.lockMeeting(meeting.id, 'user-cohost', meeting.organizationId),
+    ).resolves.toEqual(expect.objectContaining({ id: meeting.id }));
+    await expect(
+      service.end(meeting.id, 'user-cohost', meeting.organizationId),
     ).rejects.toBeInstanceOf(RpcException);
 
     try {

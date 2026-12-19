@@ -133,6 +133,21 @@ export class ChatService {
     }
 
     const replyTo = input.replyTo?.trim() || null;
+    if (replyTo) {
+      const history = await this.sessionService.getChatHistory(meeting.id);
+      const exists = history.some((row) => row.id === replyTo);
+      if (!exists) {
+        const audited = await this.auditRepo.findOne({
+          where: { id: replyTo, meetingId: meeting.id },
+        });
+        if (!audited) {
+          throw new RpcException({
+            code: 'VALIDATION_ERROR',
+            message: 'replyTo must reference a message in this meeting',
+          });
+        }
+      }
+    }
     const message: SessionChatMessage = {
       id: randomUUID(),
       meetingId: meeting.id,
@@ -198,7 +213,13 @@ export class ChatService {
         (message.senderUserId
           ? primaryLivekitIdentity(message.senderUserId)
           : message.senderParticipantId
-            ? `guest-${message.senderParticipantId}`
+            ? participant?.identityType === 'GUEST'
+              ? `guest-${message.senderParticipantId}`
+              : participant?.role === 'host' && !participant.userId
+                ? `host-${message.senderParticipantId}`
+                : participant?.userId
+                  ? primaryLivekitIdentity(participant.userId)
+                  : `user-${message.senderParticipantId}`
             : 'system');
       const senderName =
         live?.displayName ||
@@ -219,7 +240,15 @@ export class ChatService {
           body: message.body,
           createdAt: message.sentAt,
           replyTo: message.replyTo ?? null,
-          message,
+          message: {
+            id: message.id,
+            senderParticipantId: message.senderParticipantId ?? null,
+            senderIdentity,
+            senderName,
+            body: message.body,
+            createdAt: message.sentAt,
+            ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+          },
         },
         MEETING_CHAT_TOPIC,
       );

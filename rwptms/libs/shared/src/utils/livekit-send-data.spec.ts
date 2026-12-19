@@ -8,9 +8,16 @@ jest.mock('livekit-server-sdk', () => ({
   DataPacket_Kind: { RELIABLE: 0, LOSSY: 1 },
 }));
 
+const evalSeq = jest.fn();
+const expire = jest.fn().mockResolvedValue(1);
+const del = jest.fn().mockResolvedValue(1);
+
 jest.mock('ioredis', () =>
   jest.fn().mockImplementation(() => ({
     incr,
+    eval: evalSeq,
+    expire,
+    del,
     connect: jest.fn().mockResolvedValue(undefined),
     status: 'ready',
   })),
@@ -37,9 +44,17 @@ describe('sendLivekitRoomData', () => {
   beforeEach(() => {
     sendData.mockClear();
     incr.mockReset();
+    evalSeq.mockReset();
+    expire.mockClear();
     seq = 0;
     incr.mockImplementation(async () => {
       seq += 1;
+      return seq;
+    });
+    evalSeq.mockImplementation(async (_script: string, _n: number, _key: string, last: string) => {
+      seq += 1;
+      const floor = Number(last) || 0;
+      if (seq <= floor) seq = floor + 1;
       return seq;
     });
     process.env.REDIS_URL = 'redis://localhost:6379';
@@ -90,10 +105,12 @@ describe('sendLivekitRoomData', () => {
       identity: 'host-2',
     });
     expect(second.type).toBe('host_promoted');
-    expect(typeof first.ts).toBe('number');
+    expect(typeof first.ts).toBe('string');
+    expect(Number.isNaN(Date.parse(String(first.ts)))).toBe(false);
+    expect(typeof first.tsMs).toBe('number');
     expect(typeof first.seq).toBe('number');
     expect(second.seq as number).toBeGreaterThan(first.seq as number);
-    expect(incr).toHaveBeenCalledWith('meeting:ctrl-seq:meeting-1');
+    expect(evalSeq).toHaveBeenCalled();
   });
 
   it('does not overwrite caller envelope fields', async () => {
@@ -119,19 +136,21 @@ describe('sendLivekitRoomData', () => {
     expect(incr).not.toHaveBeenCalled();
   });
 
-  it('falls back to a timestamp seq when Redis is down', async () => {
-    incr.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-    const before = Date.now();
+  it('falls back to a monotonic seq when Redis is down', async () => {
     await sendLivekitRoomData(config, 'rwptms-meeting-1', {
       type: 'meeting.waiting_updated',
-      meetingId: 'meeting-1',
+      meetingId: 'meeting-fallback',
     });
-    const after = Date.now();
-    const packet = decodePayload();
-    expect(packet.origin).toBe('server');
-    expect(packet.v).toBe(1);
-    expect(packet.seq as number).toBeGreaterThanOrEqual(before);
-    expect(packet.seq as number).toBeLessThanOrEqual(after);
+    const first = decodePayload(0).seq as number;
+    evalSeq.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    incr.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await sendLivekitRoomData(config, 'rwptms-meeting-1', {
+      type: 'meeting.waiting_updated',
+      meetingId: 'meeting-fallback',
+    });
+    const second = decodePayload(1).seq as number;
+    expect(second).toBeGreaterThan(first);
+    expect(second).toBeLessThan(Date.now());
   });
 
   it('preserves custom topic and destinationIdentities', async () => {

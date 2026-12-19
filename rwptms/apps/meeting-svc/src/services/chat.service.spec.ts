@@ -7,6 +7,7 @@ jest.mock('@rwptms/shared', () => {
 });
 
 import { ConfigService } from '@nestjs/config';
+import { RpcException } from '@nestjs/microservices';
 import {
   MEETING_CHAT_TOPIC,
   MEETING_CONTROL_TYPES,
@@ -33,6 +34,7 @@ describe('ChatService', () => {
   const auditRepo = {
     save: jest.fn(async (row) => row),
     create: jest.fn((row) => row),
+    findOne: jest.fn(),
   };
   const sessionService = {
     isActiveParticipant: jest.fn().mockResolvedValue(true),
@@ -52,6 +54,8 @@ describe('ChatService', () => {
       userId: 'user-1',
       displayName: 'Ada',
     });
+    sessionService.getChatHistory.mockResolvedValue([{ id: 'prev-1' }]);
+    auditRepo.findOne.mockResolvedValue(null);
     sessionService.listParticipants.mockResolvedValue([
       {
         participantId: 'part-1',
@@ -98,9 +102,33 @@ describe('ChatService', () => {
         body: 'Hello everyone',
         createdAt: stored.sentAt,
         replyTo: 'prev-1',
+        message: expect.objectContaining({
+          id: stored.id,
+          senderParticipantId: 'part-1',
+          senderIdentity: primaryLivekitIdentity('user-1'),
+          senderName: 'Ada',
+          body: 'Hello everyone',
+          createdAt: stored.sentAt,
+          replyTo: 'prev-1',
+        }),
       }),
       MEETING_CHAT_TOPIC,
     );
+  });
+
+  it('rejects replyTo that is not a message in this meeting', async () => {
+    sessionService.getChatHistory.mockResolvedValue([]);
+    auditRepo.findOne.mockResolvedValue(null);
+    await expect(
+      service.send({
+        meetingId: meeting.id,
+        orgId: meeting.organizationId,
+        userId: 'user-1',
+        body: 'Hello everyone',
+        replyTo: 'missing-msg',
+      }),
+    ).rejects.toBeInstanceOf(RpcException);
+    expect(sessionService.appendChat).not.toHaveBeenCalled();
   });
 
   it('returns the same history payload from GET chat', async () => {

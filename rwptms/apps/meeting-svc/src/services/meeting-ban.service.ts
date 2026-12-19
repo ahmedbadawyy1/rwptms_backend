@@ -22,6 +22,7 @@ export function banKeysForParticipant(
     | 'externalProvider'
     | 'externalSubjectId'
     | 'role'
+    | 'guestDeviceHash'
   >,
   identities: string[] = [],
 ): string[] {
@@ -41,6 +42,9 @@ export function banKeysForParticipant(
     keys.add(
       `external:${participant.externalProvider}:${participant.externalSubjectId}`,
     );
+  }
+  if (participant.guestDeviceHash) {
+    keys.add(`guestdevice:${participant.guestDeviceHash}`);
   }
   for (const identity of identities) {
     if (identity?.trim()) keys.add(identity.trim());
@@ -103,7 +107,12 @@ export class MeetingBanService {
         liftedAt: IsNull(),
       },
     });
-    const identities = opts.identities ?? [];
+    const identities = [
+      ...(opts.identities ?? []),
+      ...(opts.participant.guestDeviceHash
+        ? [`guestdevice:${opts.participant.guestDeviceHash}`]
+        : []),
+    ];
     let row = existing;
     if (row) {
       row.identities = [...new Set([...(row.identities ?? []), ...identities])];

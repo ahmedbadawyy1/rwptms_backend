@@ -13,6 +13,9 @@ import { RedisService } from './redis.service';
 import { MeetingPollsService } from './meeting-polls.service';
 
 export const MEETING_MOM_QUEUE_KEY = 'meeting:mom:queue';
+export const MEETING_MOM_PROCESSING_KEY = 'meeting:mom:processing';
+const MOM_STALE_PENDING_MS = 5 * 60_000;
+const MOM_MAX_ATTEMPTS = 3;
 
 @Injectable()
 export class MeetingMomJobService {
@@ -33,7 +36,10 @@ export class MeetingMomJobService {
     private readonly pollsService: MeetingPollsService,
   ) {}
 
-  async enqueue(meeting: Meeting): Promise<MeetingMinutes> {
+  async enqueue(
+    meeting: Meeting,
+    opts?: { force?: boolean },
+  ): Promise<MeetingMinutes> {
     let minutes = await this.minutesRepo.findOne({
       where: { meetingId: meeting.id },
     });
@@ -50,14 +56,14 @@ export class MeetingMomJobService {
           questions: [],
         }),
       );
-    } else if (minutes.status === 'ready') {
+    } else if (minutes.status === 'ready' && !opts?.force) {
       return minutes;
     } else {
       minutes.status = 'pending';
       minutes.failureReason = null;
       minutes = await this.minutesRepo.save(minutes);
     }
-    await this.redis.rpush(MEETING_MOM_QUEUE_KEY, meeting.id);
+    await this.redis.rpush(MEETING_MOM_QUEUE_KEY, `${meeting.id}:0`);
     setImmediate(() => {
       void this.drainQueue();
     });
@@ -70,15 +76,65 @@ export class MeetingMomJobService {
     this.running = true;
     try {
       for (let i = 0; i < 10; i += 1) {
-        const meetingId = await this.redis.lpop(MEETING_MOM_QUEUE_KEY);
-        if (!meetingId) break;
-        await this.processMeeting(meetingId);
+        const raw = await this.redis.lmove(
+          MEETING_MOM_QUEUE_KEY,
+          MEETING_MOM_PROCESSING_KEY,
+        );
+        if (!raw) break;
+        const [meetingId, attemptRaw] = raw.split(':');
+        const attempt = Number(attemptRaw ?? '0') || 0;
+        try {
+          const result = await this.processMeeting(meetingId);
+          if (result?.status === 'failed' && attempt + 1 < MOM_MAX_ATTEMPTS) {
+            await this.redis.rpush(
+              MEETING_MOM_QUEUE_KEY,
+              `${meetingId}:${attempt + 1}`,
+            );
+          }
+        } catch (err) {
+          if (attempt + 1 < MOM_MAX_ATTEMPTS) {
+            await this.redis.rpush(
+              MEETING_MOM_QUEUE_KEY,
+              `${meetingId}:${attempt + 1}`,
+            );
+          }
+          this.logger.warn(
+            `MoM job ${meetingId} failed: ${(err as Error).message}`,
+          );
+        } finally {
+          await this.redis.lrem(MEETING_MOM_PROCESSING_KEY, 1, raw);
+        }
       }
     } catch (err) {
       this.logger.warn(`MoM queue drain failed: ${(err as Error).message}`);
     } finally {
       this.running = false;
     }
+  }
+
+  @Cron('*/60 * * * * *')
+  async rescanStalePending(): Promise<void> {
+    const cutoff = new Date(Date.now() - MOM_STALE_PENDING_MS);
+    const stale = await this.minutesRepo.find({
+      where: { status: 'pending' },
+    });
+    for (const row of stale) {
+      const updatedAt = row.updatedAt ?? row.createdAt;
+      if (updatedAt && updatedAt.getTime() > cutoff.getTime()) continue;
+      await this.redis.rpush(MEETING_MOM_QUEUE_KEY, `${row.meetingId}:0`);
+    }
+  }
+
+  async regenerate(meeting: Meeting): Promise<MeetingMinutes> {
+    const existing = await this.minutesRepo.findOne({
+      where: { meetingId: meeting.id },
+    });
+    if (existing) {
+      existing.status = 'pending';
+      existing.failureReason = null;
+      await this.minutesRepo.save(existing);
+    }
+    return this.enqueue(meeting, { force: true });
   }
 
   async processMeeting(meetingId: string): Promise<MeetingMinutes | null> {
@@ -108,6 +164,12 @@ export class MeetingMomJobService {
         /\bfollow[- ]?up\b/i,
         /\bwill\b/i,
         /\bneed to\b/i,
+        /\bI'll\b/i,
+        /\bwe(?:'ll| will)\b/i,
+        /\bowner\b/i,
+        /\bassign(?:ed|s)?\b/i,
+        /\bdue\b/i,
+        /\bby (?:monday|tuesday|wednesday|thursday|friday|tomorrow|eod)\b/i,
       ]);
       const engagement = await this.pollsService.exportSnapshot(meetingId);
       minutes.polls = engagement.polls;

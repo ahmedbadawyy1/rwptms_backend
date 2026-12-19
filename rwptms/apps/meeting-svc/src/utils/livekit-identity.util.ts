@@ -3,6 +3,7 @@ export type LivekitIdentityKind =
   | 'portal_device'
   | 'guest'
   | 'meet_host'
+  | 'meet_user'
   | 'legacy_user';
 
 export interface ParsedLivekitIdentity {
@@ -36,6 +37,10 @@ export function parseLivekitIdentity(identity: string): ParsedLivekitIdentity {
 
   if (raw.startsWith('host-')) {
     return { kind: 'meet_host', participantId: raw.slice('host-'.length) };
+  }
+
+  if (raw.startsWith('user-')) {
+    return { kind: 'meet_user', participantId: raw.slice('user-'.length) };
   }
 
   if (raw.startsWith('u:')) {

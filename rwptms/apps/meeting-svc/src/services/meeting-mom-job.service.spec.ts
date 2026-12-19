@@ -16,6 +16,7 @@ describe('MeetingMomJobService', () => {
   const chatAuditRepo = { find: jest.fn() };
   const minutesRepo = {
     findOne: jest.fn(),
+    find: jest.fn(),
     save: jest.fn(),
     create: jest.fn((row) => row),
   };
@@ -23,6 +24,8 @@ describe('MeetingMomJobService', () => {
   const redis = {
     rpush: jest.fn(),
     lpop: jest.fn(),
+    lmove: jest.fn(),
+    lrem: jest.fn(),
   };
   const pollsService = {
     exportSnapshot: jest.fn().mockResolvedValue({ polls: [], questions: [] }),
@@ -68,7 +71,7 @@ describe('MeetingMomJobService', () => {
   it('creates a pending minutes row and queues the meeting', async () => {
     const minutes = await service.enqueue(meeting);
     expect(minutes.status).toBe('pending');
-    expect(redis.rpush).toHaveBeenCalledWith(MEETING_MOM_QUEUE_KEY, meeting.id);
+    expect(redis.rpush).toHaveBeenCalledWith(MEETING_MOM_QUEUE_KEY, `${meeting.id}:0`);
   });
 
   it('summarizes transcript and chat into a ready minutes record', async () => {
@@ -86,5 +89,41 @@ describe('MeetingMomJobService', () => {
     expect(ready?.decisions?.length).toBeGreaterThan(0);
     expect(ready?.actionItems?.length).toBeGreaterThan(0);
     expect(minutesRepo.save).toHaveBeenCalled();
+  });
+
+  it('acks a queued job only after processing succeeds', async () => {
+    redis.lmove
+      .mockResolvedValueOnce(`${meeting.id}:0`)
+      .mockResolvedValueOnce(null);
+    minutesRepo.findOne.mockResolvedValue({
+      id: 'min-1',
+      meetingId: meeting.id,
+      status: 'pending',
+      summary: null,
+      decisions: [],
+      actionItems: [],
+    });
+    await service.drainQueue();
+    expect(redis.lmove).toHaveBeenCalledWith(
+      MEETING_MOM_QUEUE_KEY,
+      'meeting:mom:processing',
+    );
+    expect(redis.lrem).toHaveBeenCalledWith(
+      'meeting:mom:processing',
+      1,
+      `${meeting.id}:0`,
+    );
+  });
+
+  it('requeues ready minutes when a moderator regenerates', async () => {
+    minutesRepo.findOne.mockResolvedValue({
+      id: 'min-1',
+      meetingId: meeting.id,
+      status: 'ready',
+      summary: 'old',
+    });
+    const minutes = await service.regenerate(meeting);
+    expect(minutes.status).toBe('pending');
+    expect(redis.rpush).toHaveBeenCalledWith(MEETING_MOM_QUEUE_KEY, `${meeting.id}:0`);
   });
 });

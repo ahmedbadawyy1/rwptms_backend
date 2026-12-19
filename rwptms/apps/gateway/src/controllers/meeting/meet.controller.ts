@@ -777,6 +777,22 @@ export class MeetController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Post('meetings/:meetingId/minutes/regenerate')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Regenerate minutes of meeting (Meet host/co-host)' })
+  async regenerateMinutes(
+    @Param('meetingId') meetingId: string,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    const data = await firstValueFrom(
+      this.meetingClient.send(NATS_PATTERNS.MEETING.MINUTES_REGENERATE, {
+        meetingId,
+        taskioIdentityId: req.user.taskioIdentityId,
+      }),
+    );
+    return wrapResponse(data, undefined, this.reqId(req));
+  }
+
   @Post('meetings/:meetingId/breakouts')
   @UseGuards(MeetJwtAuthGuard)
   @ApiOperation({ summary: 'Create breakout rooms (Meet host/co-host)' })
@@ -827,9 +843,24 @@ export class MeetController {
     return wrapResponse(data, undefined, this.reqId(req));
   }
 
+  @Patch('meetings/:meetingId/breakouts/:bid/assign')
+  @UseGuards(MeetJwtAuthGuard)
+  @ApiOperation({ summary: 'Assign a participant to a breakout (Meet host/co-host)' })
+  async assignBreakout(
+    @Param('meetingId') meetingId: string,
+    @Param('bid') _bid: string,
+    @Body() body: MoveBreakoutDto,
+    @Req() req: { user: IMeetAuthUser; requestId?: string },
+  ) {
+    return this.moveBreakout(meetingId, body, req);
+  }
+
   @Post('meetings/:meetingId/breakouts/move')
   @UseGuards(MeetJwtAuthGuard)
-  @ApiOperation({ summary: 'Move a participant between breakouts (Meet host/co-host)' })
+  @ApiOperation({
+    summary: 'Move a participant between breakouts (deprecated alias)',
+    deprecated: true,
+  })
   async moveBreakout(
     @Param('meetingId') meetingId: string,
     @Body() body: MoveBreakoutDto,

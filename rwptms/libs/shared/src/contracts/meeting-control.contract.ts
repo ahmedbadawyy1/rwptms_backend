@@ -13,6 +13,8 @@ export const MEETING_INTENT_TOPIC = 'meeting.intent' as const;
 export const MEETING_CAPTIONS_TOPIC = 'meeting.captions' as const;
 export const MEETING_POLLS_TOPIC = 'meeting.polls' as const;
 export const MEETING_QA_TOPIC = 'meeting.qa' as const;
+export const MEETING_REACTIONS_TOPIC = 'meeting.reactions' as const;
+export const MEETING_BREAKOUT_TOPIC = 'meeting.breakout' as const;
 
 export const MEETING_CONTROL_TOPICS = [
   MEETING_CONTROL_TOPIC,
@@ -21,6 +23,8 @@ export const MEETING_CONTROL_TOPICS = [
   MEETING_CAPTIONS_TOPIC,
   MEETING_POLLS_TOPIC,
   MEETING_QA_TOPIC,
+  MEETING_REACTIONS_TOPIC,
+  MEETING_BREAKOUT_TOPIC,
 ] as const;
 
 export type MeetingControlTopic = (typeof MEETING_CONTROL_TOPICS)[number];
@@ -38,7 +42,9 @@ export interface MeetingControlServerPacket {
   origin: typeof MEETING_CONTROL_ORIGIN_SERVER;
   meetingId: string;
   seq: number;
-  ts: number;
+  /** ISO-8601 timestamp. Numeric `tsMs` is kept for clients that still read a number. */
+  ts: string | number;
+  tsMs?: number;
   [key: string]: unknown;
 }
 
@@ -64,6 +70,7 @@ export const MEETING_CONTROL_TYPES = {
   PARTICIPANT_KICKED: 'meeting.participant_kicked',
   WAITING_UPDATED: 'meeting.waiting_updated',
   ROOM_LOCKED: 'meeting.room_locked',
+  LOCK_CHANGED: 'meeting.lock_changed',
   RECORDING_STATE: 'meeting.recording_state',
   HOST_CHANGED: 'meeting.host_changed',
   HOST_RECONNECTING: 'meeting.host_reconnecting',
@@ -72,12 +79,15 @@ export const MEETING_CONTROL_TYPES = {
   ROLE_CHANGED: 'meeting.role_changed',
   CHAT_MESSAGE: 'meeting.chat.message',
   HAND_CHANGED: 'meeting.hand_changed',
+  HANDS_LOWERED_ALL: 'meeting.hands_lowered_all',
   REACTION: 'meeting.reaction',
   JOIN_BEFORE_HOST_ADMITTED: 'meeting.join_before_host.admitted',
   ENDED: 'meeting.ended',
   CAPTION: 'meeting.caption',
-  TRANSCRIPTION_STATE: 'meeting.transcription_state',
+  TRANSCRIPTION_STATE: 'meeting.transcription.state',
+  TRANSCRIPTION_STATE_LEGACY: 'meeting.transcription_state',
   BREAKOUT_OPENED: 'meeting.breakout.opened',
+  BREAKOUT_ASSIGNED: 'meeting.breakout.assigned',
   BREAKOUT_MOVED: 'meeting.breakout.moved',
   BREAKOUT_BROADCAST: 'meeting.breakout.broadcast',
   BREAKOUT_WARNING: 'meeting.breakout.warning',

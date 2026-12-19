@@ -113,6 +113,15 @@ describe('MeetingBanService', () => {
     await expect(service.assertNotBanned(meetingId, participant)).resolves.toBeUndefined();
   });
 
+  it('keys anonymous guest bans by the signed device hash', () => {
+    expect(
+      banKeysForParticipant({
+        ...participant,
+        guestDeviceHash: 'abc123',
+      }),
+    ).toEqual(expect.arrayContaining(['guestdevice:abc123']));
+  });
+
   it('blocks a returning guest by email even after a new participant row is created', async () => {
     await service.banParticipant({
       meetingId,

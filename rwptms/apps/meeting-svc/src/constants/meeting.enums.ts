@@ -109,6 +109,8 @@ export interface MeetingSettings {
    * Default `org`: host/co-host plus workspace org members.
    */
   transcriptAccess?: 'hosts' | 'org' | 'participants';
+  /** When false, participants cannot return to main while breakouts are open. Default true. */
+  allowBreakoutReturn?: boolean;
 }
 
 export type {

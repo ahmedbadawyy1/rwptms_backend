@@ -273,6 +273,26 @@ describe('MeetingSessionService', () => {
     expect(other.result).toBe('taken');
   });
 
+  it('patches whiteboard permission fields without rewriting the whole session', async () => {
+    const meetingId = nextMeetingId();
+    await sessions.getOrCreate(meetingId, 'org-1');
+    await sessions.addParticipant(meetingId, 'org-1', participant('keep-me'));
+    await sessions.patchWhiteboardPermissions(meetingId, 'org-1', {
+      whiteboardEditorId: 'editor-1',
+      whiteboardWriteRequests: [
+        {
+          participantId: 'p-1',
+          displayName: 'Pat',
+          requestedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const session = await sessions.get(meetingId);
+    expect(session?.whiteboardEditorId).toBe('editor-1');
+    expect(session?.whiteboardWriteRequests).toHaveLength(1);
+    expect(session?.participants['keep-me']?.participantId).toBe('keep-me');
+  });
+
   it('prunes a stale device only when its identity is absent from LiveKit', async () => {
     const meetingId = nextMeetingId();
     const staleAt = new Date(Date.now() - DEVICE_SESSION_STALE_MS - 1_000).toISOString();

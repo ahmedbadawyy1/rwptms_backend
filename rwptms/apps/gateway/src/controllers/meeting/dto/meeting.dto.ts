@@ -464,11 +464,26 @@ export class RefreshPublicMeetingTokenDto {
   ticketId?: string;
 
   @ApiPropertyOptional({
+    description:
+      'Waiting-room ticket secret. Required whenever refresh uses ticketId.',
+  })
+  @IsOptional()
+  @IsString()
+  ticketSecret?: string;
+
+  @ApiPropertyOptional({
     description: 'Host secret for public host refresh.',
   })
   @IsOptional()
   @IsString()
   hostSecret?: string;
+
+  @ApiPropertyOptional({
+    description: 'Signed anonymous-guest device token issued on first join.',
+  })
+  @IsOptional()
+  @IsString()
+  guestDeviceToken?: string;
 }
 
 export class ScreenShareClaimDto {
@@ -543,4 +558,12 @@ export class GuestJoinMeetingDto {
   @IsString()
   @MaxLength(12)
   passcode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Signed guest device token from a previous join. Also accepted via the taskio_meet_guest cookie.',
+  })
+  @IsOptional()
+  @IsString()
+  guestDeviceToken?: string;
 }

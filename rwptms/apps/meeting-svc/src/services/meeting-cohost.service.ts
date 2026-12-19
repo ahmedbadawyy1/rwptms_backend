@@ -11,6 +11,7 @@ import {
   updateLivekitParticipantGrant,
   type LivekitConfig,
 } from '@rwptms/shared';
+import { mergeLivekitParticipantMetadata } from '../utils/livekit-metadata.util';
 import { Meeting, MeetingParticipant } from '../entities';
 import { verifyHostSecret } from '../utils/host-secret.util';
 import { MeetingHostService } from './meeting-host.service';
@@ -195,11 +196,16 @@ export class MeetingCohostService {
           meeting.livekitRoom,
           identity,
           {
-            metadata: JSON.stringify({
-              role,
-              participantId: participant.id,
-              identityType: participant.identityType,
-            }),
+            metadata: await mergeLivekitParticipantMetadata(
+              this.livekit,
+              meeting.livekitRoom,
+              identity,
+              {
+                role,
+                participantId: participant.id,
+                identityType: participant.identityType,
+              },
+            ),
             roomAdmin: role === 'co_host',
             canPublishSources: sources,
           },
@@ -236,10 +242,12 @@ export class MeetingCohostService {
     if (!identities.size) {
       if (participant.identityType === 'GUEST') {
         identities.add(`guest-${participant.id}`);
-      } else if (!participant.userId) {
+      } else if (participant.userId) {
+        identities.add(`u:${participant.userId}`);
+      } else if (participant.role === 'host') {
         identities.add(`host-${participant.id}`);
       } else {
-        identities.add(`u:${participant.userId}`);
+        identities.add(`user-${participant.id}`);
       }
     }
     return [...identities];
@@ -250,6 +258,10 @@ export class MeetingCohostService {
     participant: MeetingParticipant,
     role: 'co_host' | 'attendee',
   ): Promise<void> {
+    const identities = await this.identitiesForParticipant(
+      meeting.id,
+      participant,
+    );
     try {
       await sendLivekitRoomData(
         this.livekit,
@@ -258,6 +270,7 @@ export class MeetingCohostService {
           type: MEETING_CONTROL_TYPES.ROLE_CHANGED,
           meetingId: meeting.id,
           participantId: participant.id,
+          identity: identities[0] ?? null,
           role,
         },
         MEETING_CONTROL_TOPIC,

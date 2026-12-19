@@ -7,6 +7,7 @@ import { Repository } from 'typeorm';
 import {
   MEETING_CONTROL_TOPIC,
   MEETING_CONTROL_TYPES,
+  MEETING_REACTIONS_TOPIC,
   MEETING_INTENT_TOPIC,
   MEETING_INTENT_TYPE_PREFIX,
   MEETING_REACTION_EMOJIS,
@@ -21,7 +22,7 @@ import { resolveMeetingFromJoinToken } from '../utils/resolve-meeting-from-join-
 import { MeetingHostService } from './meeting-host.service';
 import { MeetingSessionService } from './meeting-session.service';
 import { RedisService } from './redis.service';
-import { parseLivekitIdentity } from '../utils/livekit-identity.util';
+import { isUuid, parseLivekitIdentity } from '../utils/livekit-identity.util';
 
 const REACTION_RATE_LIMIT = 5;
 const MEETING_REFRESH_SECRET_PREFIX = 'meeting:refresh-secret:';
@@ -88,9 +89,12 @@ export class MeetingReactionsService {
 
   async lowerAll(access: MeetingActorAccess): Promise<Record<string, unknown>> {
     const meeting = await this.requireModerator(access);
+    const actor = await this.requireActor(access).catch(() => null);
     const handsRaised = await this.sessionService.clearHands(meeting.id);
     await this.publishHands(meeting, {
+      type: MEETING_CONTROL_TYPES.HANDS_LOWERED_ALL,
       participantId: null,
+      byParticipantId: actor?.participant.id ?? null,
       identity: null,
       raised: false,
       lowerAll: true,
@@ -124,7 +128,7 @@ export class MeetingReactionsService {
         this.livekit,
         meeting.livekitRoom,
         payload,
-        MEETING_CONTROL_TOPIC,
+        MEETING_REACTIONS_TOPIC,
       );
     } catch (err) {
       this.logger.warn(
@@ -134,6 +138,10 @@ export class MeetingReactionsService {
     return payload;
   }
 
+  /**
+   * LiveKit does not emit a `data_received` webhook in current server versions.
+   * This path is kept for deployments that forward intent packets to meeting-svc.
+   */
   async handleIntent(input: {
     meeting: Meeting;
     identity: string;
@@ -179,11 +187,14 @@ export class MeetingReactionsService {
         this.livekit,
         meeting.livekitRoom,
         {
-          type: MEETING_CONTROL_TYPES.HAND_CHANGED,
+          type:
+            body.type === MEETING_CONTROL_TYPES.HANDS_LOWERED_ALL
+              ? MEETING_CONTROL_TYPES.HANDS_LOWERED_ALL
+              : MEETING_CONTROL_TYPES.HAND_CHANGED,
           meetingId: meeting.id,
           ...body,
         },
-        MEETING_CONTROL_TOPIC,
+        MEETING_REACTIONS_TOPIC,
       );
     } catch (err) {
       this.logger.warn(
@@ -207,10 +218,19 @@ export class MeetingReactionsService {
   ): Promise<void> {
     const key = `meeting:reaction-rl:${meetingId}:${participantId}`;
     try {
-      const count = await this.redis.incr(key);
-      if (count === 1) {
-        await this.redis.expire(key, 1);
-      }
+      const count = Number(
+        await this.redis.eval(
+          `
+          local n = redis.call('INCR', KEYS[1])
+          if n == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+          end
+          return n
+          `,
+          [key],
+          [1],
+        ),
+      );
       if (count > REACTION_RATE_LIMIT) {
         throw new RpcException({
           code: 'RATE_LIMITED',
@@ -397,12 +417,12 @@ export class MeetingReactionsService {
       });
     }
     const parsed = parseLivekitIdentity(identity);
-    if (parsed?.participantId) {
+    if (parsed?.participantId && isUuid(parsed.participantId)) {
       return this.participantRepo.findOne({
         where: { id: parsed.participantId, meetingId },
       });
     }
-    if (parsed?.userId) {
+    if (parsed?.userId && isUuid(parsed.userId)) {
       return this.participantRepo.findOne({
         where: { meetingId, userId: parsed.userId },
       });

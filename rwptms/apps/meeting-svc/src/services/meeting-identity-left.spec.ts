@@ -185,7 +185,7 @@ describe('MeetingService LiveKit identity leave', () => {
     expect(leftAtExecute).not.toHaveBeenCalled();
   });
 
-  it('ignores a displaced leave that arrives before the new join sid is bound', async () => {
+  it('processes a leave when the current device sid is still unbound', async () => {
     const meetingId = nextMeetingId();
     const userId = randomUUID();
     const participantId = randomUUID();
@@ -214,9 +214,33 @@ describe('MeetingService LiveKit identity leave', () => {
       'PA_A',
     );
 
-    expect(result.personLeft).toBe(false);
-    expect(await sessions.getDeviceBySessionId(meetingId, 'session-b')).toBeTruthy();
-    expect(leftAtExecute).not.toHaveBeenCalled();
+    expect(result.personLeft).toBe(true);
+    expect(await sessions.getDeviceBySessionId(meetingId, 'session-b')).toBeNull();
+    expect(leftAtExecute).toHaveBeenCalled();
+  });
+
+  it('does not rebind a late join for a displaced connection', async () => {
+    const meetingId = nextMeetingId();
+    const userId = randomUUID();
+    const participantId = randomUUID();
+    const identity = primaryLivekitIdentity(userId);
+    await sessions.upsertDeviceSession(
+      meetingId,
+      'org-1',
+      device({
+        sessionId: 'session-b',
+        participantId,
+        userId,
+        identity,
+        livekitSid: 'PA_B',
+      }),
+    );
+
+    await service.onLivekitParticipantJoined(meetingId, identity, 'PA_A');
+
+    expect(await sessions.getDeviceBySessionId(meetingId, 'session-b')).toMatchObject({
+      livekitSid: 'PA_B',
+    });
   });
 
   it('marks the participant left when the current device sid leaves', async () => {
@@ -387,6 +411,37 @@ describe('MeetingService LiveKit identity leave', () => {
     expect(leftAtExecute).toHaveBeenCalled();
     expect(whereCalls.some((params) => params.uid === identity)).toBe(false);
     expect(whereCalls.some((params) => params.pid === participantId)).toBe(true);
+    expect(hostLeft).toHaveBeenCalledWith(meetingId, participantId);
+    hostLeft.mockRestore();
+  });
+
+  it('marks a Taskio user-<pid> identity left and transfers host when they are host', async () => {
+    const meetingId = nextMeetingId();
+    const participantId = randomUUID();
+    const identity = `user-${participantId}`;
+    rememberParticipant({
+      id: participantId,
+      meetingId,
+      userId: null,
+      role: 'host',
+      identityType: 'TASKIO_USER',
+    });
+    await sessions.addParticipant(meetingId, 'org-1', {
+      participantId,
+      userId: null,
+      displayName: 'Taskio Host',
+      identity,
+      joinedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const hostLeft = jest.spyOn(service, 'handleHostLeft').mockResolvedValue();
+
+    const result = await service.onLivekitIdentityLeft(meetingId, identity);
+
+    expect(result.personLeft).toBe(true);
+    expect(await sessions.listParticipants(meetingId)).toHaveLength(0);
+    expect(leftAtExecute).toHaveBeenCalled();
+    expect(whereCalls.some((params) => params.pid === participantId)).toBe(true);
+    expect(whereCalls.some((params) => params.uid === identity)).toBe(false);
     expect(hostLeft).toHaveBeenCalledWith(meetingId, participantId);
     hostLeft.mockRestore();
   });
@@ -567,6 +622,52 @@ describe('MeetingService host leave while breakouts are open', () => {
       meetingId,
       identity,
     );
+    expect(result.personLeft).toBe(true);
+    expect(hostLeft).toHaveBeenCalledWith(meetingId, participantId);
+    hostLeft.mockRestore();
+  });
+
+  it('bypasses breakout suppression and starts host transfer when forced', async () => {
+    const meetingId = nextMeetingId();
+    const userId = randomUUID();
+    const participantId = randomUUID();
+    const identity = primaryLivekitIdentity(userId);
+    participants.set(participantId, {
+      id: participantId,
+      meetingId,
+      userId,
+      role: 'host',
+    });
+    await sessions.addParticipant(meetingId, 'org-1', {
+      participantId,
+      userId,
+      displayName: 'Host',
+      identity,
+      joinedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await sessions.upsertDeviceSession(
+      meetingId,
+      'org-1',
+      device({
+        sessionId: 'session-host-force',
+        participantId,
+        userId,
+        identity,
+        livekitSid: 'PA_HOST_FORCE',
+      }),
+    );
+    breakoutService.shouldSuppressMainLeave.mockClear();
+    breakoutService.shouldSuppressMainLeave.mockResolvedValue(true);
+    const hostLeft = jest.spyOn(service, 'handleHostLeft').mockResolvedValue();
+
+    const result = await service.onLivekitIdentityLeft(
+      meetingId,
+      identity,
+      'PA_HOST_FORCE',
+      { force: true },
+    );
+
+    expect(breakoutService.shouldSuppressMainLeave).not.toHaveBeenCalled();
     expect(result.personLeft).toBe(true);
     expect(hostLeft).toHaveBeenCalledWith(meetingId, participantId);
     hostLeft.mockRestore();

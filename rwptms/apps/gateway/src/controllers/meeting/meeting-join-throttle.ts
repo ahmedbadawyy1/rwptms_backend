@@ -23,16 +23,39 @@ export function meetingJoinThrottle(): {
   };
 }
 
+/**
+ * Client IP after Express `trust proxy` has resolved trusted hops.
+ * Never read a raw client-supplied X-Forwarded-For value.
+ */
 export function meetingClientIp(req: {
   ip?: string;
   headers?: Record<string, string | string[] | undefined>;
 }): string {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const first =
-    typeof forwarded === 'string'
-      ? forwarded.split(',')[0]?.trim()
-      : Array.isArray(forwarded)
-        ? forwarded[0]?.split(',')[0]?.trim()
-        : '';
-  return first || req.ip?.trim() || 'unknown';
+  return req.ip?.trim() || 'unknown';
+}
+
+export const MEET_GUEST_DEVICE_COOKIE = 'taskio_meet_guest';
+
+export function readGuestDeviceToken(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  body?: { guestDeviceToken?: string };
+}): string | undefined {
+  const fromBody = req.body?.guestDeviceToken?.trim();
+  if (fromBody) return fromBody;
+  const raw = req.headers?.cookie;
+  const cookie = Array.isArray(raw) ? raw.join(';') : raw;
+  if (!cookie) return undefined;
+  for (const part of cookie.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === MEET_GUEST_DEVICE_COOKIE) {
+      const value = rest.join('=').trim();
+      return value ? decodeURIComponent(value) : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function guestDeviceCookieHeader(token: string): string {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${MEET_GUEST_DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`;
 }

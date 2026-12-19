@@ -356,6 +356,7 @@ describe('MeetingHostService', () => {
       expect.objectContaining({
         type: 'meeting.host_changed',
         reason: 'grace_cancelled',
+        hostParticipantId: originalHostId,
       }),
       'meeting.control',
     );
@@ -399,6 +400,24 @@ describe('MeetingHostService', () => {
     await redis.del(meetingHostGraceKey(meetingId));
     expect(await host.evaluateHostTransfer(meetingId)).toBe(false);
     expect(participants.get(originalHostId)?.role).toBe('host');
+  });
+
+  it('does not release a host-transfer lock owned by another holder', async () => {
+    const { meetingId } = seedMeeting();
+    const key = meetingHostTransferLockKey(meetingId);
+    await redis.setNxPx(key, 'owner-a', 5000);
+    await redis.eval(
+      `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`,
+      [key],
+      ['owner-b'],
+    );
+    expect(await redis.get(key)).toBe('owner-a');
+    await redis.eval(
+      `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`,
+      [key],
+      ['owner-a'],
+    );
+    expect(await redis.get(key)).toBeNull();
   });
 
   it('lets only one of two concurrent evaluations transfer host', async () => {

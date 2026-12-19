@@ -34,6 +34,13 @@ describe('parseLivekitIdentity', () => {
     });
   });
 
+  it('parses Taskio Meet attendee identity user-<pid>', () => {
+    expect(parseLivekitIdentity(`user-${PARTICIPANT_ID}`)).toEqual({
+      kind: 'meet_user',
+      participantId: PARTICIPANT_ID,
+    });
+  });
+
   it('parses a bare legacy userId', () => {
     expect(parseLivekitIdentity(USER_ID)).toEqual({
       kind: 'legacy_user',
@@ -64,6 +71,10 @@ describe('parseLivekitIdentity', () => {
       kind: 'meet_host',
       participantId: '',
     });
+    expect(parseLivekitIdentity('user-')).toEqual({
+      kind: 'meet_user',
+      participantId: '',
+    });
   });
 
   it('treats empty and non-prefixed garbage as legacy_user', () => {
@@ -85,6 +96,7 @@ describe('parseLivekitIdentity', () => {
     expect(isUuid(USER_ID)).toBe(true);
     expect(isUuid(`host-${PARTICIPANT_ID}`)).toBe(false);
     expect(isUuid(`u:${USER_ID}`)).toBe(false);
+    expect(isUuid(`user-${PARTICIPANT_ID}`)).toBe(false);
     expect(isUuid('user-1')).toBe(false);
     expect(isUuid('')).toBe(false);
     expect(isUuid(null)).toBe(false);
