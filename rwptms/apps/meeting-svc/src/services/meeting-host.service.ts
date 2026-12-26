@@ -418,21 +418,39 @@ export class MeetingHostService implements OnModuleInit, OnModuleDestroy {
     const state = await this.ensureHostState(meetingId);
     if (!state) return;
 
+    // A join API call issues a token before the browser is actually in the
+    // room. Cancelling grace on that call lets a leave-then-rejoin race keep
+    // host with someone who already left, so the remaining people never
+    // receive host.
+    const present = await this.participantIsLive(meeting, participantId);
+
     if (
       state.activeHostParticipantId === participantId &&
       (await this.redis.exists(meetingHostGraceKey(meetingId)))
     ) {
-      await this.cancelGrace(meeting, 'grace_cancelled');
+      if (present) {
+        await this.cancelGrace(meeting, 'grace_cancelled');
+      }
       return;
     }
 
     if (
       this.reclaimPolicy === 'auto' &&
       state.originalHostParticipantId === participantId &&
-      state.activeHostParticipantId !== participantId
+      state.activeHostParticipantId !== participantId &&
+      present
     ) {
       await this.reclaimOriginalHost(meeting, state);
     }
+  }
+
+  private async participantIsLive(
+    meeting: Meeting,
+    participantId: string,
+  ): Promise<boolean> {
+    const liveIdentities = await this.listConnectedIdentities(meeting);
+    if (!liveIdentities) return false;
+    return this.hostIsPresent(meeting.id, participantId, liveIdentities);
   }
 
   async onIdentityJoined(meetingId: string, identity: string): Promise<void> {

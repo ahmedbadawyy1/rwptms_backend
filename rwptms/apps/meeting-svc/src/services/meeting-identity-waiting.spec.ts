@@ -36,6 +36,48 @@ describe('MeetingIdentityService waiting room', () => {
     ).toBe(false);
   });
 
+  it('lets the meeting organizer rejoin without the waiting room', () => {
+    const owned = {
+      ...meeting,
+      organizerIdentityId: 'ident-host',
+    } as Meeting;
+    expect(
+      service.shouldUseWaitingRoom(owned, {
+        role: 'attendee',
+        identityType: 'TASKIO_USER',
+        taskioIdentityId: 'ident-host',
+      } as MeetingParticipant),
+    ).toBe(false);
+    expect(
+      service.shouldUseWaitingRoom(owned, {
+        role: 'attendee',
+        identityType: 'TASKIO_USER',
+        taskioIdentityId: 'ident-other',
+      } as MeetingParticipant),
+    ).toBe(true);
+  });
+
+  it('lets a participant who already joined come back after leaving', () => {
+    expect(
+      service.shouldUseWaitingRoom(meeting, {
+        role: 'attendee',
+        identityType: 'TASKIO_USER',
+        joinedAt: new Date('2026-12-27T00:00:00.000Z'),
+        leftAt: new Date('2026-12-27T00:10:00.000Z'),
+        lifecycleStatus: 'joined',
+      } as MeetingParticipant),
+    ).toBe(false);
+    expect(
+      service.shouldUseWaitingRoom(meeting, {
+        role: 'attendee',
+        identityType: 'GUEST',
+        joinedAt: new Date('2026-12-27T00:00:00.000Z'),
+        leftAt: new Date('2026-12-27T00:10:00.000Z'),
+        lifecycleStatus: 'joined',
+      } as MeetingParticipant),
+    ).toBe(false);
+  });
+
   it('still queues attendees when the waiting room is enabled', () => {
     expect(
       service.shouldUseWaitingRoom(meeting, {

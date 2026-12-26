@@ -306,6 +306,35 @@ describe('MeetingHostService', () => {
     listLivekit.mockResolvedValue(identities.map((identity) => ({ identity })));
   }
 
+  it('keeps host grace when a rejoin token is issued before the host is back in the room', async () => {
+    const { meeting, meetingId, hostUserId, originalHostId } = seedMeeting();
+    const hostRow = addParticipantRow(meetingId, {
+      id: originalHostId,
+      userId: hostUserId,
+      role: 'host',
+      displayName: 'Host',
+    });
+    const guest = addParticipantRow(meetingId, {
+      id: randomUUID(),
+      role: 'attendee',
+      displayName: 'Guest',
+    });
+    await seat(meeting, hostRow, `u:${hostUserId}`, '2026-01-01T00:00:00.000Z');
+    await seat(meeting, guest, `guest-${guest.id}`, '2026-01-01T00:01:00.000Z');
+    liveFromRoster([`guest-${guest.id}`]);
+
+    await host.handleHostLeft(meetingId, originalHostId);
+    expect(await redis.exists(meetingHostGraceKey(meetingId))).toBe(true);
+
+    await host.onParticipantJoined(meetingId, originalHostId);
+
+    expect(await redis.exists(meetingHostGraceKey(meetingId))).toBe(true);
+    await redis.del(meetingHostGraceKey(meetingId));
+    expect(await host.evaluateHostTransfer(meetingId)).toBe(true);
+    expect(participants.get(guest.id)?.role).toBe('host');
+    expect(participants.get(originalHostId)?.role).toBe('attendee');
+  });
+
   it('does not transfer when the host reconnects during the 15s grace', async () => {
     const { meeting, meetingId, hostUserId, originalHostId } = seedMeeting();
     const hostRow = addParticipantRow(meetingId, {

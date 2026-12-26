@@ -258,6 +258,8 @@ export class MeetingSvcController {
       meetingId: string;
       hostSecret?: string;
       taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
     },
   ) {
     return this.meetingService.listWaiting(
@@ -266,6 +268,8 @@ export class MeetingSvcController {
       p.orgId,
       p.hostSecret,
       p.taskioIdentityId,
+      p.participantId,
+      p.sessionSecret,
     );
   }
 
@@ -279,6 +283,8 @@ export class MeetingSvcController {
       ticketId: string;
       hostSecret?: string;
       taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
     },
   ) {
     return this.meetingService.admitWaiting(
@@ -288,6 +294,8 @@ export class MeetingSvcController {
       p.ticketId,
       p.hostSecret,
       p.taskioIdentityId,
+      p.participantId,
+      p.sessionSecret,
     );
   }
 
@@ -301,6 +309,8 @@ export class MeetingSvcController {
       ticketId: string;
       hostSecret?: string;
       taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
     },
   ) {
     return this.meetingService.denyWaiting(
@@ -310,6 +320,8 @@ export class MeetingSvcController {
       p.ticketId,
       p.hostSecret,
       p.taskioIdentityId,
+      p.participantId,
+      p.sessionSecret,
     );
   }
 
@@ -322,6 +334,8 @@ export class MeetingSvcController {
       meetingId: string;
       hostSecret?: string;
       taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
     },
   ) {
     return this.meetingService.admitAllWaiting(
@@ -330,6 +344,8 @@ export class MeetingSvcController {
       p.orgId,
       p.hostSecret,
       p.taskioIdentityId,
+      p.participantId,
+      p.sessionSecret,
     );
   }
 
@@ -781,6 +797,8 @@ export class MeetingSvcController {
       meetingId: string;
       hostSecret?: string;
       taskioIdentityId?: string;
+      participantId?: string;
+      sessionSecret?: string;
     },
   ) {
     return this.meetingService.end(
@@ -789,6 +807,8 @@ export class MeetingSvcController {
       p.orgId,
       p.hostSecret,
       p.taskioIdentityId,
+      p.participantId,
+      p.sessionSecret,
     );
   }
 

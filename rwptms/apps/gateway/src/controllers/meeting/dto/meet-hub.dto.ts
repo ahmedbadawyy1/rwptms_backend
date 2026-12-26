@@ -9,6 +9,7 @@ import {
   IsString,
   IsIn,
   IsUUID,
+  ValidateIf,
   Max,
   MaxLength,
   Min,
@@ -203,6 +204,28 @@ export class HostSecretDto {
   @MinLength(16)
   @MaxLength(128)
   hostSecret!: string;
+}
+
+/** Waiting-room host actions: original hostSecret, or the active host/co-host session. */
+export class HostWaitingAuthDto {
+  @ApiPropertyOptional({ description: 'Host secret from public create.' })
+  @ValidateIf((body: HostWaitingAuthDto) => !body.participantId && !body.sessionSecret)
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  hostSecret?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @ValidateIf((body: HostWaitingAuthDto) => !body.hostSecret)
+  @IsUUID()
+  participantId?: string;
+
+  @ApiPropertyOptional()
+  @ValidateIf((body: HostWaitingAuthDto) => !body.hostSecret)
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  sessionSecret?: string;
 }
 
 export class HostScreenSharePolicyDto extends HostSecretDto {

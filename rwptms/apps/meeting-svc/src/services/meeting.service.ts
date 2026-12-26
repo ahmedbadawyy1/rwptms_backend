@@ -224,6 +224,8 @@ export interface HostAccessOpts {
   orgId?: string;
   hostSecret?: string;
   taskioIdentityId?: string;
+  participantId?: string;
+  sessionSecret?: string;
 }
 
 export interface UpdateMeetingInput {
@@ -435,6 +437,42 @@ export class MeetingService {
       }
       return;
     }
+    if (opts.participantId && opts.sessionSecret) {
+      const ok = await this.verifyRefreshSecret(
+        meeting.id,
+        opts.participantId,
+        opts.sessionSecret,
+      );
+      if (!ok) {
+        throw new RpcException({
+          code: 'UNAUTHORIZED',
+          message: 'Invalid session secret',
+        });
+      }
+      const participant = await this.participantRepo.findOne({
+        where: { id: opts.participantId, meetingId: meeting.id },
+      });
+      if (!participant || participant.leftAt) {
+        throw new RpcException({
+          code: 'FORBIDDEN',
+          message: 'Only the meeting host can perform this action',
+        });
+      }
+      const allowed = hostOnly
+        ? participant.role === 'host' ||
+          (await this.hostService.isActiveHostParticipant(
+            meeting.id,
+            participant.id,
+          ))
+        : await this.participantIsModerator(meeting, participant);
+      if (allowed) {
+        return;
+      }
+      throw new RpcException({
+        code: 'FORBIDDEN',
+        message: 'Only the meeting host can perform this action',
+      });
+    }
     throw new RpcException({
       code: 'FORBIDDEN',
       message: 'Only the meeting host can perform this action',
@@ -445,7 +483,11 @@ export class MeetingService {
     meetingId: string,
     opts: HostAccessOpts,
   ): Promise<Meeting> {
-    if (opts.hostSecret || opts.taskioIdentityId) {
+    if (
+      opts.hostSecret ||
+      opts.taskioIdentityId ||
+      (opts.participantId && opts.sessionSecret)
+    ) {
       const meeting = await this.meetingRepo.findOne({
         where: { id: meetingId },
         relations: ['participants'],
@@ -474,7 +516,11 @@ export class MeetingService {
     meetingId: string,
     opts: HostAccessOpts,
   ): Promise<Meeting> {
-    if (opts.hostSecret || opts.taskioIdentityId) {
+    if (
+      opts.hostSecret ||
+      opts.taskioIdentityId ||
+      (opts.participantId && opts.sessionSecret)
+    ) {
       const meeting = await this.meetingRepo.findOne({
         where: { id: meetingId },
         relations: ['participants'],
@@ -3072,12 +3118,16 @@ export class MeetingService {
     orgId: string | undefined,
     hostSecret?: string,
     taskioIdentityId?: string,
+    participantId?: string,
+    sessionSecret?: string,
   ): Promise<{ success: boolean }> {
     const meeting = await this.getMeetingForActiveHostAccess(meetingId, {
       userId,
       orgId,
       hostSecret,
       taskioIdentityId,
+      participantId,
+      sessionSecret,
     });
     const actor =
       userId ??
@@ -3299,6 +3349,7 @@ export class MeetingService {
     const participant = await this.meetingIdentityService.findOrCreateParticipant(
       meeting,
       joinCtx,
+      guestDevice?.hash ?? null,
     );
     if (guestDevice && participant.identityType === 'GUEST') {
       participant.guestDeviceHash = guestDevice.hash;
@@ -4292,12 +4343,16 @@ export class MeetingService {
     orgId?: string,
     hostSecret?: string,
     taskioIdentityId?: string,
+    participantId?: string,
+    sessionSecret?: string,
   ): Promise<{ waiting: unknown[] }> {
     const meeting = await this.getMeetingForHostAccess(meetingId, {
       userId,
       orgId,
       hostSecret,
       taskioIdentityId,
+      participantId,
+      sessionSecret,
     });
     const tickets = await this.sessionService.listWaitingTickets(meetingId, 'waiting');
     return {
@@ -4319,12 +4374,16 @@ export class MeetingService {
     ticketId: string,
     hostSecret?: string,
     taskioIdentityId?: string,
+    participantId?: string,
+    sessionSecret?: string,
   ): Promise<{ success: boolean }> {
     const meeting = await this.getMeetingForHostAccess(meetingId, {
       userId,
       orgId,
       hostSecret,
       taskioIdentityId,
+      participantId,
+      sessionSecret,
     });
     await this.sessionService.updateWaitingTicket(
       meetingId,
@@ -4343,12 +4402,16 @@ export class MeetingService {
     ticketId: string,
     hostSecret?: string,
     taskioIdentityId?: string,
+    participantId?: string,
+    sessionSecret?: string,
   ): Promise<{ success: boolean }> {
     const meeting = await this.getMeetingForHostAccess(meetingId, {
       userId,
       orgId,
       hostSecret,
       taskioIdentityId,
+      participantId,
+      sessionSecret,
     });
     await this.sessionService.updateWaitingTicket(
       meetingId,
@@ -4366,12 +4429,16 @@ export class MeetingService {
     orgId?: string,
     hostSecret?: string,
     taskioIdentityId?: string,
+    participantId?: string,
+    sessionSecret?: string,
   ): Promise<{ admitted: number }> {
     const meeting = await this.getMeetingForHostAccess(meetingId, {
       userId,
       orgId,
       hostSecret,
       taskioIdentityId,
+      participantId,
+      sessionSecret,
     });
     const tickets = await this.sessionService.listWaitingTickets(meetingId, 'waiting');
     for (const t of tickets) {

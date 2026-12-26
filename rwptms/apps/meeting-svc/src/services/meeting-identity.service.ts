@@ -108,6 +108,7 @@ export class MeetingIdentityService {
   async findOrCreateParticipant(
     meeting: Meeting,
     ctx: JoinIdentityContext,
+    guestDeviceHash?: string | null,
   ): Promise<MeetingParticipant> {
     await this.assertJoinAllowed(meeting, ctx);
 
@@ -166,6 +167,25 @@ export class MeetingIdentityService {
       );
     }
 
+    if (guestDeviceHash) {
+      const previousGuests = await this.participantRepo.find({
+        where: {
+          meetingId: meeting.id,
+          identityType: 'GUEST',
+          guestDeviceHash,
+        },
+        order: { createdAt: 'DESC' },
+      });
+      const existingGuest = previousGuests.find(
+        (row) => row.lifecycleStatus !== 'kicked' && Boolean(row.leftAt),
+      );
+      if (existingGuest) {
+        existingGuest.displayName = ctx.displayName || existingGuest.displayName;
+        existingGuest.email = ctx.email ?? existingGuest.email;
+        return this.participantRepo.save(existingGuest);
+      }
+    }
+
     return this.participantRepo.save(
       this.participantRepo.create({
         meetingId: meeting.id,
@@ -176,6 +196,7 @@ export class MeetingIdentityService {
         lifecycleStatus: 'waiting',
         email: ctx.email ?? null,
         displayName: ctx.displayName,
+        guestDeviceHash: guestDeviceHash ?? null,
         role: 'attendee',
         joinSource: 'link',
         invitedAt: new Date(),
@@ -185,6 +206,19 @@ export class MeetingIdentityService {
 
   shouldUseWaitingRoom(meeting: Meeting, participant: MeetingParticipant): boolean {
     if (participant.role === 'host' || participant.role === 'co_host') {
+      return false;
+    }
+    if (
+      meeting.organizerIdentityId &&
+      participant.taskioIdentityId === meeting.organizerIdentityId
+    ) {
+      return false;
+    }
+    if (
+      participant.joinedAt &&
+      participant.leftAt &&
+      participant.lifecycleStatus !== 'kicked'
+    ) {
       return false;
     }
     const policy = meetingAccessPolicy(meeting);

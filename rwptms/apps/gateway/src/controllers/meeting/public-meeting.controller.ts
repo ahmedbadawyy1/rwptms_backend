@@ -73,7 +73,16 @@ import {
   HostMuteParticipantDto,
   HostScreenSharePolicyDto,
   HostSecretDto,
+  HostWaitingAuthDto,
 } from './dto/meet-hub.dto';
+
+function waitingHostAuth(body: HostWaitingAuthDto) {
+  return {
+    hostSecret: body.hostSecret,
+    participantId: body.participantId,
+    sessionSecret: body.sessionSecret,
+  };
+}
 
 @ApiTags('Meetings — Public')
 @ApiExtraModels(MeetingPublicPreviewResponseDto, MeetingLivekitJoinResponseDto)
@@ -160,16 +169,18 @@ export class PublicMeetingController {
 
   @Post('host/:meetingId/waiting')
   @Throttle({ default: { limit: 180, ttl: 60000 } })
-  @ApiOperation({ summary: 'List waiting guests (hostSecret, no JWT)' })
+  @ApiOperation({
+    summary: 'List waiting guests (hostSecret or host session, no JWT)',
+  })
   async hostWaitingList(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
-    @Body() body: HostSecretDto,
+    @Body() body: HostWaitingAuthDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_LIST, {
         meetingId,
-        hostSecret: body.hostSecret,
+        ...waitingHostAuth(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -177,16 +188,16 @@ export class PublicMeetingController {
 
   @Post('host/:meetingId/waiting/admit-all')
   @Throttle({ default: { limit: 30, ttl: 60000 } })
-  @ApiOperation({ summary: 'Admit all waiting guests (hostSecret)' })
+  @ApiOperation({ summary: 'Admit all waiting guests (hostSecret or host session)' })
   async hostAdmitAll(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
-    @Body() body: HostSecretDto,
+    @Body() body: HostWaitingAuthDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT_ALL, {
         meetingId,
-        hostSecret: body.hostSecret,
+        ...waitingHostAuth(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -194,18 +205,18 @@ export class PublicMeetingController {
 
   @Post('host/:meetingId/waiting/:ticketId/admit')
   @Throttle({ default: { limit: 60, ttl: 60000 } })
-  @ApiOperation({ summary: 'Admit waiting guest (hostSecret)' })
+  @ApiOperation({ summary: 'Admit waiting guest (hostSecret or host session)' })
   async hostAdmit(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
     @Param('ticketId', ParseUUIDPipe) ticketId: string,
-    @Body() body: HostSecretDto,
+    @Body() body: HostWaitingAuthDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_ADMIT, {
         meetingId,
         ticketId,
-        hostSecret: body.hostSecret,
+        ...waitingHostAuth(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -213,18 +224,18 @@ export class PublicMeetingController {
 
   @Post('host/:meetingId/waiting/:ticketId/deny')
   @Throttle({ default: { limit: 60, ttl: 60000 } })
-  @ApiOperation({ summary: 'Deny waiting guest (hostSecret)' })
+  @ApiOperation({ summary: 'Deny waiting guest (hostSecret or host session)' })
   async hostDeny(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
     @Param('ticketId', ParseUUIDPipe) ticketId: string,
-    @Body() body: HostSecretDto,
+    @Body() body: HostWaitingAuthDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.WAITING_DENY, {
         meetingId,
         ticketId,
-        hostSecret: body.hostSecret,
+        ...waitingHostAuth(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
@@ -320,16 +331,18 @@ export class PublicMeetingController {
 
   @Post('host/:meetingId/end')
   @Throttle({ default: { limit: 20, ttl: 60000 } })
-  @ApiOperation({ summary: 'End meeting for everyone (hostSecret)' })
+  @ApiOperation({
+    summary: 'End meeting for everyone (hostSecret or active host session)',
+  })
   async hostEnd(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
-    @Body() body: HostSecretDto,
+    @Body() body: HostWaitingAuthDto,
     @Req() req: { requestId?: string },
   ) {
     const data = await firstValueFrom(
       this.meetingClient.send(NATS_PATTERNS.MEETING.END, {
         meetingId,
-        hostSecret: body.hostSecret,
+        ...waitingHostAuth(body),
       }),
     );
     return wrapResponse(data, undefined, this.reqId(req));
