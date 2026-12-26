@@ -239,6 +239,9 @@ services:
       - '7880:7880'
       - '7881:7881/tcp'
       - '7882:7882/udp'
+      # Embedded TURN/UDP. Browsers that hide local IPs (mic/camera off) need a relay.
+      - '3478:3478/udp'
+      - '52300-52400:52300-52400/udp'
       # WebRTC media (must match rtc.port_range_*). Override via LIVEKIT_RTC_PORT_RANGE_* if host ports are busy.
       - '${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}:${LIVEKIT_RTC_PORT_RANGE_START:-50000}-${LIVEKIT_RTC_PORT_RANGE_END:-60000}/udp'
     # Generate config so local egress + browser can both ICE.
@@ -261,8 +264,18 @@ services:
           port_range_end: $${LIVEKIT_RTC_PORT_RANGE_END:-60000}
           use_external_ip: false
           node_ip: $$NODE_IP
+          enable_loopback_candidate: true
+          # Resolve Chrome mDNS host candidates. Guests who join muted otherwise
+          # only advertise a public address the local server cannot reach.
+          use_mdns: true
           # Avoid advertising STUN/srflx candidates that break Docker Desktop egress ICE.
           stun_servers: []
+        turn:
+          enabled: true
+          udp_port: 3478
+          domain: localhost
+          relay_range_start: 52300
+          relay_range_end: 52400
         redis:
           address: redis:6379
         keys:

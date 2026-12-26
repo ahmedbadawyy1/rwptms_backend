@@ -1,11 +1,20 @@
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import { Transport } from '@nestjs/microservices';
-import { getRequiredConfig, pickLivekitConfigFromEnv } from '@rwptms/shared';
+import {
+  getRequiredConfig,
+  pickLivekitConfigFromEnv,
+  registerLivekitWebhookBodyParser,
+} from '@rwptms/shared';
 import { MeetingSvcModule } from './meeting-svc.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(MeetingSvcModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(
+    MeetingSvcModule,
+    { rawBody: true },
+  );
+  registerLivekitWebhookBodyParser(app);
   const config = app.get(ConfigService);
   // Fail at bootstrap in production if LiveKit credentials are missing or still the dev defaults.
   pickLivekitConfigFromEnv({

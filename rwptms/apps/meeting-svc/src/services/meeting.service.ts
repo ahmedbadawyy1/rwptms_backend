@@ -2343,6 +2343,9 @@ export class MeetingService {
         waitingTicketId: ticketId,
         ticketSecret,
         meetingId: meeting.id,
+        joinToken: meeting.joinToken,
+        meetingCode: meeting.meetingCode,
+        title: meeting.title,
       };
     }
 
@@ -3344,6 +3347,9 @@ export class MeetingService {
         meetingId: meeting.id,
         participantId: participant.id,
         identityType: participant.identityType,
+        joinToken: meeting.joinToken,
+        meetingCode: meeting.meetingCode,
+        title: meeting.title,
         ...(guestDevice ? { guestDeviceToken: guestDevice.token } : {}),
       };
     }
@@ -3436,6 +3442,9 @@ export class MeetingService {
       handsRaised:
         (await this.sessionService.get(meeting.id))?.handsRaised ?? {},
       mediaDefaults: await this.meetingMediaDefaults(meeting, participant),
+      joinToken: meeting.joinToken,
+      meetingCode: meeting.meetingCode,
+      title: meeting.title,
     };
   }
 
@@ -3819,6 +3828,8 @@ export class MeetingService {
             ? primaryLivekitIdentity(participant.userId)
             : `user-${participant.id}`);
 
+    await this.restoreParticipantAfterDrop(meeting, participant, identity);
+
     const isHost =
       participant.role === 'host' ||
       participant.role === 'co_host' ||
@@ -4136,14 +4147,39 @@ export class MeetingService {
         }
       }
     }
-    const roster = await this.sessionService.listParticipants(meetingId);
-    const live = roster.some((p) => p.participantId === participant.id);
-    if (participant.leftAt && !live) {
+    // A LiveKit drop marks leftAt, but the same admitted participant must be
+    // able to refresh back in. A host kick is different: that seat stays closed.
+    if (participant.lifecycleStatus === 'kicked') {
       throw new RpcException({
-        code: 'FORBIDDEN',
-        message: 'You are no longer in this meeting',
+        code: 'PARTICIPANT_REMOVED',
+        message: 'You were removed from this meeting',
       });
     }
+  }
+
+  private async restoreParticipantAfterDrop(
+    meeting: Meeting,
+    participant: MeetingParticipant,
+    identity: string,
+  ): Promise<void> {
+    const roster = await this.sessionService.listParticipants(meeting.id);
+    const live = roster.some((row) => row.participantId === participant.id);
+    const seated =
+      !participant.lifecycleStatus || participant.lifecycleStatus === 'joined';
+    if (!participant.leftAt && live && seated) {
+      return;
+    }
+    participant.leftAt = null;
+    participant.lifecycleStatus = 'joined';
+    participant.joinedAt = participant.joinedAt ?? new Date();
+    await this.participantRepo.save(participant);
+    await this.sessionService.addParticipant(meeting.id, meeting.organizationId, {
+      participantId: participant.id,
+      userId: participant.userId,
+      displayName: participant.displayName || 'Participant',
+      identity,
+      joinedAt: new Date().toISOString(),
+    });
   }
 
   private async issueRefreshSecret(

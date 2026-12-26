@@ -16,6 +16,14 @@ rtc:
   # For cloud meeting recording with livekit-egress on Docker Desktop, docker-compose
   # generates config with LIVEKIT_NODE_IP=<LAN IP> instead of this file.
   node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+  use_mdns: true
+turn:
+  enabled: true
+  udp_port: 3478
+  domain: localhost
+  relay_range_start: 52300
+  relay_range_end: 52400
 # Required for LiveKit Egress workers to register and receive room-composite jobs.
 redis:
   address: redis:6379

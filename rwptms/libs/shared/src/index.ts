@@ -5,6 +5,7 @@ export * from './utils/time-math';
 export * from './utils/person-name';
 export * from './utils/rpc-client-error';
 export * from './utils/livekit';
+export * from './utils/livekit-webhook-body';
 export * from './contracts/meeting-control.contract';
 export * from './utils/ical';
 export * from './interfaces';

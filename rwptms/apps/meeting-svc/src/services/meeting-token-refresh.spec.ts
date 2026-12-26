@@ -84,6 +84,7 @@ describe('MeetingService token refresh', () => {
     identityType: 'WORKSPACE_USER',
     displayName: 'Ada',
     role: 'attendee',
+    lifecycleStatus: 'joined',
     leftAt: null,
   };
 
@@ -93,6 +94,7 @@ describe('MeetingService token refresh', () => {
   };
   const participantRepo = {
     findOne: jest.fn(),
+    save: jest.fn(async (row: typeof participant) => row),
   };
   const sessionService = {
     get: jest.fn().mockResolvedValue({ devices: {}, participants: {} }),
@@ -100,6 +102,7 @@ describe('MeetingService token refresh', () => {
     pruneStaleDevices: jest.fn().mockResolvedValue([]),
     getDeviceBySessionId: jest.fn(),
     listParticipants: jest.fn(),
+    addParticipant: jest.fn().mockResolvedValue({}),
     getModerationState: jest.fn(),
     getWaitingTicket: jest.fn(),
   };
@@ -429,6 +432,74 @@ describe('MeetingService token refresh', () => {
     } catch (err) {
       expect((err as RpcException).getError()).toEqual(
         expect.objectContaining({ code: 'UNAUTHORIZED' }),
+      );
+    }
+  });
+
+  it('refreshes a guest who dropped after admit instead of treating the drop as ended', async () => {
+    const secret = 'guest-session-secret-value';
+    redisStore.set(
+      meetingRefreshSecretKey(meeting.id, participant.id),
+      createHash('sha256').update(secret).digest('hex'),
+    );
+    participantRepo.findOne.mockResolvedValue({
+      ...participant,
+      userId: null,
+      identityType: 'GUEST',
+      role: 'attendee',
+      lifecycleStatus: 'joined',
+      leftAt: new Date('2026-12-26T19:38:21.000Z'),
+    });
+    sessionService.listParticipants.mockResolvedValue([]);
+
+    const result = await service.refreshLivekitToken({
+      joinToken: meeting.joinToken!,
+      participantId: participant.id,
+      sessionSecret: secret,
+    });
+
+    expect(result.livekitToken).toBe('lk-token');
+    expect(participantRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: participant.id,
+        leftAt: null,
+        lifecycleStatus: 'joined',
+      }),
+    );
+    expect(sessionService.addParticipant).toHaveBeenCalled();
+  });
+
+  it('refuses refresh for a participant the host removed', async () => {
+    const secret = 'guest-session-secret-value';
+    redisStore.set(
+      meetingRefreshSecretKey(meeting.id, participant.id),
+      createHash('sha256').update(secret).digest('hex'),
+    );
+    participantRepo.findOne.mockResolvedValue({
+      ...participant,
+      userId: null,
+      identityType: 'GUEST',
+      lifecycleStatus: 'kicked',
+      leftAt: new Date(),
+    });
+
+    await expect(
+      service.refreshLivekitToken({
+        joinToken: meeting.joinToken!,
+        participantId: participant.id,
+        sessionSecret: secret,
+      }),
+    ).rejects.toBeInstanceOf(RpcException);
+
+    try {
+      await service.refreshLivekitToken({
+        joinToken: meeting.joinToken!,
+        participantId: participant.id,
+        sessionSecret: secret,
+      });
+    } catch (err) {
+      expect((err as RpcException).getError()).toEqual(
+        expect.objectContaining({ code: 'PARTICIPANT_REMOVED' }),
       );
     }
   });
